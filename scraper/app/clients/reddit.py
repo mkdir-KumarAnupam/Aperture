@@ -65,6 +65,7 @@ _USER_AGENT = (
 REDDIT_BASE_URL = "https://www.reddit.com"
 REDDIT_OAUTH_BASE_URL = "https://oauth.reddit.com"
 ARCTIC_SHIFT_BASE_URL = "https://arctic-shift.photon-reddit.com"
+PULLPUSH_BASE_URL = "https://api.pullpush.io/reddit/search/submission/"
 
 _oauth_token: str | None = None
 _oauth_expires_at: float = 0.0
@@ -77,19 +78,34 @@ _arctic_shift_last_call_at: float = 0.0
 _arctic_shift_cooldown_until: float = 0.0
 _arctic_shift_cache: dict[str, tuple[float, dict]] = {}
 
+_PULLPUSH_LOCK = asyncio.Lock()
+_PULLPUSH_MIN_INTERVAL = 1.0
+_PULLPUSH_CACHE_TTL = 180.0
+_pullpush_last_call_at: float = 0.0
+_pullpush_cooldown_until: float = 0.0
+_pullpush_cache: dict[str, tuple[float, dict]] = {}
+
+_QUERY_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "this", "that", "what", "when", "where",
+    "who", "why", "how", "are", "was", "were", "has", "have", "had", "will",
+    "can", "not", "but", "all", "new", "day", "top", "ltd", "pvt", "inc",
+    "pro", "live", "today", "india", "indian", "news",
+})
+
 
 def _arctic_shift_normalize_query(keyword: str) -> str:
-    """Clean hashtags, underscores, and expand CamelCase tokens so Reddit text search matches."""
+    """Clean hashtags, punctuation, and expand CamelCase tokens while preserving Unicode marks."""
     cleaned = keyword.lstrip("#").replace("_", " ").strip() or keyword.strip()
     if " " not in cleaned:
         spaced = re.sub(
-            r"(?<=[a-z])(?=[A-Z])|(?<=[a-z])(?=[0-9])",
+            r"(?<=[a-z0-9])(?=[A-Z])|(?<=[a-z])(?=[0-9])|(?<=[A-Z])(?=[A-Z][a-z])",
             " ",
             cleaned,
         ).strip()
         if spaced:
             cleaned = spaced
-    return re.sub(r"\s+", " ", cleaned)
+    cleaned = re.sub(r"[.,:;!?\"'()\[\]{}<>/\\|@#$%^&*+=~`]+", " ", cleaned).strip()
+    return re.sub(r"\s+", " ", cleaned) or keyword.strip()
 
 
 def _select_arctic_shift_subreddits(clean_kw: str) -> list[str]:
@@ -2012,21 +2028,199 @@ def _extract_search_children(
     return children
 
 
-def _post_matches_query(post: dict, query: str) -> bool:
-    """Word-boundary match against title/selftext using full phrase or all tokens."""
+def _extract_meaningful_tokens(query: str) -> list[str]:
+    """Split a normalized query into distinctive tokens for loose/partial matching."""
+    raw_tokens = [
+        tok.strip()
+        for tok in re.split(r"[\s_.,:;!?\"'/\\-]+", query.lower().strip())
+        if tok.strip()
+    ]
+    meaningful = [
+        tok
+        for tok in raw_tokens
+        if tok not in _QUERY_STOPWORDS and (len(tok) >= 3 or any(ord(ch) > 127 for ch in tok))
+    ]
+    if meaningful:
+        return meaningful
+    return [tok for tok in raw_tokens if len(tok) >= 2]
+
+
+def _token_boundary_match(token: str, haystack: str) -> bool:
+    """Boundary check against title/selftext that preserves Unicode combining marks."""
+    if not token:
+        return False
+    if token.isascii():
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", haystack))
+    return token in haystack
+
+
+def _post_matches_query(
+    post: dict,
+    query: str,
+    *,
+    allow_partial: bool = False,
+) -> bool:
+    """
+    Match post title/selftext against query.
+    - allow_partial=False: exact phrase, compact CamelCase, or all meaningful tokens.
+    - allow_partial=True: allows strong partial/OR token hits for multi-token trends.
+    """
     haystack = f"{post.get('title') or ''} {post.get('selftext') or ''}".lower()
     needle = query.lower().strip()
     if not needle:
         return False
+
     compact_needle = re.sub(r"[\s_]+", "", needle)
-    if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", haystack):
+    if _token_boundary_match(needle, haystack):
         return True
-    if compact_needle != needle and re.search(rf"(?<![a-z0-9]){re.escape(compact_needle)}(?![a-z0-9])", haystack):
+    if compact_needle != needle and _token_boundary_match(compact_needle, haystack):
         return True
-    tokens = [tok for tok in re.split(r"[\s_]+", needle) if len(tok) >= 2]
-    if len(tokens) < 2:
+
+    tokens = _extract_meaningful_tokens(needle)
+    if not tokens:
         return False
-    return all(re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", haystack) for tok in tokens)
+
+    matched_count = sum(1 for tok in tokens if _token_boundary_match(tok, haystack))
+    if not allow_partial:
+        if len(tokens) == 1:
+            return matched_count == 1
+        return matched_count == len(tokens)
+
+    # Relaxed OR matching for targeted search results (e.g. PullPush / Arctic Shift):
+    if matched_count == len(tokens):
+        return True
+    if len(tokens) == 1:
+        return matched_count == 1
+    if matched_count >= 2:
+        return True
+    # Single distinctive token hit when the other tokens are rare/tag fragments
+    return any(
+        (len(tok) >= 5 or any(ord(ch) > 127 for ch in tok) or any(ch.isdigit() for ch in tok))
+        and _token_boundary_match(tok, haystack)
+        for tok in tokens
+    )
+
+
+async def _pullpush_get(
+    client: httpx.AsyncClient,
+    url: str,
+) -> dict:
+    """Rate-limited, cached GET helper for PullPush global Reddit submission search."""
+    global _pullpush_last_call_at, _pullpush_cooldown_until
+
+    now = time.monotonic()
+    cached = _pullpush_cache.get(url)
+    if cached is not None:
+        expires_at, payload = cached
+        if expires_at > now:
+            return payload
+        _pullpush_cache.pop(url, None)
+
+    async with _PULLPUSH_LOCK:
+        now = time.monotonic()
+        cached = _pullpush_cache.get(url)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+
+        if _pullpush_cooldown_until > now:
+            raise RedditRateLimitError(
+                f"PullPush cooldown active ({_pullpush_cooldown_until - now:.0f}s left)"
+            )
+
+        wait_gap = _PULLPUSH_MIN_INTERVAL - (now - _pullpush_last_call_at)
+        if wait_gap > 0:
+            await asyncio.sleep(wait_gap)
+
+        _pullpush_last_call_at = time.monotonic()
+        try:
+            async with _SEMAPHORE:
+                resp = await client.get(url, timeout=12.0)
+        except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            raise RedditUpstreamError(f"PullPush network error: {exc}") from exc
+
+        if resp.status_code == 200:
+            payload = resp.json() or {}
+            if len(_pullpush_cache) >= 200:
+                expired_keys = [
+                    k for k, (exp, _) in _pullpush_cache.items() if exp <= time.monotonic()
+                ]
+                for k in expired_keys:
+                    _pullpush_cache.pop(k, None)
+                if len(_pullpush_cache) >= 200:
+                    _pullpush_cache.clear()
+            _pullpush_cache[url] = (time.monotonic() + _PULLPUSH_CACHE_TTL, payload)
+            return payload
+
+        if resp.status_code == 429:
+            _pullpush_cooldown_until = time.monotonic() + 30.0
+            raise RedditRateLimitError("PullPush rate limited (HTTP 429)")
+
+        raise RedditUpstreamError(
+            f"PullPush returned HTTP {resp.status_code}: {resp.text[:160]}"
+        )
+
+
+async def _fetch_pullpush_submissions(
+    client: httpx.AsyncClient,
+    clean_kw: str,
+    limit: int,
+    deadline: float,
+    seen_ids: set[str],
+) -> tuple[list[dict], int]:
+    """Query PullPush globally for matching Reddit submissions (phrase then OR tokens)."""
+    results: list[dict] = []
+    pages = 0
+    fetch_size = min(50, max(25, limit * 2))
+
+    candidate_queries = [clean_kw]
+    tokens = _extract_meaningful_tokens(clean_kw)
+    if len(tokens) >= 2:
+        ranked = sorted(tokens, key=lambda t: (any(ch.isdigit() for ch in t), len(t)), reverse=True)
+        or_query = "|".join(ranked[:3])
+        if or_query and or_query != clean_kw:
+            candidate_queries.append(or_query)
+
+    for q_idx, pp_query in enumerate(candidate_queries):
+        if len(results) >= limit or time.monotonic() >= deadline:
+            break
+        if q_idx > 0 and len(results) >= max(5, limit // 2):
+            break
+
+        url = (
+            f"{PULLPUSH_BASE_URL}"
+            f"?q={quote(pp_query, safe='|')}"
+            f"&size={fetch_size}&sort=desc"
+        )
+        try:
+            payload = await _pullpush_get(client, url)
+        except (RedditRateLimitError, RedditUpstreamError) as exc:
+            logger.warning(
+                "pullpush_search_failed",
+                extra={"keyword": clean_kw, "query": pp_query, "error": str(exc)},
+            )
+            break
+
+        pages += 1
+        data = payload.get("data")
+        if not isinstance(data, list):
+            continue
+
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            if not _post_matches_query(item, clean_kw, allow_partial=True):
+                continue
+            pid = item.get("id")
+            if not pid or pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            item_copy = dict(item)
+            item_copy["_aperture_fallback_layer"] = "pullpush_fallback"
+            results.append(item_copy)
+            if len(results) >= limit:
+                break
+
+    return results, pages
 
 
 async def _fetch_arctic_shift_search(
@@ -2035,22 +2229,20 @@ async def _fetch_arctic_shift_search(
     limit: int,
 ):
     """
-    Fallback search across Indian subreddits via Arctic Shift when reddit.com
-    blocks unauthenticated .json requests (403/429).
-    Uses cached recent-100 subreddit feeds first (fast, live posts) and falls back
-    to targeted `query=` searches only if more matches are needed.
+    Fallback search across Indian subreddits (Arctic Shift recent feeds) and global
+    Reddit submissions (PullPush) when direct reddit.com requests are blocked (403/429).
     """
     clean_kw = _arctic_shift_normalize_query(keyword)
     encoded_kw = quote(clean_kw, safe="")
     subreddits = _select_arctic_shift_subreddits(clean_kw)
 
-    seen_ids = set()
-    raw_posts = []
+    seen_ids: set[str] = set()
+    raw_posts: list[dict] = []
     pages_fetched = 0
     last_rate_limit_exc: RedditRateLimitError | None = None
     deadline = time.monotonic() + 36.0
 
-    # Stage 1: Check cached/recent 100 posts per core subreddit (no expensive full-text scan)
+    # Stage 1: Check cached/recent 100 live posts per core Indian subreddit
     for sub in subreddits:
         if time.monotonic() >= deadline:
             break
@@ -2074,7 +2266,9 @@ async def _fetch_arctic_shift_search(
         data = payload.get("data")
         if isinstance(data, list):
             for item in data:
-                if not isinstance(item, dict) or not _post_matches_query(item, clean_kw):
+                if not isinstance(item, dict) or not _post_matches_query(
+                    item, clean_kw, allow_partial=True
+                ):
                     continue
                 pid = item.get("id")
                 if not pid or pid in seen_ids:
@@ -2082,10 +2276,22 @@ async def _fetch_arctic_shift_search(
                 seen_ids.add(pid)
                 raw_posts.append(item)
 
-    # Stage 2: Targeted full-text query across top 5 subreddits when recent feeds lacked enough hits
+    # Stage 2: PullPush global Reddit submission search (works across all subreddits & Hindi)
+    if len(raw_posts) < limit and time.monotonic() < deadline:
+        pp_posts, pp_pages = await _fetch_pullpush_submissions(
+            client=client,
+            clean_kw=clean_kw,
+            limit=limit - len(raw_posts),
+            deadline=deadline,
+            seen_ids=seen_ids,
+        )
+        pages_fetched += pp_pages
+        raw_posts.extend(pp_posts)
+
+    # Stage 3: Targeted Arctic Shift full-text query on top 3 subreddits only if still sparse
     if len(raw_posts) < limit and last_rate_limit_exc is None:
         per_sub = max(5, min(20, limit))
-        for sub in subreddits[:5]:
+        for sub in subreddits[:3]:
             if len(raw_posts) >= limit or time.monotonic() >= deadline:
                 break
             # Omit sort=desc when query= is passed; Arctic Shift returns 422 Timeout otherwise.
@@ -2109,8 +2315,9 @@ async def _fetch_arctic_shift_search(
             data = payload.get("data")
             if isinstance(data, list):
                 for item in data:
-                    # Guard against loose full-text FTS hits (e.g. "gram panchayat" matching "panchayat S5")
-                    if not isinstance(item, dict) or not _post_matches_query(item, clean_kw):
+                    if not isinstance(item, dict) or not _post_matches_query(
+                        item, clean_kw, allow_partial=True
+                    ):
                         continue
                     pid = item.get("id")
                     if not pid or pid in seen_ids:
@@ -2132,7 +2339,10 @@ async def _fetch_arctic_shift_search(
         if event is None:
             continue
         if isinstance(event.get("source"), dict):
-            event["source"]["sourceLayer"] = "arctic_shift_subreddit_fallback"
+            event["source"]["sourceLayer"] = post_data.get(
+                "_aperture_fallback_layer",
+                "arctic_shift_subreddit_fallback",
+            )
         events.append(event)
         if len(events) >= limit:
             break

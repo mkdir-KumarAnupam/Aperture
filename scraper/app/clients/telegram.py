@@ -11,8 +11,13 @@ Production rules:
 
 import asyncio
 import datetime as dt_module
-from urllib.parse import urlparse
+from html.parser import HTMLParser
+import os
+import re
+import time
+from urllib.parse import quote, urlparse
 
+import httpx
 from telethon import TelegramClient
 from telethon.errors.rpcerrorlist import FloodWaitError
 from telethon.tl.functions.channels import SearchPostsRequest
@@ -56,6 +61,212 @@ _MAX_LIMIT = 100
 
 _tg_client = None
 _tg_client_lock = asyncio.Lock()
+_tg_connect_cooldown_until: float = 0.0
+_tg_entity_cache: dict[str, object] = {}
+_tme_web_cooldown_until: float = 0.0
+
+DEFAULT_INDIAN_TELEGRAM_CHANNELS: tuple[str, ...] = (
+    # National news & breaking updates
+    "aninews",
+    "timesofindia",
+    "thehindu",
+    "indianexpress",
+    "ndtv",
+    "hindustantimes",
+    "indiatoday",
+    "firstpost",
+    "aajtak",
+    "abpnewslive",
+    "zeenews",
+    # Business & markets
+    "livemint",
+    "moneycontrol",
+    "economictimes",
+    "cnbctv18",
+    "zerodhaonline",
+    # Tech & startups
+    "beebom",
+    "trakin",
+    "inc42",
+    "yourstory",
+    # Sports
+    "cricbuzz",
+    "espncricinfo",
+)
+
+
+def _select_indian_telegram_channels(keyword: str) -> list[str]:
+    """Return a topic-prioritized list of high-volume public Indian Telegram channels."""
+    extra_raw = os.getenv("TELEGRAM_INDIAN_CHANNELS", "")
+    extra = [
+        part.strip().lstrip("@")
+        for part in extra_raw.split(",")
+        if part.strip().lstrip("@")
+    ]
+    lower = re.sub(r"[#_]+", " ", keyword).lower()
+
+    if any(k in lower for k in ("stock", "ipo", "market", "nifty", "sensex", "finance", "trading", "ltd", "bank", "rupee", "focus")):
+        priority = ["moneycontrol", "livemint", "economictimes", "cnbctv18", "zerodhaonline", "aninews", "timesofindia", "ndtv"]
+    elif any(k in lower for k in ("vivo", "oppo", "samsung", "apple", "iphone", "pixel", "phone", "fps", "mah", "tech", "ai", "app", "startup", "software", "5g")):
+        priority = ["beebom", "trakin", "inc42", "yourstory", "timesofindia", "livemint", "indianexpress", "aninews"]
+    elif any(k in lower for k in ("cricket", "ipl", "kohli", "rohit", "dhoni", "bcci", "wicket", "match", "hockey", "sport", "olympic")):
+        priority = ["cricbuzz", "espncricinfo", "aninews", "timesofindia", "ndtv", "hindustantimes"]
+    else:
+        priority = list(DEFAULT_INDIAN_TELEGRAM_CHANNELS)
+
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for ch in [*extra, *priority, *DEFAULT_INDIAN_TELEGRAM_CHANNELS]:
+        key = ch.lower()
+        if key and key not in seen:
+            seen.add(key)
+            ordered.append(ch)
+    return ordered[:12]
+
+
+def _normalize_telegram_search_terms(keyword: str) -> list[str]:
+    """Build clean search terms (original + unhashed/CamelCase-split fallback)."""
+    raw = keyword.strip()
+    stripped = raw.lstrip("#").replace("_", " ").strip()
+    spaced = re.sub(
+        r"(?<=[a-z0-9])(?=[A-Z])|(?<=[a-z])(?=[0-9])|(?<=[A-Z])(?=[A-Z][a-z])",
+        " ",
+        stripped,
+    ).strip()
+    spaced = re.sub(r"[.,:;!?\"'()\[\]{}<>/\\|@#$%^&*+=~`]+", " ", spaced).strip()
+    spaced = re.sub(r"\s+", " ", spaced)
+    terms: list[str] = []
+    for candidate in (raw, stripped, spaced):
+        if candidate and candidate not in terms:
+            terms.append(candidate)
+    return terms
+
+
+def _parse_tme_views(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    cleaned = raw.strip().upper().replace(",", "")
+    m = re.match(r"^(\d+(?:\.\d+)?)([KM]?)$", cleaned)
+    if not m:
+        return None
+    val = float(m.group(1))
+    suffix = m.group(2)
+    if suffix == "K":
+        val *= 1_000
+    elif suffix == "M":
+        val *= 1_000_000
+    return int(val)
+
+
+class _TmeChannelParser(HTMLParser):
+    """Minimal HTML parser for public Telegram channel search pages (t.me/s/<ch>?q=...)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.messages: list[dict] = []
+        self._current: dict | None = None
+        self._msg_depth = 0
+        self._capture_target: str | None = None
+        self._capture_depth = 0
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
+        attr_map = dict(attrs)
+        cls = (attr_map.get("class") or "").split()
+
+        if "tgme_widget_message" in cls and attr_map.get("data-post"):
+            self._current = {
+                "data_post": attr_map.get("data-post"),
+                "text": "",
+                "published_at": None,
+                "views": None,
+                "author_name": None,
+            }
+            self._msg_depth = 1
+            return
+
+        if self._current is not None:
+            if tag not in {"br", "img", "hr", "meta", "link", "input"}:
+                self._msg_depth += 1
+
+            if tag == "time" and attr_map.get("datetime") and not self._current["published_at"]:
+                self._current["published_at"] = attr_map.get("datetime")
+
+            if self._capture_target is not None:
+                if tag not in {"br", "img", "hr", "meta", "link", "input"}:
+                    self._capture_depth += 1
+                if tag == "br" and self._capture_target == "text":
+                    self._buf.append("\n")
+                return
+
+            if "tgme_widget_message_text" in cls:
+                self._capture_target = "text"
+                self._capture_depth = 1
+                self._buf = []
+            elif "tgme_widget_message_views" in cls:
+                self._capture_target = "views"
+                self._capture_depth = 1
+                self._buf = []
+            elif "tgme_widget_message_from_author" in cls:
+                self._capture_target = "author_name"
+                self._capture_depth = 1
+                self._buf = []
+
+    def handle_data(self, data: str):
+        if self._capture_target is not None:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str):
+        if self._current is None:
+            return
+        if self._capture_target is not None:
+            self._capture_depth -= 1
+            if self._capture_depth <= 0:
+                val = "".join(self._buf).strip()
+                if self._capture_target == "text" and val:
+                    self._current["text"] = val
+                elif self._capture_target == "views" and val:
+                    self._current["views"] = _parse_tme_views(val)
+                elif self._capture_target == "author_name" and val:
+                    self._current["author_name"] = val
+                self._capture_target = None
+                self._capture_depth = 0
+                self._buf = []
+
+        self._msg_depth -= 1
+        if self._msg_depth <= 0:
+            if self._current.get("text") and self._current.get("data_post"):
+                self.messages.append(self._current)
+            self._current = None
+            self._msg_depth = 0
+
+
+def _parse_tme_channel_messages(page_html: str) -> list[dict]:
+    parser = _TmeChannelParser()
+    parser.feed(page_html)
+    parser.close()
+    return parser.messages
+
+
+def _parse_telegram_proxy():
+    """Parse optional TELEGRAM_PROXY env var (e.g. socks5://host:port or http://host:port)."""
+    raw = os.getenv("TELEGRAM_PROXY", "").strip()
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    if not parsed.hostname or not parsed.port:
+        return None
+    scheme = (parsed.scheme or "socks5").lower()
+    proxy_kwargs = {
+        "proxy_type": "http" if scheme.startswith("http") else "socks5",
+        "addr": parsed.hostname,
+        "port": parsed.port,
+    }
+    if parsed.username:
+        proxy_kwargs["username"] = parsed.username
+    if parsed.password:
+        proxy_kwargs["password"] = parsed.password
+    return proxy_kwargs
 
 
 # ============================================================================
@@ -1120,11 +1331,18 @@ async def get_telegram_client() -> TelegramClient:
     against the same SQLite session file.
     """
 
-    global _tg_client
+    global _tg_client, _tg_connect_cooldown_until
 
     if not TELEGRAM_API_ID or not TELEGRAM_API_HASH:
         raise ValueError(
             "TELEGRAM_API_ID or TELEGRAM_API_HASH not configured."
+        )
+
+    now = time.monotonic()
+    if _tg_connect_cooldown_until > now:
+        remaining = _tg_connect_cooldown_until - now
+        raise ConnectionError(
+            f"Telegram MTProto reconnect cooldown active ({remaining:.0f}s left)"
         )
 
     # ------------------------------------------------------------------------
@@ -1157,17 +1375,24 @@ async def get_telegram_client() -> TelegramClient:
             except Exception:
                 pass
 
+        proxy = _parse_telegram_proxy()
         client = TelegramClient(
             SESSION_FILE,
             int(TELEGRAM_API_ID),
             TELEGRAM_API_HASH,
+            connection_retries=1,
+            request_retries=1,
+            retry_delay=1,
+            timeout=8,
+            auto_reconnect=False,
+            proxy=proxy,
         )
 
         try:
 
-            await client.connect()
+            await asyncio.wait_for(client.connect(), timeout=10.0)
 
-            if not await client.is_user_authorized():
+            if not await asyncio.wait_for(client.is_user_authorized(), timeout=8.0):
 
                 await client.disconnect()
 
@@ -1177,6 +1402,7 @@ async def get_telegram_client() -> TelegramClient:
                 )
 
             _tg_client = client
+            _tg_connect_cooldown_until = 0.0
 
             logger.info(
                 "telegram_client_initialized"
@@ -1185,6 +1411,8 @@ async def get_telegram_client() -> TelegramClient:
             return _tg_client
 
         except Exception:
+            _tg_connect_cooldown_until = time.monotonic() + 30.0
+            _tg_client = None
 
             try:
                 await client.disconnect()
@@ -1192,6 +1420,158 @@ async def get_telegram_client() -> TelegramClient:
                 pass
 
             raise
+
+
+async def _fetch_tme_web_search(
+    keyword: str,
+    limit: int,
+    seen_event_ids: set[str],
+    deadline: float,
+) -> tuple[list[dict], int]:
+    """
+    Public channel web search fallback via https://t.me/s/<channel>?q=<query>.
+    Uses a fast-fail cooldown when t.me resets connections on restricted networks.
+    """
+    global _tme_web_cooldown_until
+
+    now = time.monotonic()
+    if _tme_web_cooldown_until > now or now >= deadline:
+        return [], 0
+
+    channels = _select_indian_telegram_channels(keyword)
+    search_terms = _normalize_telegram_search_terms(keyword)
+    primary_query = search_terms[-1] if search_terms else keyword.strip()
+    if not primary_query:
+        return [], 0
+
+    proxy_url = os.getenv("TELEGRAM_PROXY", "").strip() or None
+    timeout = httpx.Timeout(connect=4.0, read=6.0, write=4.0, pool=4.0)
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+
+    web_events: list[dict] = []
+    pages = 0
+    consecutive_conn_errors = 0
+
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        headers=headers,
+        follow_redirects=True,
+        proxy=proxy_url,
+    ) as http_client:
+        for ch in channels:
+            if len(web_events) >= limit or time.monotonic() >= deadline:
+                break
+
+            url = f"https://t.me/s/{quote(ch, safe='')}?q={quote(primary_query, safe='')}"
+            try:
+                resp = await http_client.get(url)
+                consecutive_conn_errors = 0
+            except (httpx.TimeoutException, httpx.NetworkError) as exc:
+                consecutive_conn_errors += 1
+                logger.warning(
+                    "telegram_web_channel_failed",
+                    extra={"channel": ch, "error": str(exc)},
+                )
+                if consecutive_conn_errors >= 2:
+                    _tme_web_cooldown_until = time.monotonic() + 60.0
+                    logger.warning("telegram_web_cooldown_tripped")
+                    break
+                continue
+
+            if resp.status_code != 200 or not resp.text:
+                continue
+
+            pages += 1
+            parsed_msgs = _parse_tme_channel_messages(resp.text)
+            for item in parsed_msgs:
+                data_post = str(item.get("data_post") or "")
+                if "/" not in data_post:
+                    continue
+                peer_scope, msg_id = data_post.rsplit("/", 1)
+                event_id = _telegram_message_id("channel", peer_scope, msg_id)
+                if event_id is None or event_id in seen_event_ids:
+                    continue
+                text = (item.get("text") or "").strip()
+                if not text:
+                    continue
+
+                seen_event_ids.add(event_id)
+                detected = _detect_language_safe(text)
+                published_at = parse_iso(item.get("published_at"))
+
+                try:
+                    content_fingerprint = fingerprint_text(text) or None
+                except Exception:
+                    content_fingerprint = None
+
+                kw_lower = primary_query.casefold()
+                relevance_label = (
+                    "lexical" if kw_lower in text.casefold() else "platform_search"
+                )
+                matched_terms = [primary_query] if relevance_label == "lexical" else [keyword]
+
+                event = make_canonical_event(
+                    event_id=event_id,
+                    platform="telegram",
+                    platform_post_id=event_id,
+                    source_layer="telegram_web_public_channels",
+                    retrieval_query=keyword,
+                    discovered_trend=keyword,
+                    observed_at=_utc_now(),
+                    text=text,
+                    title=None,
+                    language=None,
+                    detected_lang=detected.get("lang"),
+                    language_detection_confidence=detected.get("confidence"),
+                    hashtags=extract_hashtags(text),
+                    mentions=extract_mentions(text),
+                    urls=[],
+                    attachments=[],
+                    content_fingerprint=content_fingerprint,
+                    author_id=None,
+                    author_handle=None,
+                    author_name=item.get("author_name"),
+                    author_bio=None,
+                    author_location=None,
+                    published_at=published_at,
+                    edited_at=None,
+                    likes=None,
+                    replies=None,
+                    reposts=None,
+                    quotes=None,
+                    bookmarks=None,
+                    views=item.get("views"),
+                    impressions=None,
+                    reply_to_id=None,
+                    reply_to_author_id=None,
+                    quote_of_id=None,
+                    forward_of_id=None,
+                    conversation_id=None,
+                    platform_data={
+                        "peerKind": "channel",
+                        "peerId": peer_scope,
+                        "channelId": None,
+                        "channelUsername": peer_scope,
+                        "channelTitle": peer_scope,
+                        "forwards": None,
+                        "reactionsTotal": None,
+                        "reactions": None,
+                        "forwardFromPeer": None,
+                    },
+                    match_type=relevance_label,
+                    matched_terms=matched_terms,
+                )
+                web_events.append(event)
+                if len(web_events) >= limit:
+                    break
+
+    return web_events, pages
 
 
 # ============================================================================
@@ -1267,14 +1647,47 @@ async def fetch_telegram_search(
         }
 
     # ------------------------------------------------------------------------
-    # Configuration / authorization
+    # Configuration / authorization (fall back to public t.me/s/ web search
+    # if Telethon cannot connect)
     # ------------------------------------------------------------------------
+
+    search_deadline = time.monotonic() + 28.0
+    events: list[dict] = []
+    seen_event_ids: set[str] = set()
+    pages_fetched = 0
+    stopped_because = "no_more_results"
 
     try:
 
         client = await get_telegram_client()
 
-    except ValueError as exc:
+    except (ValueError, ConnectionError, TimeoutError, OSError) as exc:
+
+        web_events, web_pages = await _fetch_tme_web_search(
+            keyword=keyword,
+            limit=limit,
+            seen_event_ids=seen_event_ids,
+            deadline=search_deadline,
+        )
+        pages_fetched += web_pages
+        if web_events:
+            return {
+                "status": "success",
+                "events": web_events,
+                "pagination": {
+                    "requestedLimit": limit,
+                    "primaryResultsReturned": len(web_events),
+                    "relationshipRecordsCollected": 0,
+                    "recordsCollected": len(web_events),
+                    "pagesFetched": pages_fetched,
+                    "hasMore": None,
+                    "stoppedBecause": (
+                        "limit_reached"
+                        if len(web_events) >= limit
+                        else "no_more_results"
+                    ),
+                },
+            }
 
         logger.error(
             "telegram_configuration_error",
@@ -1285,10 +1698,10 @@ async def fetch_telegram_search(
         )
 
         return {
-            "status": "unavailable",
+            "status": "unavailable" if isinstance(exc, ValueError) else "error",
 
             "error": {
-                "type": "configuration",
+                "type": "configuration" if isinstance(exc, ValueError) else type(exc).__name__,
                 "message": str(exc),
                 "retryAfter": None,
             },
@@ -1300,9 +1713,13 @@ async def fetch_telegram_search(
                 "primaryResultsReturned": 0,
                 "relationshipRecordsCollected": 0,
                 "recordsCollected": 0,
-                "pagesFetched": 0,
+                "pagesFetched": pages_fetched,
                 "hasMore": None,
-                "stoppedBecause": "configuration_error",
+                "stoppedBecause": (
+                    "configuration_error"
+                    if isinstance(exc, ValueError)
+                    else "collection_error"
+                ),
             },
         }
 
@@ -1312,16 +1729,11 @@ async def fetch_telegram_search(
 
     try:
 
-        events = []
-        seen_event_ids = set()
-
-        pages_fetched = 0
-
         offset_rate = 0
         offset_peer = InputPeerEmpty()
         offset_id = 0
 
-        while len(events) < limit:
+        while len(events) < limit and time.monotonic() < search_deadline:
 
             remaining = (
                 limit - len(events)
@@ -1333,8 +1745,9 @@ async def fetch_telegram_search(
             )
 
             # ------------------------------------------------------------
-            # Explicit Telegram search mode (with channel fallback when
-            # SearchPostsRequest is gated behind Telegram Premium)
+            # Explicit Telegram search mode (with seeded Indian public
+            # channels + dialog fallback when global search is empty or
+            # gated behind Telegram Premium)
             # ------------------------------------------------------------
 
             messages = []
@@ -1352,12 +1765,13 @@ async def fetch_telegram_search(
                     limit=batch_size,
                 )
 
-                result = await client(
-                    search_request
+                result = await asyncio.wait_for(
+                    client(search_request),
+                    timeout=10.0,
                 )
                 pages_fetched += 1
-                messages = getattr(result, "messages", None) or []
-                chats = getattr(result, "chats", None) or []
+                messages = list(getattr(result, "messages", None) or [])
+                chats = list(getattr(result, "chats", None) or [])
             except FloodWaitError:
                 raise
             except Exception as search_exc:
@@ -1373,74 +1787,118 @@ async def fetch_telegram_search(
                 # 1. If non-hashtag single token, try hashtag SearchPostsRequest first
                 if not is_hashtag and plain_query and not any(c.isspace() for c in plain_query):
                     try:
-                        ht_result = await client(
-                            SearchPostsRequest(
-                                hashtag=plain_query,
-                                query=None,
-                                offset_rate=offset_rate,
-                                offset_peer=offset_peer,
-                                offset_id=offset_id,
-                                limit=batch_size,
-                            )
+                        ht_result = await asyncio.wait_for(
+                            client(
+                                SearchPostsRequest(
+                                    hashtag=plain_query,
+                                    query=None,
+                                    offset_rate=offset_rate,
+                                    offset_peer=offset_peer,
+                                    offset_id=offset_id,
+                                    limit=batch_size,
+                                )
+                            ),
+                            timeout=8.0,
                         )
                         result = ht_result
                         pages_fetched += 1
-                        messages = getattr(ht_result, "messages", None) or []
-                        chats = getattr(ht_result, "chats", None) or []
+                        messages = list(getattr(ht_result, "messages", None) or [])
+                        chats = list(getattr(ht_result, "chats", None) or [])
                     except FloodWaitError:
                         raise
                     except Exception:
                         messages = []
                         chats = []
 
-                # 2. Fall back to searching matching public channels & joined channels
-                if not messages:
-                    used_fallback_search = True
-                    candidate_channels = []
-                    seen_channel_ids = set()
+            # 2. If global search returned fewer than needed (e.g. Premium-gated
+            # or un-hashtagged Indian trend), search seeded Indian public channels,
+            # matching contacts, and joined dialogs.
+            if len(messages) < batch_size and time.monotonic() < search_deadline:
+                used_fallback_search = True
+                search_terms = _normalize_telegram_search_terms(keyword)
+                fallback_query = search_terms[-1] if search_terms else (hashtag_value or query_value or keyword)
 
-                    try:
-                        contacts_res = await client(
-                            ContactsSearchRequest(q=plain_query, limit=15)
-                        )
-                        for ch in (getattr(contacts_res, "chats", None) or []):
-                            if isinstance(ch, Channel) and ch.id not in seen_channel_ids:
-                                seen_channel_ids.add(ch.id)
-                                candidate_channels.append(ch)
-                    except Exception:
-                        pass
+                candidate_channels = list(chats)
+                seen_channel_ids = {
+                    ch.id for ch in candidate_channels if isinstance(ch, Channel)
+                }
 
-                    if len(candidate_channels) < 15:
+                # Priority 1: Seeded high-volume Indian news/tech/finance channels
+                for username in _select_indian_telegram_channels(keyword)[:8]:
+                    if time.monotonic() >= search_deadline:
+                        break
+                    cached_ent = _tg_entity_cache.get(username.lower())
+                    if cached_ent is None:
                         try:
-                            dialogs = await client.get_dialogs(limit=40)
-                            for dlg in dialogs:
-                                ent = getattr(dlg, "entity", None)
-                                if isinstance(ent, Channel) and ent.id not in seen_channel_ids:
-                                    seen_channel_ids.add(ent.id)
-                                    candidate_channels.append(ent)
-                                    if len(candidate_channels) >= 20:
-                                        break
-                        except Exception:
-                            pass
-
-                    chats = candidate_channels
-                    for ch in candidate_channels:
-                        if len(messages) >= batch_size:
-                            break
-                        try:
-                            ch_msgs = await client.get_messages(
-                                ch,
-                                search=plain_query,
-                                limit=min(12, batch_size - len(messages)),
+                            cached_ent = await asyncio.wait_for(
+                                client.get_entity(username),
+                                timeout=4.0,
                             )
-                            pages_fetched += 1
-                            for m in (ch_msgs or []):
-                                if isinstance(m, Message):
-                                    messages.append(m)
+                            if cached_ent is not None:
+                                _tg_entity_cache[username.lower()] = cached_ent
                         except FloodWaitError:
                             raise
                         except Exception:
                             continue
+                    if isinstance(cached_ent, Channel) and cached_ent.id not in seen_channel_ids:
+                        seen_channel_ids.add(cached_ent.id)
+                        candidate_channels.append(cached_ent)
+
+                # Priority 2: Matching public channels via ContactsSearchRequest
+                try:
+                    contacts_res = await asyncio.wait_for(
+                        client(ContactsSearchRequest(q=fallback_query, limit=10)),
+                        timeout=6.0,
+                    )
+                    for ch in (getattr(contacts_res, "chats", None) or []):
+                        if isinstance(ch, Channel) and ch.id not in seen_channel_ids:
+                            seen_channel_ids.add(ch.id)
+                            candidate_channels.append(ch)
+                except FloodWaitError:
+                    raise
+                except Exception:
+                    pass
+
+                # Priority 3: User's joined dialogs
+                if len(candidate_channels) < 16 and time.monotonic() < search_deadline:
+                    try:
+                        dialogs = await asyncio.wait_for(
+                            client.get_dialogs(limit=30),
+                            timeout=6.0,
+                        )
+                        for dlg in dialogs:
+                            ent = getattr(dlg, "entity", None)
+                            if isinstance(ent, Channel) and ent.id not in seen_channel_ids:
+                                seen_channel_ids.add(ent.id)
+                                candidate_channels.append(ent)
+                                if len(candidate_channels) >= 20:
+                                    break
+                    except FloodWaitError:
+                        raise
+                    except Exception:
+                        pass
+
+                chats = candidate_channels
+                for ch in candidate_channels:
+                    if len(messages) >= batch_size or time.monotonic() >= search_deadline:
+                        break
+                    try:
+                        ch_msgs = await asyncio.wait_for(
+                            client.get_messages(
+                                ch,
+                                search=fallback_query,
+                                limit=min(10, batch_size - len(messages)),
+                            ),
+                            timeout=4.0,
+                        )
+                        pages_fetched += 1
+                        for m in (ch_msgs or []):
+                            if isinstance(m, Message):
+                                messages.append(m)
+                    except FloodWaitError:
+                        raise
+                    except Exception:
+                        continue
 
             if not messages:
 
@@ -2147,6 +2605,19 @@ async def fetch_telegram_search(
                     InputPeerEmpty()
                 )
 
+        # Supplement with public t.me/s/ web search if Telethon returned fewer than limit
+        if len(events) < limit and time.monotonic() < search_deadline:
+            web_events, web_pages = await _fetch_tme_web_search(
+                keyword=keyword,
+                limit=limit - len(events),
+                seen_event_ids=seen_event_ids,
+                deadline=search_deadline,
+            )
+            pages_fetched += web_pages
+            events.extend(web_events)
+            if len(events) >= limit:
+                stopped_because = "limit_reached"
+
         # --------------------------------------------------------------------
         # Final platform result
         # --------------------------------------------------------------------
@@ -2241,10 +2712,42 @@ async def fetch_telegram_search(
         }
 
     # ------------------------------------------------------------------------
-    # Generic failure
+    # Generic failure (reset stale client & fall back to public t.me/s/ web)
     # ------------------------------------------------------------------------
 
     except Exception as exc:
+
+        global _tg_client, _tg_connect_cooldown_until
+        if isinstance(exc, (ConnectionError, TimeoutError, asyncio.TimeoutError, OSError)):
+            _tg_client = None
+            _tg_connect_cooldown_until = time.monotonic() + 30.0
+
+        web_events, web_pages = await _fetch_tme_web_search(
+            keyword=keyword,
+            limit=limit - len(events),
+            seen_event_ids=seen_event_ids,
+            deadline=search_deadline,
+        )
+        pages_fetched += web_pages
+        events.extend(web_events)
+        if events:
+            return {
+                "status": "success",
+                "events": events,
+                "pagination": {
+                    "requestedLimit": limit,
+                    "primaryResultsReturned": len(events),
+                    "relationshipRecordsCollected": 0,
+                    "recordsCollected": len(events),
+                    "pagesFetched": pages_fetched,
+                    "hasMore": None,
+                    "stoppedBecause": (
+                        "limit_reached"
+                        if len(events) >= limit
+                        else "no_more_results"
+                    ),
+                },
+            }
 
         logger.error(
             "telegram_search_failed",
