@@ -1233,8 +1233,8 @@ async function upsertAuthor(event) {
 
       platform_data =
         COALESCE(
-          EXCLUDED.platform_data,
-          authors.platform_data
+          authors.platform_data,
+          EXCLUDED.platform_data
         ),
 
       last_seen_at =
@@ -1242,6 +1242,15 @@ async function upsertAuthor(event) {
 
       updated_at =
         CURRENT_TIMESTAMP
+
+    WHERE
+      authors.follower_count IS DISTINCT FROM COALESCE(EXCLUDED.follower_count, authors.follower_count)
+      OR authors.handle IS DISTINCT FROM COALESCE(EXCLUDED.handle, authors.handle)
+      OR authors.display_name IS DISTINCT FROM COALESCE(EXCLUDED.display_name, authors.display_name)
+      OR authors.bio IS DISTINCT FROM COALESCE(EXCLUDED.bio, authors.bio)
+      OR authors.verified IS DISTINCT FROM COALESCE(EXCLUDED.verified, authors.verified)
+      OR authors.last_seen_at IS NULL
+      OR authors.last_seen_at < CURRENT_TIMESTAMP - INTERVAL '1 hour'
 
     RETURNING id
   `;
@@ -1262,7 +1271,16 @@ async function upsertAuthor(event) {
     json(platformData),
   ]);
 
-  return result.rows[0]?.id ?? null;
+  if (result.rows[0]?.id) {
+    return result.rows[0].id;
+  }
+
+  const existingAuthor = await queryWithTimeout(
+    `SELECT id FROM authors WHERE platform = $1 AND external_author_id = $2 LIMIT 1`,
+    [platform, String(authorId)]
+  );
+
+  return existingAuthor.rows[0]?.id ?? null;
 }
 
 // ============================================================================
@@ -1658,33 +1676,42 @@ async function upsertEvent(event, collectionId) {
 
       canonical =
         COALESCE(
-          EXCLUDED.canonical,
-          events.canonical
+          events.canonical,
+          EXCLUDED.canonical
         ),
 
       source =
         COALESCE(
-          EXCLUDED.source,
-          events.source
+          events.source,
+          EXCLUDED.source
         ),
 
       retrieval =
         COALESCE(
-          EXCLUDED.retrieval,
-          events.retrieval
+          events.retrieval,
+          EXCLUDED.retrieval
         ),
 
       raw_source =
         COALESCE(
-          EXCLUDED.raw_source,
-          events.raw_source
+          events.raw_source,
+          EXCLUDED.raw_source
         ),
 
       platform_data =
         COALESCE(
-          EXCLUDED.platform_data,
-          events.platform_data
+          events.platform_data,
+          EXCLUDED.platform_data
         )
+
+    WHERE
+      events.likes IS DISTINCT FROM EXCLUDED.likes
+      OR events.replies IS DISTINCT FROM EXCLUDED.replies
+      OR events.reposts IS DISTINCT FROM EXCLUDED.reposts
+      OR events.quotes IS DISTINCT FROM EXCLUDED.quotes
+      OR events.views IS DISTINCT FROM EXCLUDED.views
+      OR events.content_text IS DISTINCT FROM COALESCE(EXCLUDED.content_text, events.content_text)
+      OR events.title IS DISTINCT FROM COALESCE(EXCLUDED.title, events.title)
 
     RETURNING id
   `;
@@ -1733,11 +1760,20 @@ async function upsertEvent(event, collectionId) {
 
   const result = await queryWithTimeout(query, values);
 
-  if (!result.rows[0]) {
+  if (result.rows[0]?.id) {
+    return result.rows[0].id;
+  }
+
+  const existingEvent = await queryWithTimeout(
+    `SELECT id FROM events WHERE platform = $1 AND platform_post_id = $2 LIMIT 1`,
+    [event.platform, event.platformPostId]
+  );
+
+  if (!existingEvent.rows[0]) {
     throw new Error(`Failed to persist event '${event.eventId}'.`);
   }
 
-  return result.rows[0].id;
+  return existingEvent.rows[0].id;
 }
 
 async function persistEvents(data, collectionId) {

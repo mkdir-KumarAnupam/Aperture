@@ -51,7 +51,7 @@ SESSION_FILE = "data/telegram_session"
 SCHEMA_VERSION = "1.0.0"
 COLLECTOR_VERSION = "2.1.0"
 
-_DEFAULT_LIMIT = 20
+_DEFAULT_LIMIT = 40
 _MAX_LIMIT = 100
 
 _tg_client = None
@@ -1401,7 +1401,7 @@ async def fetch_telegram_search(
 
                     try:
                         contacts_res = await client(
-                            ContactsSearchRequest(q=plain_query, limit=8)
+                            ContactsSearchRequest(q=plain_query, limit=15)
                         )
                         for ch in (getattr(contacts_res, "chats", None) or []):
                             if isinstance(ch, Channel) and ch.id not in seen_channel_ids:
@@ -1410,15 +1410,15 @@ async def fetch_telegram_search(
                     except Exception:
                         pass
 
-                    if len(candidate_channels) < 6:
+                    if len(candidate_channels) < 15:
                         try:
-                            dialogs = await client.get_dialogs(limit=25)
+                            dialogs = await client.get_dialogs(limit=40)
                             for dlg in dialogs:
                                 ent = getattr(dlg, "entity", None)
                                 if isinstance(ent, Channel) and ent.id not in seen_channel_ids:
                                     seen_channel_ids.add(ent.id)
                                     candidate_channels.append(ent)
-                                    if len(candidate_channels) >= 10:
+                                    if len(candidate_channels) >= 20:
                                         break
                         except Exception:
                             pass
@@ -1431,7 +1431,7 @@ async def fetch_telegram_search(
                             ch_msgs = await client.get_messages(
                                 ch,
                                 search=plain_query,
-                                limit=min(5, batch_size - len(messages)),
+                                limit=min(12, batch_size - len(messages)),
                             )
                             pages_fetched += 1
                             for m in (ch_msgs or []):

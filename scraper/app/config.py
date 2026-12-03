@@ -80,6 +80,7 @@ CATEGORY_KEYWORDS: dict[str, list[str]] = {
 
 REDDIT_SUBREDDITS: list[str] = [
     "india", "mumbai", "delhi", "bollywood", "unitedstatesofindia",
-    "Indiasocial", "IndianStockMarket", "developersIndia", "IndianGaming",
+    "Indiasocial", "IndiaSpeaks", "indianews", "IndianStockMarket",
+    "IndiaInvestments", "developersIndia", "IndianGaming", "Cricket",
     "BollyBlindsNGossip", "pune", "bangalore", "hyderabad", "kolkata",
 ]

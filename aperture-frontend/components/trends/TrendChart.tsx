@@ -57,7 +57,7 @@ export function TrendChart({
     const svg = svgRef.current;
     svg.innerHTML = "";
 
-    const R = RANGES.find((r) => r.id === range)!;
+    const R = RANGES.find((r) => r.id === range) || RANGES[RANGES.length - 1];
     const realSeries = topic?.seriesByPlatform;
     const hasRealSeries = realSeries && Array.isArray(realSeries.labels) && realSeries.labels.length >= 2;
     const n = hasRealSeries ? realSeries.labels.length : R.n;
@@ -75,11 +75,13 @@ export function TrendChart({
     if (hasRealSeries) {
       out.push(...realSeries.labels);
     } else {
+      const stepMins = ({ "1H": 5, "3H": 10, "6H": 15, "12H": 30 } as Record<string, number>)[range];
       for (let i = 0; i < R.n; i++) {
-        if (range === "6H") {
-          out.push(
-            `${String(10 + Math.floor(i / 4)).padStart(2, "0")}:${String((i % 4) * 15).padStart(2, "0")}`
-          );
+        if (stepMins) {
+          const totalMins = 10 * 60 + i * stepMins;
+          const hh = Math.floor(totalMins / 60) % 24;
+          const mm = totalMins % 60;
+          out.push(`${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`);
         } else if (range === "1D") {
           out.push(`${String(i).padStart(2, "0")}:00`);
         } else if (range === "7D") {
@@ -104,6 +106,15 @@ export function TrendChart({
     const defs = el("defs");
     svg.appendChild(defs);
 
+    const platforms: Array<{ id: string; c: string; slug: string }> = [
+      { id: "X (Twitter)", c: "#0f1419", slug: "X" },
+      { id: "Reddit", c: "#FF4500", slug: "Reddit" },
+      { id: "Telegram", c: "#24A1DE", slug: "Telegram" },
+    ];
+
+    const focusedIdx = focusedPlatform ? platforms.findIndex((pl) => pl.slug === focusedPlatform) : -1;
+    const activePlatformMeta = focusedIdx >= 0 ? platforms[focusedIdx] : null;
+
     const areaGrad = el("linearGradient", {
       id: "area-grad-main",
       x1: "0",
@@ -111,17 +122,19 @@ export function TrendChart({
       x2: "0",
       y2: "1",
     });
-    areaGrad.appendChild(el("stop", { offset: "0%", "stop-color": "#1a73e8", "stop-opacity": "0.13" }));
-    areaGrad.appendChild(el("stop", { offset: "100%", "stop-color": "#1a73e8", "stop-opacity": "0.0" }));
+    const areaColor = activePlatformMeta ? activePlatformMeta.c : "#1a73e8";
+    areaGrad.appendChild(el("stop", { offset: "0%", "stop-color": areaColor, "stop-opacity": "0.14" }));
+    areaGrad.appendChild(el("stop", { offset: "100%", "stop-color": areaColor, "stop-opacity": "0.0" }));
     defs.appendChild(areaGrad);
 
-    const platforms: Array<{ id: string; c: string; slug: string }> = [
-      { id: "X (Twitter)", c: "#0f1419", slug: "X" },
-      { id: "Reddit", c: "#FF4500", slug: "Reddit" },
-      { id: "Telegram", c: "#24A1DE", slug: "Telegram" },
-    ];
+    const rawCountsByPlatform: Array<Array<number | null> | null> = platforms.map((p) => {
+      if (hasRealSeries && Array.isArray(realSeries.rawCounts?.[p.slug])) {
+        return realSeries.rawCounts[p.slug];
+      }
+      return null;
+    });
 
-    const seriesData: Array<Array<number | null>> = platforms.map((p) => {
+    const baseSeriesData: Array<Array<number | null>> = platforms.map((p) => {
       if (hasRealSeries && Array.isArray(realSeries[p.slug])) {
         const hist: Array<number | null> = realSeries[p.slug];
         const lastNonNull = [...hist].reverse().find((v): v is number => v !== null) ?? 0;
@@ -131,6 +144,40 @@ export function TrendChart({
         return [...hist, ...tail];
       }
       return seriesFor(topic, range, region, p.slug);
+    });
+
+    const seriesData: Array<Array<number | null>> = platforms.map((p, pIdx) => {
+      const base = baseSeriesData[pIdx];
+      if (focusedIdx !== pIdx) return base;
+
+      const rawHist = rawCountsByPlatform[pIdx];
+      const baseHist = base.slice(0, n);
+      const sourceHist = rawHist || baseHist;
+      const ownPeak = Math.max(
+        ...sourceHist.filter((v): v is number => v !== null && v !== undefined),
+        0
+      );
+      if (ownPeak <= 0) {
+        return base.map((v, idx) => (idx < n && v === null ? null : 0));
+      }
+
+      const rescaledHist = sourceHist.slice(0, n).map((v) =>
+        v === null || v === undefined ? null : Math.round((v / ownPeak) * 100)
+      );
+      const basePeak = Math.max(
+        ...baseHist.filter((v): v is number => v !== null && v !== undefined),
+        0
+      );
+      const lastRescaled = [...rescaledHist].reverse().find((v): v is number => v !== null) ?? 0;
+      const lastBase = [...baseHist].reverse().find((v): v is number => v !== null) ?? 0;
+      const tail = base.slice(n, n + fc).map((v) => {
+        const val = v ?? lastBase;
+        if (basePeak > 0) {
+          return Math.min(100, Math.max(0, Math.round((val / basePeak) * 100)));
+        }
+        return lastRescaled;
+      });
+      return [...rescaledHist, ...tail];
     });
 
     const totalHist: Array<number | null> = hasRealSeries && Array.isArray(realSeries.total)
@@ -291,10 +338,12 @@ export function TrendChart({
     flushArea();
 
     // Render platform curves with clean breaks over null gaps
+    // When a platform is focused, plot only that platform rescaled 0-100 to its own peak
     platforms.forEach((p, pIdx) => {
+      if (focusedIdx >= 0 && pIdx !== focusedIdx) return;
+
       const pData = seriesData[pIdx];
-      const isDimmed = focusedPlatform !== null && focusedPlatform !== p.slug;
-      const strokeW = focusedPlatform === p.slug ? 3.5 : 2.75;
+      const strokeW = focusedIdx === pIdx ? 3.25 : 2.75;
 
       let dParts: string[] = [];
       let inSegment = false;
@@ -315,7 +364,7 @@ export function TrendChart({
           "stroke-width": strokeW,
           "stroke-linejoin": "round",
           "stroke-linecap": "round",
-          opacity: isDimmed ? "0.22" : "1",
+          opacity: "1",
           style: "transition: opacity 0.2s ease;",
         }) as SVGPathElement;
         svg.appendChild(pathEl);
@@ -361,8 +410,8 @@ export function TrendChart({
         svg.appendChild(forecastPolygon);
 
         requestAnimationFrame(() => {
-          forecastPath.style.opacity = isDimmed ? "0.18" : "0.65";
-          forecastPolygon.style.opacity = isDimmed ? "0.02" : "0.06";
+          forecastPath.style.opacity = "0.68";
+          forecastPolygon.style.opacity = "0.06";
         });
       }
     });
@@ -386,7 +435,7 @@ export function TrendChart({
         cy: String(lastY),
         r: "8.5",
         fill: "none",
-        stroke: "#1a73e8",
+        stroke: areaColor,
         "stroke-width": "1.5",
         opacity: "0",
         class: "pulse-beacon",
@@ -396,7 +445,7 @@ export function TrendChart({
         cx: String(lastX),
         cy: String(lastY),
         r: "4.2",
-        fill: "#1a73e8",
+        fill: areaColor,
         stroke: "#ffffff",
         "stroke-width": "1.5",
         opacity: "0",
@@ -496,14 +545,26 @@ export function TrendChart({
       } else {
         platforms.forEach((p, pIdx) => {
           const val = seriesData[pIdx][i];
-          if (val !== null && val !== undefined) {
+          const rawCount = i < n ? rawCountsByPlatform[pIdx]?.[i] : null;
+          const showDot = focusedIdx < 0 || focusedIdx === pIdx;
+          if (showDot && val !== null && val !== undefined) {
             dots[pIdx].setAttribute("cx", String(x(i)));
             dots[pIdx].setAttribute("cy", String(y(val)));
             dots[pIdx].setAttribute("opacity", "1");
           } else {
             dots[pIdx].setAttribute("opacity", "0");
           }
-          tooltipRows += `<div class="flex justify-between items-center gap-4 mt-1.5 text-[11px]"><span class="flex items-center gap-1.5 text-gray-600"><span class="w-1.5 h-1.5 rounded-full" style="background:${p.c}"></span> ${p.id}</span><span class="font-bold text-gray-900 tnum">${val !== null && val !== undefined ? Math.round(val) : "—"}</span></div>`;
+          const idxStr = val !== null && val !== undefined ? String(Math.round(val)) : "—";
+          const hasRaw = rawCount !== null && rawCount !== undefined;
+          const rawText = hasRaw ? `${rawCount} post${rawCount === 1 ? "" : "s"}` : "";
+          const valueHtml =
+            focusedIdx >= 0 && focusedIdx !== pIdx && hasRaw
+              ? `<span class="text-gray-500 font-medium">${rawText}</span>`
+              : hasRaw
+                ? `<span class="text-gray-500 font-medium">${rawText} · </span>${idxStr}/100`
+                : `${idxStr}/100`;
+          const rowHighlight = focusedIdx === pIdx ? "font-semibold text-gray-900" : "text-gray-600";
+          tooltipRows += `<div class="flex justify-between items-center gap-4 mt-1.5 text-[11px]"><span class="flex items-center gap-1.5 ${rowHighlight}"><span class="w-1.5 h-1.5 rounded-full" style="background:${p.c}"></span> ${p.id}</span><span class="font-bold text-gray-900 tnum">${valueHtml}</span></div>`;
         });
       }
 
@@ -527,7 +588,7 @@ export function TrendChart({
 
   const realSeries = topic?.seriesByPlatform;
   const hasRealSeries = realSeries && Array.isArray(realSeries.total) && realSeries.total.length >= 2;
-  const R = RANGES.find((r) => r.id === range)!;
+  const R = RANGES.find((r) => r.id === range) || RANGES[RANGES.length - 1];
   const realN = hasRealSeries ? realSeries.total.length : R.n;
   const rawHist = hasRealSeries ? realSeries.total : seriesFor(topic, range, region);
   const cleanHist = rawHist.filter((v: number | null): v is number => v !== null);
@@ -563,13 +624,10 @@ export function TrendChart({
     topic?.forecastData?.projectedPeakIndex ??
     Math.round(Math.max(...d.slice(Math.max(0, realN - 1), realN + 6), 0));
 
+  const rangeDays = ({ "1H": 1, "3H": 1, "6H": 1, "12H": 1, "1D": 1, "7D": 7, "30D": 30 } as Record<string, number>)[range] || 30;
   const fallbackDaily = Math.max(
     1,
-    Math.round(
-      (volOf(topic, null, region) /
-        (range === "6H" ? 1 : range === "1D" ? 1 : range === "7D" ? 7 : 30)) *
-        1.08
-    )
+    Math.round((volOf(topic, null, region) / rangeDays) * 1.08)
   );
   const projectedDailyMentions = topic?.forecastData?.projectedDailyMentions ?? fallbackDaily;
 
@@ -578,6 +636,15 @@ export function TrendChart({
     { slug: "Reddit", label: "Reddit", color: "#FF4500" },
     { slug: "Telegram", label: "Telegram", color: "#24A1DE" },
   ];
+
+  const focusedRawArr: Array<number | null> | null =
+    focusedPlatform && hasRealSeries && Array.isArray(realSeries?.rawCounts?.[focusedPlatform])
+      ? realSeries.rawCounts[focusedPlatform]
+      : null;
+  const focusedRawPeak = focusedRawArr
+    ? Math.max(...focusedRawArr.filter((v): v is number => v !== null && v !== undefined), 0)
+    : null;
+  const focusedMeta = legendItems.find((li) => li.slug === focusedPlatform) || null;
 
   return (
     <>
@@ -641,11 +708,29 @@ export function TrendChart({
               );
             })}
           </div>
-          {realSeries?.coverageStartLabel && (
-            <span className="text-[11px] font-medium text-gray-500">
-              {realSeries.coverageStartLabel}
-            </span>
-          )}
+          <div className="flex items-center gap-2.5">
+            {focusedMeta && (
+              <button
+                type="button"
+                onClick={() => setFocusedPlatform(null)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#1a73e8] bg-blue-50/70 hover:bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-md transition-colors cursor-pointer tnum"
+              >
+                <span>
+                  {focusedRawPeak === 0
+                    ? `No ${focusedMeta.label} posts in window`
+                    : focusedRawPeak !== null
+                      ? `Scaled to ${focusedMeta.label} peak (${focusedRawPeak} post${focusedRawPeak === 1 ? "" : "s"} max)`
+                      : `Scaled to ${focusedMeta.label} 0–100`}
+                </span>
+                <span className="font-bold">×</span>
+              </button>
+            )}
+            {realSeries?.coverageStartLabel && !focusedMeta && (
+              <span className="text-[11px] font-medium text-gray-500">
+                {realSeries.coverageStartLabel}
+              </span>
+            )}
+          </div>
         </div>
 
         <svg

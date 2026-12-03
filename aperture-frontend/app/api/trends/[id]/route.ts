@@ -20,10 +20,17 @@ export async function GET(
       );
     }
 
-    return NextResponse.json({
-      source: "postgres",
-      trend,
-    });
+    return NextResponse.json(
+      {
+        source: "postgres",
+        trend,
+      },
+      {
+        headers: {
+          "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=120",
+        },
+      }
+    );
   } catch (err) {
     console.error("[/api/trends/[id]] Failed to fetch trend detail:", err);
     return NextResponse.json(

@@ -21,73 +21,137 @@ export const demoTrends: Trend[] = [
   { id: "creator", name: "Creator monetisation", category: "Media & Creators", mentions: 1400000, reach: 18200000, growth: 72, leadingEmotion: "Against", description: "A payout-structure change is reshaping how regional-language creators talk about brand deals and platform trust.", keywords: ["payout change", "rate card leak", "brand deal pricing", "watch-time shift", "platform trust"], hubs: ["Maharashtra", "Uttar Pradesh", "Tamil Nadu", "Delhi"], series: series(7, 72), emotion: emotions([14,19,16,20,23,8]), platforms: [{name:"Reddit",share:45,color:"#1a73e8"},{name:"X",share:32,color:"#9dbef5"},{name:"Telegram",share:23,color:"#d8e7ff"}], events: [{label:"Payout-change post goes viral",value:"26K mentions/hr",at:30},{label:"Rate-card spreadsheet shared",value:"34K mentions/hr",at:80}], narratives: (TOPICS.find(t => t.id === "creator")?.narratives as any) }
 ];
 
+const CLIENT_CACHE_TTL_MS = 60_000;
+const clientTrendsCache = new Map<
+  string,
+  { expiresAt: number; value: { source: "postgres" | "demo"; trends: LiveTrendSummary[] } }
+>();
+const clientTrendsInFlight = new Map<
+  string,
+  Promise<{ source: "postgres" | "demo"; trends: LiveTrendSummary[] }>
+>();
+
+const clientDetailCache = new Map<
+  string,
+  { expiresAt: number; value: { source: "postgres" | "demo"; trend: LiveTrendDetail | null } }
+>();
+const clientDetailInFlight = new Map<
+  string,
+  Promise<{ source: "postgres" | "demo"; trend: LiveTrendDetail | null }>
+>();
+
 export async function fetchLiveTrends(query?: string): Promise<{
   source: "postgres" | "demo";
   trends: LiveTrendSummary[];
+  hadError?: boolean;
 }> {
-  try {
-    const qs = query ? `?q=${encodeURIComponent(query)}` : "";
-    const response = await fetch(`/api/trends${qs}`, { cache: "no-store" });
-    if (response.ok) {
-      const data = await response.json();
-      if (Array.isArray(data.trends) && (data.trends.length > 0 || query)) {
-        return { source: "postgres", trends: data.trends };
-      }
-    }
-  } catch {
-    // Fall back to static demo topics if API/DB is unreachable
+  const key = (query || "").trim().toLowerCase();
+  const now = Date.now();
+  const cached = clientTrendsCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
   }
 
-  return {
-    source: "demo",
-    trends: TOPICS.map((t) => ({
-      ...t,
-      trendKey: `demo:${t.id}`,
-      lastSeenAt: null,
-      status: "demo",
-      isRealData: false,
-    })) as unknown as LiveTrendSummary[],
-  };
+  let promise = clientTrendsInFlight.get(key);
+  if (!promise) {
+    promise = (async () => {
+      try {
+        const qs = query ? `?q=${encodeURIComponent(query)}` : "";
+        const response = await fetch(`/api/trends${qs}`);
+        if (response.ok) {
+          const data = await response.json();
+          if (Array.isArray(data.trends) && (data.trends.length > 0 || query)) {
+            const val: { source: "postgres" | "demo"; trends: LiveTrendSummary[] } = {
+              source: "postgres",
+              trends: data.trends,
+            };
+            clientTrendsCache.set(key, { expiresAt: Date.now() + CLIENT_CACHE_TTL_MS, value: val });
+            return val;
+          }
+        }
+      } catch {
+        // Fall back to static demo topics if API/DB is unreachable
+      }
+
+      return {
+        source: "demo" as const,
+        hadError: true,
+        trends: TOPICS.map((t) => ({
+          ...t,
+          trendKey: `demo:${t.id}`,
+          lastSeenAt: null,
+          status: "demo",
+          isRealData: false,
+        })) as unknown as LiveTrendSummary[],
+      };
+    })().finally(() => {
+      clientTrendsInFlight.delete(key);
+    });
+    clientTrendsInFlight.set(key, promise);
+  }
+
+  return promise;
 }
 
 export async function fetchLiveTrendDetail(
   idOrQuery: string,
   range: string = "30D",
-  region: string = "All India"
+  _region: string = "All India"
 ): Promise<{
   source: "postgres" | "demo";
   trend: LiveTrendDetail | null;
 }> {
-  try {
-    const encoded = encodeURIComponent(idOrQuery);
-    const response = await fetch(
-      `/api/trends/${encoded}?range=${encodeURIComponent(range)}&region=${encodeURIComponent(region)}`,
-      { cache: "no-store" }
-    );
-    if (response.ok) {
-      const data = await response.json();
-      if (data.trend) {
-        return { source: "postgres", trend: data.trend };
-      }
-    }
-    if (response.status === 404) {
-      return { source: "postgres", trend: null };
-    }
-  } catch {
-    // Fall back below if network fails
+  const cacheKey = `${(idOrQuery || "").trim().toLowerCase()}::${range}`;
+  const now = Date.now();
+  const cached = clientDetailCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
   }
 
-  const fallback = TOPICS.find((t) => t.id === idOrQuery) || TOPICS[0];
-  return {
-    source: "demo",
-    trend: {
-      ...fallback,
-      trendKey: `demo:${fallback.id}`,
-      lastSeenAt: null,
-      status: "demo",
-      isRealData: false,
-    } as unknown as LiveTrendDetail,
-  };
+  let promise = clientDetailInFlight.get(cacheKey);
+  if (!promise) {
+    promise = (async () => {
+      try {
+        const encoded = encodeURIComponent(idOrQuery);
+        const response = await fetch(
+          `/api/trends/${encoded}?range=${encodeURIComponent(range)}`
+        );
+        if (response.ok) {
+          const data = await response.json();
+          if (data.trend) {
+            const val: { source: "postgres" | "demo"; trend: LiveTrendDetail | null } = {
+              source: "postgres",
+              trend: data.trend,
+            };
+            clientDetailCache.set(cacheKey, { expiresAt: Date.now() + CLIENT_CACHE_TTL_MS, value: val });
+            return val;
+          }
+        }
+        if (response.status === 404) {
+          return { source: "postgres" as const, trend: null };
+        }
+      } catch {
+        // Fall back below if network fails
+      }
+
+      const fallback = TOPICS.find((t) => t.id === idOrQuery) || TOPICS[0];
+      return {
+        source: "demo" as const,
+        trend: {
+          ...fallback,
+          trendKey: `demo:${fallback.id}`,
+          lastSeenAt: null,
+          status: "demo",
+          isRealData: false,
+        } as unknown as LiveTrendDetail,
+      };
+    })().finally(() => {
+      clientDetailInFlight.delete(cacheKey);
+    });
+    clientDetailInFlight.set(cacheKey, promise);
+  }
+
+  return promise;
 }
 
 export async function getTrends(): Promise<Trend[]> {

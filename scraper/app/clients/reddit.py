@@ -93,26 +93,39 @@ def _arctic_shift_normalize_query(keyword: str) -> str:
 
 
 def _select_arctic_shift_subreddits(clean_kw: str) -> list[str]:
-    """Select up to 4 high-signal Indian subreddits tailored to the trend topic."""
+    """Select up to 7 high-signal Indian subreddits tailored to the trend topic."""
     lower = clean_kw.lower()
-    ordered: list[str] = ["india", "indiasocial"]
-    if any(k in lower for k in ("scout", "bgmi", "pubg", "valorant", "game", "gaming", "esports", "op")):
-        ordered = ["IndianGaming", "indiasocial", "india", "delhi"]
+    ordered: list[str] = [
+        "india", "indiasocial", "IndiaSpeaks", "unitedstatesofindia", "indianews",
+    ]
+    if any(k in lower for k in ("cricket", "ipl", "wicket", "bcci", "kohli", "rohit", "dhoni", "match", "hockey", "sport")):
+        ordered = ["Cricket", "india", "indiasocial", "IndiaSpeaks", "indianews", "delhi", "mumbai"]
+    elif any(k in lower for k in ("scout", "bgmi", "pubg", "valorant", "game", "gaming", "esports", "op")):
+        ordered = ["IndianGaming", "indiasocial", "india", "delhi", "IndiaSpeaks", "bangalore"]
     elif any(k in lower for k in (
         "picture", "movie", "film", "song", "music", "spotify", "trailer", "bollywood",
         "actor", "composer", "panchayat", "season", "series", "episode", "prime", "netflix", "ott", "mirzapur",
     )) or re.search(r"\bs\d+\b", lower):
-        ordered = ["bollywood", "BollyBlindsNGossip", "indiasocial", "india"]
+        ordered = ["bollywood", "BollyBlindsNGossip", "indiasocial", "india", "mumbai", "delhi", "IndiaSpeaks"]
     elif any(k in lower for k in ("ai", "tech", "code", "dev", "software", "startup", "llm", "python", "app")):
-        ordered = ["developersIndia", "india", "indiasocial", "bangalore"]
-    elif any(k in lower for k in ("stock", "ipo", "market", "nifty", "sensex", "finance", "rupee", "buffett", "berkshire")):
-        ordered = ["IndianStockMarket", "india", "indiasocial", "mumbai"]
+        ordered = ["developersIndia", "india", "indiasocial", "bangalore", "IndiaSpeaks", "unitedstatesofindia"]
+    elif any(k in lower for k in ("stock", "ipo", "market", "nifty", "sensex", "finance", "rupee", "buffett", "berkshire", "trading", "focus")):
+        ordered = ["IndianStockMarket", "IndiaInvestments", "india", "indiasocial", "mumbai", "IndiaSpeaks", "indianews"]
     else:
-        ordered = ["india", "indiasocial", "delhi", "bollywood"]
+        ordered = [
+            "india", "indiasocial", "IndiaSpeaks", "unitedstatesofindia",
+            "indianews", "delhi", "mumbai",
+        ]
 
     configured = {s.lower(): s for s in REDDIT_SUBREDDITS}
-    resolved = [configured.get(s.lower(), s) for s in ordered]
-    return resolved[:4]
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for name in ordered:
+        sub = configured.get(name.lower(), name)
+        if sub.lower() not in seen:
+            seen.add(sub.lower())
+            resolved.append(sub)
+    return resolved[:7]
 
 
 async def _arctic_shift_get(
@@ -2035,7 +2048,7 @@ async def _fetch_arctic_shift_search(
     raw_posts = []
     pages_fetched = 0
     last_rate_limit_exc: RedditRateLimitError | None = None
-    deadline = time.monotonic() + 28.0
+    deadline = time.monotonic() + 36.0
 
     # Stage 1: Check cached/recent 100 posts per core subreddit (no expensive full-text scan)
     for sub in subreddits:
@@ -2069,10 +2082,10 @@ async def _fetch_arctic_shift_search(
                 seen_ids.add(pid)
                 raw_posts.append(item)
 
-    # Stage 2: Targeted full-text query on top 2 subreddits only when recent feeds lacked enough hits
+    # Stage 2: Targeted full-text query across top 5 subreddits when recent feeds lacked enough hits
     if len(raw_posts) < limit and last_rate_limit_exc is None:
-        per_sub = max(3, min(10, limit))
-        for sub in subreddits[:2]:
+        per_sub = max(5, min(20, limit))
+        for sub in subreddits[:5]:
             if len(raw_posts) >= limit or time.monotonic() >= deadline:
                 break
             # Omit sort=desc when query= is passed; Arctic Shift returns 422 Timeout otherwise.

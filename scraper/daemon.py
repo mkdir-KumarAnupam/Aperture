@@ -1614,7 +1614,7 @@ def _seed_tier_stats_from_frontend():
     if not FRONTEND_API_URL:
         return
     try:
-        resp = http.get(f"{FRONTEND_API_URL}/api/trends?limit=50", timeout=5)
+        resp = http.get(f"{FRONTEND_API_URL}/api/trends?limit=50&fields=keys", timeout=5)
         if resp.status_code != 200:
             return
         body = resp.json() or {}

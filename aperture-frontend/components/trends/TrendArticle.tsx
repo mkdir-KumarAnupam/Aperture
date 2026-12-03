@@ -94,6 +94,7 @@ export function TrendArticle({
           ago: item.ago || "recently",
           likes: item.likes ?? 0,
           reposts: item.reposts ?? 0,
+          url: item.url || null,
         };
       });
       setFeed(f);
@@ -139,11 +140,15 @@ export function TrendArticle({
   const animatedGrowth = useCountUp(targetGrowth);
 
   return (
-    <article
-      className={`flex-grow w-full order-1 lg:order-2 timeline research-paper-sheet min-w-0 ${
+    <div
+      className={`relative flex-grow w-full order-1 lg:order-2 min-w-0 research-paper-stack ${
         isPrintingSheet ? "dossier-print-enter" : ""
       }`}
     >
+      <div aria-hidden="true" className="research-paper-underlay-2 no-print" />
+      <div aria-hidden="true" className="research-paper-underlay-1 no-print" />
+
+      <article className="relative z-10 w-full timeline research-paper-sheet">
       {/* Editorial Research Report Header (reading mode) */}
       <header className="dossier-cover-masthead mb-10 pb-8 border-b border-gray-200/80 relative">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 mb-5 border-b border-gray-100">
@@ -471,20 +476,33 @@ export function TrendArticle({
                       <p className={`text-[14px] text-[#3c4043] mb-3 leading-relaxed font-medium ${isExpanded ? "" : "line-clamp-3"}`}>
                         {f.text}
                       </p>
-                      <div className="flex items-center gap-3">
-                        <span
-                          className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider"
-                          style={{
-                            color: f.emObj.c,
-                            backgroundColor: `${f.emObj.c}15`
-                          }}
-                        >
-                          {f.emObj.label}
-                        </span>
-                        {(f.likes > 0 || f.reposts > 0) && (
-                          <span className="text-[11px] text-gray-500 font-medium tnum">
-                            {fmt(f.likes)} likes · {fmt(f.reposts)} reposts
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <span
+                            className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider"
+                            style={{
+                              color: f.emObj.c,
+                              backgroundColor: `${f.emObj.c}15`
+                            }}
+                          >
+                            {f.emObj.label}
                           </span>
+                          {(f.likes > 0 || f.reposts > 0) && (
+                            <span className="text-[11px] text-gray-500 font-medium tnum">
+                              {fmt(f.likes)} likes · {fmt(f.reposts)} reposts
+                            </span>
+                          )}
+                        </div>
+                        {f.url && (
+                          <a
+                            href={f.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-[12px] font-semibold text-[#2F65D9] hover:underline shrink-0"
+                          >
+                            Source ↗
+                          </a>
                         )}
                       </div>
                     </div>
@@ -530,6 +548,7 @@ export function TrendArticle({
           ))}
         </div>
       </section>
-    </article>
+      </article>
+    </div>
   );
 }

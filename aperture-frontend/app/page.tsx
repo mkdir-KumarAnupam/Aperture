@@ -1,13 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { NavBar } from "@/components/NavBar";
-import { TOPICS, wavePath, fmt } from "@/lib/data";
+import { TOPICS, fmt, wavePath } from "@/lib/data";
 import { fetchLiveTrends } from "@/lib/api";
 import type { LiveTrendSummary } from "@/lib/trends-service";
 import { PlatformIcon } from "@/components/trends/PlatformIcon";
+
+const DESK_WAVE_CONTOURS: number[][] = [
+  [80, 62, 34, 56, 20, 48, 16, 44, 28, 64],
+  [84, 52, 22, 46, 68, 30, 14, 42, 62, 40],
+  [72, 42, 62, 18, 38, 64, 28, 16, 46, 74],
+  [76, 28, 46, 68, 32, 16, 40, 64, 24, 58],
+];
+
+const DESK_WAVE_HARMONICS: number[][] = [
+  [86, 72, 52, 38, 54, 28, 46, 62, 38, 74],
+  [78, 66, 40, 58, 42, 22, 50, 68, 46, 66],
+  [84, 56, 38, 50, 26, 44, 60, 32, 54, 78],
+  [80, 52, 30, 46, 60, 36, 24, 50, 64, 72],
+];
 
 const FALLBACK_TOPICS = TOPICS.map((t) => ({
   ...t,
@@ -15,59 +29,149 @@ const FALLBACK_TOPICS = TOPICS.map((t) => ({
   lastSeenAt: null,
   status: "demo",
   isRealData: false,
+  sampleSize: t.vol,
+  uniqueAuthors: 0,
+  snapshotCount: 1,
+  timeWindowLabel: "Sample window",
+  growthAvailable: false,
+  emotionAvailable: false,
 })) as unknown as LiveTrendSummary[];
+
+function formatSnapshotIsoDate(iso?: string | null): string {
+  const d = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
+  return d.toISOString().slice(0, 10);
+}
+
+function isSameLocalDay(iso?: string | null): boolean {
+  if (!iso) return true;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  return (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  );
+}
 
 export default function Home() {
   const router = useRouter();
-  const [topics, setTopics] = useState<LiveTrendSummary[]>(FALLBACK_TOPICS);
-  const [dataSource, setDataSource] = useState<"loading" | "postgres" | "demo">("loading");
-  const [topicIndex, setTopicIndex] = useState(0);
-  const [playing, setPlaying] = useState(true);
+  const [topics, setTopics] = useState<LiveTrendSummary[]>([]);
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [isSearchFocused, setIsSearchFocused] = useState(false);
-  const [userTyping, setUserTyping] = useState(false);
-  const [revealed, setRevealed] = useState(false);
-  const [swapState, setSwapState] = useState<"in" | "out">("in");
   const [remoteMatches, setRemoteMatches] = useState<LiveTrendSummary[] | null>(null);
   const [searchingRemote, setSearchingRemote] = useState(false);
   const [navigatingTarget, setNavigatingTarget] = useState<string | null>(null);
+  const [activeDropdownIdx, setActiveDropdownIdx] = useState(-1);
+  const [spotlightFilter, setSpotlightFilter] = useState<"today" | "all">("today");
+  const [hoveredChipId, setHoveredChipId] = useState<string | null>(null);
+  const [deskHovered, setDeskHovered] = useState(false);
+  const [manualHoldUntil, setManualHoldUntil] = useState<number>(0);
+  const [briefTilt, setBriefTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
+  const [spotlightTilt, setSpotlightTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
 
   const searchContainerRef = useRef<HTMLDivElement>(null);
-  const topicIndexRef = useRef(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const briefRef = useRef<HTMLElement>(null);
+  const spotlightRef = useRef<HTMLElement>(null);
 
-  // Load real trends from Postgres via /api/trends
+  const loadTrends = useCallback(() => {
+    setLoadingInitial(true);
+    setLoadError(false);
+    return fetchLiveTrends()
+      .then(({ source, trends, hadError }) => {
+        const usable = trends.length > 0 ? trends : FALLBACK_TOPICS;
+        setTopics(usable);
+        setLoadError(Boolean(hadError && source === "demo"));
+        setSelectedTopicId((prev) => (prev && usable.some((t) => t.id === prev) ? prev : usable[0]?.id || null));
+      })
+      .finally(() => {
+        setLoadingInitial(false);
+      });
+  }, []);
+
   useEffect(() => {
-    let active = true;
-    fetchLiveTrends().then(({ source, trends }) => {
-      if (!active) return;
-      if (trends.length > 0) {
-        setTopics(trends);
-        setTopicIndex(0);
-        topicIndexRef.current = 0;
-        if (!userTyping) {
-          setSearchTerm(trends[0].label);
-        }
-      }
-      setDataSource(source);
-    });
-    return () => {
-      active = false;
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    loadTrends();
+  }, [loadTrends]);
 
-  const featuredTopics = useMemo(() => topics.slice(0, 8), [topics]);
-  const topic = featuredTopics[topicIndex] || topics[0] || FALLBACK_TOPICS[0];
+  const substantialTopics = useMemo(() => {
+    const strong = topics.filter(
+      (t) =>
+        (t.sampleSize ?? t.vol ?? 0) >= 30 &&
+        (t.snapshotCount ?? 1) >= 2 &&
+        Array.isArray(t.posts) &&
+        t.posts.length >= 2
+    );
+    return strong.length >= 3 ? strong : topics;
+  }, [topics]);
+
+  const topic = useMemo(() => {
+    if (substantialTopics.length === 0) return null;
+    return substantialTopics.find((t) => t.id === selectedTopicId) || substantialTopics[0];
+  }, [substantialTopics, selectedTopicId]);
+
+  const quickTopicShortcuts = useMemo(() => substantialTopics.slice(0, 4), [substantialTopics]);
+
+  const rotatableTopics = useMemo(() => substantialTopics.slice(0, 8), [substantialTopics]);
+
+  const selectTopicManually = useCallback((id: string) => {
+    setSelectedTopicId(id);
+    setManualHoldUntil(Date.now() + 20_000);
+  }, []);
+
+  // Automatically rotate Featured Brief across the most recently captured trends when idle
+  useEffect(() => {
+    if (rotatableTopics.length <= 1 || isSearchFocused || searchTerm.trim() || hoveredChipId || deskHovered) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (Date.now() < manualHoldUntil) return;
+      setSelectedTopicId((prev) => {
+        const idx = rotatableTopics.findIndex((t) => t.id === prev);
+        const nextIdx = idx >= 0 ? (idx + 1) % rotatableTopics.length : 0;
+        return rotatableTopics[nextIdx]?.id || prev;
+      });
+    }, 6500);
+    return () => window.clearInterval(timer);
+  }, [rotatableTopics, isSearchFocused, searchTerm, hoveredChipId, deskHovered, manualHoldUntil]);
+
+  const updateTilt = (
+    el: HTMLElement | null,
+    e: React.PointerEvent<HTMLElement>,
+    setter: (v: { rx: number; ry: number }) => void
+  ) => {
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
+    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    setter({
+      rx: Number((-ny * 1.4).toFixed(2)),
+      ry: Number((nx * 1.4).toFixed(2)),
+    });
+  };
+
+  const todaySpotlightTopics = useMemo(() => {
+    const todays = substantialTopics.filter((t) => isSameLocalDay(t.lastSeenAt));
+    return todays.length > 0 ? todays : substantialTopics;
+  }, [substantialTopics]);
+
+  const visibleSpotlightTopics = useMemo(() => {
+    return spotlightFilter === "today" ? todaySpotlightTopics : substantialTopics;
+  }, [spotlightFilter, todaySpotlightTopics, substantialTopics]);
 
   // Live backend search as the user types
   useEffect(() => {
-    if (!userTyping) {
-      setRemoteMatches(null);
-      setSearchingRemote(false);
-      return;
-    }
     const q = searchTerm.trim();
     if (!q) {
-      setRemoteMatches(topics.slice(0, 8));
+      setRemoteMatches(null);
       setSearchingRemote(false);
       return;
     }
@@ -86,69 +190,38 @@ export default function Home() {
       active = false;
       clearTimeout(timer);
     };
-  }, [searchTerm, userTyping, topics]);
+  }, [searchTerm]);
 
   // Close search dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (ev: MouseEvent) => {
       if (searchContainerRef.current && !searchContainerRef.current.contains(ev.target as Node)) {
         setIsSearchFocused(false);
+        setActiveDropdownIdx(-1);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Handlers for manual index change
-  const handleSetTopic = (index: number) => {
-    const target = featuredTopics[index];
-    if (!target) return;
-    topicIndexRef.current = index;
-    setUserTyping(false);
-    setSwapState("out");
-    setTimeout(() => {
-      setTopicIndex(index);
-      setSearchTerm(target.label);
-      setSwapState("in");
-    }, 220);
-  };
-
-  // Timer logic for topic rotation
+  // Keyboard shortcut: "/" focuses search
   useEffect(() => {
-    if (!playing || featuredTopics.length <= 1 || isSearchFocused || userTyping) return;
-    const timer = setInterval(() => {
-      setSwapState("out");
-      setTimeout(() => {
-        const next = (topicIndexRef.current + 1) % featuredTopics.length;
-        topicIndexRef.current = next;
-        setTopicIndex(next);
-        setSearchTerm(featuredTopics[next].label);
-        setSwapState("in");
-      }, 250);
-    }, 7000);
-    return () => clearInterval(timer);
-  }, [playing, featuredTopics, isSearchFocused, userTyping]);
-
-  // Initial reveal sync
-  useEffect(() => {
-    setRevealed(true);
-    setSearchTerm(topic.label);
-    const obs = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((e) => {
-          if (e.isIntersecting) e.target.classList.add("in");
-        });
-      },
-      { threshold: 0.05, rootMargin: "0px 0px -50px 0px" }
-    );
-    document.querySelectorAll(".reveal").forEach((el) => obs.observe(el));
-    return () => obs.disconnect();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const onKeyDown = (e: KeyboardEvent) => {
+      const activeTag = document.activeElement?.tagName;
+      const inEditable = activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT";
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const filteredDropdownTopics = useMemo(() => {
     if (remoteMatches) return remoteMatches.slice(0, 8);
     const q = searchTerm.trim().toLowerCase().replace(/^#/, "");
-    if (!userTyping || !q) return topics.slice(0, 8);
+    if (!q) return topics.slice(0, 8);
     return topics
       .filter(
         (t) =>
@@ -157,11 +230,15 @@ export default function Home() {
           t.cat.toLowerCase().includes(q)
       )
       .slice(0, 8);
-  }, [remoteMatches, searchTerm, userTyping, topics]);
+  }, [remoteMatches, searchTerm, topics]);
+
+  useEffect(() => {
+    setActiveDropdownIdx(-1);
+  }, [filteredDropdownTopics.length, searchTerm]);
 
   const resolveDestinationTopic = (val: string): string => {
     const trimmed = val.trim();
-    if (!trimmed) return topic.id;
+    if (!trimmed) return topic?.id || topics[0]?.id || "";
     const lower = trimmed.toLowerCase();
     const stripped = lower.replace(/^#/, "");
 
@@ -186,6 +263,10 @@ export default function Home() {
 
   const navigateToSearch = (val: string) => {
     const target = resolveDestinationTopic(val);
+    if (!target) {
+      router.push("/trends");
+      return;
+    }
     setNavigatingTarget(target);
     setIsSearchFocused(false);
     router.push(`/trends?topic=${encodeURIComponent(target)}`);
@@ -193,128 +274,261 @@ export default function Home() {
 
   const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSearchFocused && activeDropdownIdx >= 0 && filteredDropdownTopics[activeDropdownIdx]) {
+      const picked = filteredDropdownTopics[activeDropdownIdx];
+      setNavigatingTarget(picked.id);
+      setIsSearchFocused(false);
+      router.push(`/trends?topic=${encodeURIComponent(picked.id)}`);
+      return;
+    }
     navigateToSearch(searchTerm);
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setIsSearchFocused(true);
+      if (filteredDropdownTopics.length > 0) {
+        setActiveDropdownIdx((prev) => (prev + 1) % filteredDropdownTopics.length);
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setIsSearchFocused(true);
+      if (filteredDropdownTopics.length > 0) {
+        setActiveDropdownIdx((prev) => (prev <= 0 ? filteredDropdownTopics.length - 1 : prev - 1));
+      }
+    } else if (e.key === "Enter") {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      if (isSearchFocused && activeDropdownIdx >= 0 && filteredDropdownTopics[activeDropdownIdx]) {
+        const picked = filteredDropdownTopics[activeDropdownIdx];
+        setNavigatingTarget(picked.id);
+        setIsSearchFocused(false);
+        router.push(`/trends?topic=${encodeURIComponent(picked.id)}`);
         return;
       }
-      e.preventDefault();
       navigateToSearch(searchTerm);
     } else if (e.key === "Escape") {
       setIsSearchFocused(false);
+      setActiveDropdownIdx(-1);
     }
   };
 
-  const dPath = wavePath(topic.shape);
+  const emotionBreakdown = useMemo(() => {
+    const palette: Record<string, string> = {
+      excitement: "#2F65D9",
+      supportive: "#18794E",
+      anxiety: "#D97706",
+      sarcasm: "#7C3AED",
+      against: "#C0362C",
+      neutral: "#64748B",
+    };
+    const emo = (topic?.emo || {}) as Record<string, number>;
+    const entries = Object.entries(emo)
+      .filter(([, val]) => Number(val) > 0)
+      .map(([k, v]) => ({
+        key: k,
+        label: k.charAt(0).toUpperCase() + k.slice(1),
+        pct: Number(v),
+        color: palette[k.toLowerCase()] || "#64748B",
+      }));
+    const total = entries.reduce((acc, e) => acc + e.pct, 0) || 1;
+    return entries.map((e) => ({ ...e, widthPct: (e.pct / total) * 100 }));
+  }, [topic]);
+
   const leadingEmotion = useMemo(() => {
-    const emo = (topic.emo || { neutral: 100 }) as Record<string, number>;
+    if (!topic) return "Not enough data";
+    if (topic.emotionAvailable === false) return "Not enough data";
+    const emo = (topic.emo || {}) as Record<string, number>;
     const keys = Object.keys(emo);
-    if (keys.length === 0) return "Neutral";
+    if (keys.length === 0) return "Not enough data";
     const maxKey = keys.reduce((a, b) => (emo[a] > emo[b] ? a : b));
     return `${maxKey.charAt(0).toUpperCase() + maxKey.slice(1)} ${emo[maxKey] ?? 0}%`;
-  }, [topic.emo]);
+  }, [topic]);
+
+  const platformMix = useMemo(() => {
+    if (!topic || !topic.platformMix) return { X: 0, Reddit: 0, Telegram: 0 };
+    return topic.platformMix;
+  }, [topic]);
+
+  const hasLowVolume = !topic || (topic.sampleSize ?? topic.vol ?? 0) < 10;
+  const showGrowthMetric = Boolean(topic && topic.growthAvailable !== false && (topic.sampleSize ?? topic.vol ?? 0) >= 10);
+  const sampleSizeCount = topic ? (topic.sampleSize ?? topic.vol ?? 0) : 0;
+  const timeWindowText = topic?.timeWindowLabel || "Active window";
+  const snapshotIsoDate = formatSnapshotIsoDate(topic?.lastSeenAt);
+
+  const cycleToNextTrend = () => {
+    if (rotatableTopics.length <= 1) return;
+    const idx = rotatableTopics.findIndex((t) => t.id === topic?.id);
+    const next = rotatableTopics[(idx + 1) % rotatableTopics.length];
+    if (next) selectTopicManually(next.id);
+  };
+
+  const activeTopicIndex = useMemo(() => {
+    if (!topic) return 0;
+    const idx = topics.findIndex((t) => t.id === topic.id);
+    return idx >= 0 ? idx : 0;
+  }, [topics, topic]);
+
+  const dWavePath = useMemo(
+    () => wavePath(DESK_WAVE_CONTOURS[activeTopicIndex % DESK_WAVE_CONTOURS.length]),
+    [activeTopicIndex]
+  );
+  const dWaveHarmonicPath = useMemo(
+    () => wavePath(DESK_WAVE_HARMONICS[activeTopicIndex % DESK_WAVE_HARMONICS.length]),
+    [activeTopicIndex]
+  );
 
   return (
-    <div className="research-desk-bg min-h-screen flex flex-col">
-      <NavBar activeTab="Overview" variant="research" showScrollProgress />
+    <div className="min-h-dvh flex flex-col bg-[#F4F5F7] text-[#111827]">
+      <NavBar
+        activeTab="Overview"
+        variant="research"
+        rightSlot={
+          <Link
+            href="/trends"
+            className="inline-flex items-center gap-1.5 bg-white hover:bg-[#F9FAFB] border border-[#E4E7EC] hover:border-[#2F65D9]/50 px-3 py-1.5 rounded-lg text-[#2F65D9] text-[12px] font-semibold transition-all duration-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_0_rgba(15,23,42,0.04),0_6px_14px_-8px_rgba(15,23,42,0.12)] hover:-translate-y-px active:translate-y-px"
+          >
+            <span>Explore Reports</span>
+            <span aria-hidden="true">→</span>
+          </Link>
+        }
+      />
 
-      {/* ── Hero ────────────────────────────────────────── */}
-      <main className="relative z-10 flex flex-col flex-grow justify-between pt-16 sm:pt-20 pb-6 overflow-hidden">
-        <div className="z-0 absolute inset-0 flex items-end pointer-events-none">
-          <svg id="wave" viewBox="0 0 1000 400" preserveAspectRatio="none" className="w-full h-[360px]">
-            <path id="wFill" d={`${dPath} L1000,400 L0,400 Z`} fill="rgba(26,115,232,.07)" />
-            <path id="wLine" d={dPath} fill="none" stroke="#1a73e8" strokeWidth="2.2" strokeOpacity=".55" />
+      <main className="relative flex-grow w-full overflow-x-clip">
+        {/* Subtle Background Signal Wave behind Hero -> Desk Transition */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute inset-x-0 top-[76px] sm:top-[84px] h-[165px] sm:h-[195px] z-0"
+        >
+          <svg
+            id="wave"
+            viewBox="0 0 1000 400"
+            preserveAspectRatio="none"
+            className="w-full h-full"
+          >
+            <defs>
+              <linearGradient id="deskWaveFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#2F65D9" stopOpacity="0.07" />
+                <stop offset="70%" stopColor="#2F65D9" stopOpacity="0.025" />
+                <stop offset="100%" stopColor="#2F65D9" stopOpacity="0" />
+              </linearGradient>
+              <linearGradient id="deskWaveHarmonicFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#2F65D9" stopOpacity="0.03" />
+                <stop offset="100%" stopColor="#2F65D9" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <path d={`${dWaveHarmonicPath} L1000,400 L0,400 Z`} fill="url(#deskWaveHarmonicFill)" />
+            <path
+              d={dWaveHarmonicPath}
+              fill="none"
+              stroke="#2F65D9"
+              strokeWidth="1.2"
+              strokeOpacity="0.14"
+              strokeDasharray="5 5"
+            />
+            <path d={`${dWavePath} L1000,400 L0,400 Z`} fill="url(#deskWaveFill)" />
+            <path d={dWavePath} fill="none" stroke="#2F65D9" strokeWidth="1.8" strokeOpacity="0.24" />
           </svg>
-          <div className="bottom-0 left-0 absolute bg-gray-200/80 w-full h-px"></div>
         </div>
 
-        <div className="z-30 relative flex md:flex-row flex-col flex-grow justify-between items-start md:items-center mx-auto px-6 w-full max-w-[1180px] gap-10">
-          <div className={`w-full md:w-[46%] reveal ${revealed ? "in" : ""}`}>
-            <div className="flex flex-wrap items-center gap-2.5 mb-3.5">
-              <p className="font-bold text-gray-600 text-[11px] uppercase tracking-[0.1em]">
-                Real-time social listening
-              </p>
-              {dataSource === "postgres" && (
-                <span className="inline-flex items-center gap-1.5 bg-white border border-gray-200/90 px-2.5 py-0.5 rounded-full font-semibold text-[10.5px] text-gray-700 shadow-2xs tnum">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#1a73e8] animate-pulse" />
-                  Live · {topics.length} Trends
-                </span>
-              )}
-            </div>
-            <h1 className="font-bold text-[2.5rem] sm:text-[2.75rem] text-gray-900 leading-[1.14] tracking-tight">
-              Listen to what
-              <br />
-              <span
+        <div className="relative z-10 mx-auto w-full max-w-[1260px] px-5 sm:px-8 pt-7 pb-10">
+          {/* ── Compact Research Desk Header + Search ────────────── */}
+          <section className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 pb-7 border-b border-[#E4E7EC]">
+          <div className="max-w-[680px]">
+            <h1 className="font-bold text-[32px] text-[#111827] leading-[1.22] tracking-[-0.025em]">
+              Listen to what{" "}
+              <button
+                type="button"
                 id="heroCountry"
-                className="inline-block bg-white border border-blue-200/80 shadow-2xs my-1.5 px-2.5 py-0.5 rounded-lg text-[#1a73e8]"
+                onClick={cycleToNextTrend}
+                title="Cycle featured topic"
+                className="inline-block bg-white border border-[#2F65D9]/30 hover:border-[#2F65D9] text-[#2F65D9] px-2.5 py-0.5 rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_0_#d8e5fb,0_8px_16px_-8px_rgba(47,101,217,0.28)] transition-all duration-150 hover:-translate-y-0.5 active:translate-y-px cursor-pointer"
               >
                 India
-              </span>
-              <br />
-              is posting about
-              <br />
-              right now
+              </button>{" "}
+              is posting right now
             </h1>
-            <p className="mt-5 max-w-sm text-[15px] text-gray-600 leading-relaxed">
-              Mentions, emotion and influence across X, Reddit, and Telegram — read together, in one place.
+            <p className="mt-2.5 text-[14px] text-[#5B6472] leading-relaxed">
+              Cross-platform monitoring across X, Reddit, and Telegram with cited source posts and sample metadata.
             </p>
           </div>
 
-          <div ref={searchContainerRef} className={`relative flex flex-col items-center md:items-end w-full md:w-[54%] reveal ${revealed ? "in" : ""}`}>
+          <div ref={searchContainerRef} className="relative w-full lg:w-[440px] shrink-0">
             <form
               onSubmit={handleFormSubmit}
-              className="relative flex items-center bg-white shadow-[0_8px_28px_-12px_rgba(15,23,42,0.14)] p-2 pl-6 border border-gray-200/90 focus-within:border-[#1a73e8] focus-within:ring-2 focus-within:ring-blue-100 rounded-full w-full max-w-lg transition-all duration-200"
+              className="flex items-center bg-white border border-[#E4E7EC] focus-within:border-[#2F65D9] rounded-lg px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_0_rgba(15,23,42,0.04),0_10px_24px_-12px_rgba(15,23,42,0.14)] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_3px_0_rgba(47,101,217,0.08),0_14px_28px_-12px_rgba(47,101,217,0.18)] transition-all duration-200"
             >
               <label htmlFor="q" className="sr-only">
                 Search live trend or keyword
               </label>
-              <div className="flex-shrink-0 bg-[#1a73e8] mr-4 rounded-full w-2 h-2 pulse-dot"></div>
+              <svg
+                className="w-4 h-4 text-[#5B6472] mr-2.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
               <input
+                ref={searchInputRef}
                 id="q"
                 type="text"
+                role="combobox"
+                aria-expanded={isSearchFocused}
+                aria-controls="home-search-listbox"
+                aria-activedescendant={activeDropdownIdx >= 0 ? `home-search-option-${activeDropdownIdx}` : undefined}
+                aria-autocomplete="list"
                 autoComplete="off"
-                placeholder="Search trends, hashtags, keywords..."
-                className={`flex-grow bg-transparent outline-none focus:outline-none! min-w-0 text-gray-900 placeholder:text-gray-500 text-lg swap ${swapState}`}
+                placeholder={topic ? `Search topics` : "Search topics, hashtags, or posts..."}
+                className="flex-grow bg-transparent outline-none! min-w-0 text-[14px] text-[#111827] placeholder:text-[#5B6472]/70"
                 value={searchTerm}
-                onFocus={() => {
-                  setIsSearchFocused(true);
-                  setPlaying(false);
-                }}
+                onFocus={() => setIsSearchFocused(true)}
                 onChange={(e) => {
-                  setUserTyping(true);
                   setIsSearchFocused(true);
                   setSearchTerm(e.target.value);
                 }}
                 onKeyDown={handleInputKeyDown}
               />
-              {userTyping && searchTerm && (
+              {searchTerm ? (
                 <button
                   type="button"
                   aria-label="Clear search"
                   onClick={() => {
                     setSearchTerm("");
-                    setUserTyping(true);
+                    searchInputRef.current?.focus();
                   }}
-                  className="text-gray-500 hover:text-gray-800 px-2 text-sm cursor-pointer"
+                  className="text-[#5B6472] hover:text-[#111827] px-2 text-[14px] cursor-pointer"
                 >
                   ×
                 </button>
+              ) : (
+                !isSearchFocused && (
+                  <kbd
+                    aria-hidden="true"
+                    className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 mr-2 text-[12px] font-mono text-[#5B6472] bg-[#F4F5F7] border border-[#E4E7EC] rounded"
+                  >
+                    /
+                  </kbd>
+                )
               )}
               <button
                 type="submit"
                 disabled={Boolean(navigatingTarget)}
-                className="inline-flex items-center gap-2 bg-[#1a73e8] hover:bg-blue-700 disabled:opacity-80 ml-2 px-6 py-2.5 rounded-full font-semibold text-white text-sm whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer shadow-xs"
+                className="inline-flex items-center gap-1.5 bg-[#2F65D9] hover:bg-[#2554BA] disabled:opacity-75 px-3.5 py-1.5 rounded-lg font-semibold text-white text-[14px] whitespace-nowrap transition-all duration-150 hover:-translate-y-px active:translate-y-px cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_0_#1D48A8,0_8px_16px_-6px_rgba(47,101,217,0.4)] active:shadow-[0_1px_0_#1D48A8]"
               >
                 {navigatingTarget ? (
                   <>
-                    <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                    <svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
                       <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
                     </svg>
-                    <span>Loading...</span>
+                    <span>Opening</span>
                   </>
                 ) : (
                   "Explore"
@@ -322,20 +536,113 @@ export default function Home() {
               </button>
             </form>
 
-            {/* Interactive Quick Topic Switcher Pills */}
-            {featuredTopics.length > 0 && (
-              <div className="flex flex-wrap items-center justify-center md:justify-end gap-1.5 mt-3.5 max-w-lg">
-                {featuredTopics.slice(0, 5).map((item, idx) => {
-                  const isActive = idx === topicIndex;
+            {isSearchFocused && (
+              <div
+                id="home-search-listbox"
+                role="listbox"
+                className="top-full right-0 left-0 z-50 absolute bg-white shadow-lg mt-1.5 border border-[#E4E7EC] rounded-lg w-full overflow-hidden"
+              >
+                <div className="flex justify-between items-center bg-[#F4F5F7] px-3.5 py-2 border-[#E4E7EC] border-b font-semibold text-[12px] text-[#5B6472] uppercase tracking-[0.05em]">
+                  <span className="inline-flex items-center gap-1.5">
+                    {searchingRemote && (
+                      <svg className="w-3 h-3 text-[#2F65D9] animate-spin" viewBox="0 0 24 24" fill="none">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                        <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                      </svg>
+                    )}
+                    {searchingRemote ? "Searching..." : searchTerm.trim() ? "Matching topics" : "Tracked topics"}
+                  </span>
+                  <span className="tnum">{searchingRemote ? "..." : `${filteredDropdownTopics.length} results`}</span>
+                </div>
+                <div className="max-h-72 overflow-y-auto overscroll-contain divide-y divide-[#E4E7EC]">
+                  {searchingRemote && filteredDropdownTopics.length === 0 ? (
+                    <div className="p-3.5 space-y-2.5">
+                      {[0, 1, 2].map((i) => (
+                        <div key={i} className="h-9 rounded-lg skeleton-shimmer" />
+                      ))}
+                    </div>
+                  ) : filteredDropdownTopics.length > 0 ? (
+                    filteredDropdownTopics.map((item, idx) => {
+                      const highlighted = idx === activeDropdownIdx;
+                      return (
+                        <button
+                          key={item.id}
+                          id={`home-search-option-${idx}`}
+                          type="button"
+                          role="option"
+                          aria-selected={highlighted}
+                          onMouseEnter={() => setActiveDropdownIdx(idx)}
+                          onClick={() => {
+                            setNavigatingTarget(item.id);
+                            setIsSearchFocused(false);
+                            router.push(`/trends?topic=${encodeURIComponent(item.id)}`);
+                          }}
+                          className={`flex justify-between items-center px-3.5 py-2.5 w-full text-left transition-colors cursor-pointer ${
+                            highlighted ? "bg-[#F4F5F7]" : "hover:bg-[#F9FAFB]"
+                          }`}
+                        >
+                          <div className="min-w-0 pr-3">
+                            <p className={`font-semibold text-[14px] truncate ${highlighted ? "text-[#2F65D9]" : "text-[#111827]"}`}>
+                              {item.name}
+                            </p>
+                            <p className="text-[12px] text-[#5B6472] truncate">
+                              {item.cat} · n = {fmt(item.sampleSize ?? item.vol)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 text-[12px] tnum">
+                            <span
+                              className={`font-semibold ${
+                                item.growthAvailable === false
+                                  ? "text-[#5B6472]"
+                                  : item.growth >= 0
+                                    ? "text-[#18794E]"
+                                    : "text-[#C0362C]"
+                              }`}
+                            >
+                              {item.growthAvailable === false
+                                ? "Not enough data"
+                                : `${item.growth >= 0 ? "+" : ""}${item.growth}%`}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => navigateToSearch(searchTerm)}
+                      className="flex justify-between items-center hover:bg-[#F4F5F7] px-3.5 py-3 w-full text-left transition-colors cursor-pointer"
+                    >
+                      <div>
+                        <p className="font-semibold text-[#111827] text-[14px]">Search posts for &ldquo;{searchTerm}&rdquo;</p>
+                        <p className="text-[12px] text-[#5B6472]">Query collected X, Reddit &amp; Telegram posts</p>
+                      </div>
+                      <span className="font-semibold text-[#2F65D9] text-[12px]">Search →</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Floating 3D trend tabs */}
+            {quickTopicShortcuts.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {quickTopicShortcuts.map((item, idx) => {
+                  const active = topic?.id === item.id;
+                  const driftClass =
+                    idx % 3 === 0 ? "sky-drift-a" : idx % 3 === 1 ? "sky-drift-b" : "sky-drift-c";
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => handleSetTopic(idx)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all duration-200 cursor-pointer border ${
-                        isActive
-                          ? "bg-white border-[#1a73e8]/50 text-[#1a73e8] font-semibold shadow-2xs"
-                          : "bg-white/70 hover:bg-white border-gray-200/80 text-gray-600 hover:text-gray-900"
+                      onMouseEnter={() => setHoveredChipId(item.id)}
+                      onMouseLeave={() => setHoveredChipId(null)}
+                      onClick={() => selectTopicManually(item.id)}
+                      style={{ animationDelay: `${-(idx * 1.45)}s` }}
+                      className={`${driftClass} px-2.5 py-1 rounded-lg border text-[12px] font-medium transition-all duration-150 cursor-pointer active:translate-y-px ${
+                        active
+                          ? "bg-[#2F65D9] border-[#2F65D9] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_0_#1D48A8,0_10px_18px_-6px_rgba(47,101,217,0.42)]"
+                          : "bg-white border-[#E4E7EC] hover:border-[#2F65D9]/60 text-[#111827] hover:text-[#2F65D9] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_0_rgba(15,23,42,0.04),0_8px_16px_-8px_rgba(15,23,42,0.14)]"
                       }`}
                     >
                       {item.label}
@@ -344,205 +651,463 @@ export default function Home() {
                 })}
               </div>
             )}
-
-            {isSearchFocused && (
-              <div className="top-full right-0 left-0 md:left-auto z-50 absolute bg-white shadow-xl mt-2 border border-gray-200/90 rounded-2xl w-full max-w-lg overflow-hidden">
-                <div className="flex justify-between items-center bg-[#F4F5F7] px-4 py-2 border-gray-200/80 border-b font-bold text-[10.5px] text-gray-600 uppercase tracking-wider">
-                  <span className="inline-flex items-center gap-1.5">
-                    {searchingRemote && (
-                      <svg className="w-3 h-3 text-[#1a73e8] animate-spin" viewBox="0 0 24 24" fill="none">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-                        <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
-                      </svg>
-                    )}
-                    {searchingRemote
-                      ? "Searching tracked trends..."
-                      : userTyping && searchTerm.trim()
-                        ? "Matching trends in database"
-                        : "Active tracked trends"}
-                  </span>
-                  <span className="tnum">{searchingRemote ? "..." : `${filteredDropdownTopics.length} results`}</span>
-                </div>
-                <div className="max-h-72 overflow-y-auto divide-y divide-gray-100">
-                  {searchingRemote && filteredDropdownTopics.length === 0 ? (
-                    <div className="p-4 space-y-3">
-                      {[0, 1, 2].map((i) => (
-                        <div key={i} className="flex items-center justify-between">
-                          <div className="space-y-1.5">
-                            <div className="h-3.5 w-36 rounded skeleton-shimmer" />
-                            <div className="h-2.5 w-24 rounded skeleton-shimmer" />
-                          </div>
-                          <div className="h-4 w-16 rounded-full skeleton-shimmer" />
-                        </div>
-                      ))}
-                    </div>
-                  ) : filteredDropdownTopics.length > 0 ? (
-                    filteredDropdownTopics.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setNavigatingTarget(item.id);
-                          setIsSearchFocused(false);
-                          router.push(`/trends?topic=${encodeURIComponent(item.id)}`);
-                        }}
-                        className="flex justify-between items-center hover:bg-[#F4F5F7] px-4 py-2.5 w-full text-left transition-colors cursor-pointer"
-                      >
-                        <div className="min-w-0 pr-3">
-                          <p className="font-semibold text-gray-900 text-sm truncate">{item.name}</p>
-                          <p className="text-[11px] text-gray-500 truncate">
-                            {item.cat} · {item.kw.slice(0, 3).map((k) => `#${k}`).join(" ")}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <span className="font-bold text-gray-700 text-xs tnum">{fmt(item.vol)} posts</span>
-                          <span className="bg-blue-50 border border-blue-100 px-2 py-0.5 rounded-full font-bold text-[#1a73e8] text-[10px] tnum">
-                            {item.growth >= 0 ? `+${item.growth}%` : `${item.growth}%`}
-                          </span>
-                        </div>
-                      </button>
-                    ))
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => navigateToSearch(searchTerm)}
-                      className="flex justify-between items-center hover:bg-[#F4F5F7] px-4 py-3 w-full text-left transition-colors cursor-pointer"
-                    >
-                      <div>
-                        <p className="font-semibold text-gray-800 text-sm">
-                          Search posts for &ldquo;{searchTerm}&rdquo;
-                        </p>
-                        <p className="text-[11px] text-gray-500">
-                          Query collected X, Reddit &amp; Telegram posts directly
-                        </p>
-                      </div>
-                      <span className="font-bold text-[#1a73e8] text-xs">Search →</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
-        </div>
+        </section>
 
-        <div className="z-10 relative flex justify-end items-center mx-auto mt-20 mb-2 px-6 w-full max-w-[1180px]">
-          <div className="flex items-center space-x-2 bg-white/90 border border-gray-200/80 rounded-full px-3 py-1 shadow-2xs">
-            <div className="flex items-center space-x-1.5">
-              {featuredTopics.map((t, k) => (
-                <button
-                  key={t.id}
-                  aria-label={`Show ${t.label}`}
-                  title={t.label}
-                  onClick={() => handleSetTopic(k)}
-                  className={`rounded-full transition-all duration-200 cursor-pointer ${
-                    k === topicIndex ? "w-6 h-1.5 bg-[#1a73e8]" : "w-1.5 h-1.5 bg-gray-300 hover:bg-gray-400"
-                  }`}
-                />
-              ))}
-            </div>
+        {/* Explicit Error Banner if DB is unreachable */}
+        {loadError && (
+          <div
+            role="status"
+            className="mt-4 bg-white border border-[#E4E7EC] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[14px]"
+          >
+            <p className="text-[#5B6472]">
+              Live database snapshot could not be reached. Displaying fallback sample topics.
+            </p>
             <button
-              onClick={() => setPlaying(!playing)}
-              className="ml-1 text-gray-500 hover:text-gray-900 transition-colors cursor-pointer"
-              aria-label={playing ? "Pause rotation" : "Resume rotation"}
+              type="button"
+              onClick={loadTrends}
+              className="px-3 py-1 rounded-lg border border-[#E4E7EC] hover:border-[#2F65D9] text-[#2F65D9] text-[12px] font-semibold cursor-pointer transition-colors"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                {playing ? (
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.75" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                ) : (
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.75" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664zM21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                )}
-              </svg>
+              Retry
             </button>
           </div>
-        </div>
-      </main>
+        )}
 
-      {/* ── Why trending: Framed White Research Preview Sheet ── */}
-      <section className={`relative z-10 reveal ${revealed ? "in" : ""} px-6 pt-10 pb-14`}>
-        <div className="mx-auto max-w-[1180px] bg-white rounded-2xl border border-gray-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_14px_34px_-20px_rgba(15,23,42,0.08)] p-6 sm:p-8 lg:p-10">
-          <div className="flex flex-wrap justify-between items-center gap-3 pb-6 mb-7 border-b border-gray-100">
-            <div>
-              <p className="text-[11px] font-bold text-gray-500 uppercase tracking-[0.12em] mb-1">
-                Live Snapshot · {topic.cat}
-              </p>
-              <h2 className="font-bold text-gray-900 text-xl sm:text-2xl tracking-tight">
-                Why is <span className={`text-[#1a73e8] swap ${swapState}`}>{topic.label}</span> trending?
-              </h2>
-            </div>
-            <Link
-              href={`/trends?topic=${encodeURIComponent(topic.id)}`}
-              className="inline-flex items-center gap-2 bg-[#F4F5F7] hover:bg-white border border-gray-200/90 hover:border-[#1a73e8]/45 px-4 py-2 rounded-xl font-semibold text-gray-800 hover:text-[#1a73e8] text-xs sm:text-sm transition-all duration-200 shadow-2xs active:scale-[0.98]"
-            >
-              <svg className="w-4 h-4 text-[#1a73e8]" viewBox="0 0 24 24" fill="none">
-                <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" />
-                <circle cx="12" cy="12" r="3" fill="currentColor" />
-              </svg>
-              <span>Open Full Report</span>
-            </Link>
-          </div>
-
-          <div className={`swap ${swapState}`}>
-            <div id="cards" className="gap-4 grid grid-cols-1 md:grid-cols-3">
-              {topic.posts.map((p, i) => (
-                <Link
-                  key={i}
-                  href={`/trends?topic=${encodeURIComponent(topic.id)}`}
-                  style={{ animationDelay: `${i * 55}ms` }}
-                  className="ui-rise group bg-[#F4F5F7]/70 hover:bg-white rounded-xl border border-gray-200/80 hover:border-[#1a73e8]/40 hover:-translate-y-0.5 hover:shadow-xs p-4 flex items-start space-x-3.5 transition-all duration-200 cursor-pointer"
-                >
-                  <PlatformIcon
-                    platform={p.tag || p.src}
-                    size="xl"
-                    shape="rounded"
-                    customBg={p.c}
-                    className="shadow-xs shrink-0"
-                  />
-                  <div className="flex flex-col justify-between pt-0.5 pb-0.5 min-w-0">
-                    <h3 className="font-medium text-gray-900 group-hover:text-[#1a73e8] text-sm leading-snug card-title transition-colors">
-                      {p.t}
-                    </h3>
-                    <p className="mt-2 text-gray-500 text-[11.5px] font-medium">
-                      {p.ago} · {p.src}
-                    </p>
+        {/* ── Main Research Desk Grid: Featured Brief (Left) + Today's Spotlight (Right) ── */}
+        <div
+          onMouseEnter={() => setDeskHovered(true)}
+          onMouseLeave={() => setDeskHovered(false)}
+          className="mt-7 grid grid-cols-1 lg:grid-cols-[1.5fr_1fr] gap-6 items-start"
+          style={{ perspective: "1800px" }}
+        >
+          {/* LEFT COLUMN: FEATURED BRIEF */}
+          <section
+            ref={briefRef}
+            onPointerMove={(e) => updateTilt(briefRef.current, e, setBriefTilt)}
+            onPointerLeave={() => setBriefTilt({ rx: 0, ry: 0 })}
+            aria-label="Featured brief"
+            className="bg-white rounded-xl border border-[#E4E7EC] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_4px_rgba(15,23,42,0.04),0_14px_30px_-14px_rgba(15,23,42,0.14),0_24px_48px_-24px_rgba(47,101,217,0.1)] overflow-hidden transition-transform duration-300 ease-out will-change-transform"
+            style={{
+              transform: `rotateX(${briefTilt.rx}deg) rotateY(${briefTilt.ry}deg)`,
+              transformStyle: "preserve-3d",
+            }}
+          >
+            {/* Header & Blue Slanted Hashtag Box */}
+            <div className="p-6 border-b border-[#E4E7EC] flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#5B6472] mb-2">
+                  Featured Brief
+                </p>
+                {loadingInitial && !topic ? (
+                  <div className="space-y-2.5">
+                    <div className="h-7 w-72 rounded-lg skeleton-shimmer" />
+                    <div className="h-4 w-full rounded-lg skeleton-shimmer" />
                   </div>
+                ) : topic ? (
+                  <>
+                    <h2 className="font-bold text-[20px] text-[#111827] leading-snug tracking-tight flex flex-wrap items-center gap-2">
+                      <span>Why is</span>
+                      <span
+                        className="inline-block bg-[#2F65D9] text-white px-3 py-0.5 text-[20px] font-semibold"
+                        style={{ clipPath: "polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%)" }}
+                      >
+                        {topic.label}
+                      </span>
+                      <span>trending?</span>
+                    </h2>
+                    <div className="mt-3 space-y-1.5">
+                      <span className="inline-block bg-[#F4F5F7] border border-[#E4E7EC] px-2 py-0.5 rounded-lg text-[12px] font-medium text-[#5B6472]">
+                        AI summary · Inferred
+                      </span>
+                      <p className="text-[14px] text-[#5B6472] leading-relaxed line-clamp-3">
+                        {topic.desc}
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-[14px] text-[#5B6472]">No tracked topics available yet.</p>
+                )}
+              </div>
+
+              {topic && (
+                <Link
+                  href={`/trends?topic=${encodeURIComponent(topic.id)}&snapshot=${snapshotIsoDate}`}
+                  className="shrink-0 inline-flex items-center gap-1.5 bg-white hover:bg-[#F4F5F7] border border-[#E4E7EC] hover:border-[#2F65D9] px-3.5 py-2 rounded-lg font-semibold text-[#2F65D9] text-[14px] transition-all duration-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_0_rgba(15,23,42,0.04),0_6px_12px_-6px_rgba(15,23,42,0.1)] hover:-translate-y-px active:translate-y-px"
+                >
+                  <span>Open Full Report</span>
+                  <span aria-hidden="true">→</span>
                 </Link>
-              ))}
+              )}
             </div>
 
-            {/* Unified Headline Key Figures Strip */}
-            <div id="stats" className="grid grid-cols-2 md:grid-cols-4 gap-3 bg-[#F4F5F7] border border-gray-200/80 rounded-xl px-5 py-4 mt-6">
-              {[
-                ["Mentions", fmt(topic.vol), false],
-                ["Reach", fmt(topic.reach), false],
-                ["Growth", (topic.growth >= 0 ? "+" : "") + topic.growth + "%", true],
-                ["Leading emotion", leadingEmotion, false],
-              ].map(([k, v, accent], idx) => (
-                <div
-                  key={k as string}
-                  style={{ animationDelay: `${idx * 45}ms` }}
-                  className={`ui-rise rounded-lg px-2 py-1 transition-all duration-200 hover:-translate-y-0.5 hover:bg-white hover:shadow-2xs ${
-                    idx > 0 ? "md:border-l md:border-gray-200/80 md:pl-4" : ""
+            {/* Source Mix Legend & Geographic Coverage */}
+            {topic && (
+              <div className="px-6 py-3.5 bg-[#F4F5F7]/45 border-b border-[#E4E7EC] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-3.5 text-[12px]">
+                  <span className="font-semibold uppercase tracking-[0.06em] text-[#5B6472]">
+                    Source mix
+                  </span>
+                  {hasLowVolume ? (
+                    <span className="text-[#5B6472] font-medium">Not enough data (n = {sampleSizeCount})</span>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-3.5 text-[#111827] tnum">
+                        {(
+                          [
+                            ["X", platformMix.X, "#111827"],
+                            ["Reddit", platformMix.Reddit, "#FF4500"],
+                            ["Telegram", platformMix.Telegram, "#0088CC"],
+                          ] as const
+                        ).map(([plat, pct, color]) => (
+                          <span key={plat} className="inline-flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-xs" style={{ backgroundColor: color }} />
+                            <span className="text-[#5B6472]">{plat}</span>
+                            <span className="font-semibold">{pct}%</span>
+                          </span>
+                        ))}
+                      </div>
+                      <div className="w-28 h-2 rounded bg-[#E4E7EC] overflow-hidden flex" aria-hidden="true">
+                        <div className="h-full bg-[#111827]" style={{ width: `${platformMix.X}%` }} />
+                        <div className="h-full bg-[#FF4500]" style={{ width: `${platformMix.Reddit}%` }} />
+                        <div className="h-full bg-[#0088CC]" style={{ width: `${platformMix.Telegram}%` }} />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {Array.isArray(topic.hubs) && topic.hubs.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[12px] shrink-0">
+                    <span className="font-semibold uppercase tracking-[0.06em] text-[#5B6472] mr-0.5">
+                      Regions
+                    </span>
+                    {topic.hubs.slice(0, 2).map((hub) => (
+                      <Link
+                        key={hub}
+                        href={`/trends?topic=${encodeURIComponent(topic.id)}&region=${encodeURIComponent(hub)}`}
+                        className="bg-white border border-[#E4E7EC] hover:border-[#2F65D9] text-[#111827] hover:text-[#2F65D9] rounded-lg px-2.5 py-0.5 font-medium transition-colors"
+                      >
+                        {hub}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Quoted Posts with Original Source Links */}
+            <div className="p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#5B6472]">
+                  Quoted evidence posts
+                </p>
+                {topic && (
+                  <span className="text-[12px] text-[#5B6472] tnum">
+                    n = {fmt(sampleSizeCount)} posts · {timeWindowText}
+                  </span>
+                )}
+              </div>
+
+              {loadingInitial && !topic ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="h-36 rounded-lg skeleton-shimmer" />
+                  ))}
+                </div>
+              ) : topic && topic.posts.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {topic.posts.slice(0, 3).map((p, i) => (
+                    <article
+                      key={`${topic.id}-post-${i}`}
+                      className="rounded-lg border border-[#E4E7EC] hover:border-[#2F65D9]/50 bg-white p-4 flex flex-col justify-between transition-all duration-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_0_rgba(15,23,42,0.03),0_6px_14px_-8px_rgba(15,23,42,0.1)] hover:-translate-y-0.5 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_3px_0_rgba(47,101,217,0.08),0_12px_24px_-10px_rgba(15,23,42,0.16)]"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-2.5">
+                          <div className="inline-flex items-center gap-1.5 min-w-0">
+                            <PlatformIcon platform={p.tag || p.src} size="sm" shape="rounded" customBg={p.c} />
+                            <span className="text-[12px] font-semibold text-[#111827] truncate">
+                              {p.author || p.src}
+                            </span>
+                          </div>
+                          <span className="text-[12px] text-[#5B6472] shrink-0">{p.ago}</span>
+                        </div>
+                        <p className="text-[14px] text-[#111827] leading-relaxed line-clamp-3">{p.t}</p>
+                      </div>
+
+                      <div className="mt-3.5 pt-3 border-t border-[#E4E7EC] flex items-center justify-between gap-2 text-[12px]">
+                        {p.url ? (
+                          <a
+                            href={p.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-[#2F65D9] hover:underline"
+                          >
+                            Source ↗
+                          </a>
+                        ) : (
+                          <span className="text-[#5B6472]">Source unavailable</span>
+                        )}
+                        <Link
+                          href={`/trends?topic=${encodeURIComponent(topic.id)}`}
+                          className="text-[#5B6472] hover:text-[#2F65D9] font-medium"
+                        >
+                          Context →
+                        </Link>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-[#E4E7EC] bg-[#F4F5F7]/50 p-5 text-[14px] text-[#5B6472]">
+                  Not enough data — no collected evidence posts yet for this topic.
+                </div>
+              )}
+            </div>
+
+            {/* Headline Figures with Sample Size, Time Window & Low-Data Guard */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-[#E4E7EC] bg-[#F4F5F7]/35 divide-y sm:divide-y-0 sm:divide-x divide-[#E4E7EC]">
+              <div className="p-5 hover:bg-white transition-colors">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.05em] text-[#5B6472]">Mentions</p>
+                <p className="mt-1.5 text-[20px] font-bold text-[#111827] tnum">
+                  {loadingInitial && !topic ? "—" : fmt(topic?.vol || 0)}
+                </p>
+                <p
+                  title={topic ? `n = ${fmt(sampleSizeCount)} posts · ${timeWindowText}` : ""}
+                  className="mt-1 text-[12px] text-[#5B6472] tnum truncate"
+                >
+                  {topic ? `n = ${fmt(sampleSizeCount)} · ${timeWindowText}` : "—"}
+                </p>
+              </div>
+
+              <div className="p-5 hover:bg-white transition-colors">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.05em] text-[#5B6472]">Reach</p>
+                <p className="mt-1.5 text-[20px] font-bold text-[#111827] tnum">
+                  {loadingInitial && !topic ? "—" : hasLowVolume ? "Not enough data" : fmt(topic?.reach || 0)}
+                </p>
+                <p
+                  title={topic ? (topic.uniqueAuthors ? `${fmt(topic.uniqueAuthors)} authors · ${timeWindowText}` : `Estimated · ${timeWindowText}`) : ""}
+                  className="mt-1 text-[12px] text-[#5B6472] tnum truncate"
+                >
+                  {topic
+                    ? topic.uniqueAuthors
+                      ? `${fmt(topic.uniqueAuthors)} authors · ${timeWindowText}`
+                      : `Estimated · ${timeWindowText}`
+                    : "—"}
+                </p>
+              </div>
+
+              <div className="p-5 hover:bg-white transition-colors">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.05em] text-[#5B6472]">Growth</p>
+                <p
+                  className={`mt-1.5 text-[20px] font-bold tnum ${
+                    loadingInitial && !topic
+                      ? "text-[#111827]"
+                      : !showGrowthMetric
+                        ? "text-[14px] font-semibold text-[#5B6472] py-1"
+                        : topic!.growth >= 0
+                          ? "text-[#18794E]"
+                          : "text-[#C0362C]"
                   }`}
                 >
-                  <p className="text-[11px] font-semibold text-gray-600">{k as string}</p>
-                  <p className={`text-lg font-bold tnum mt-0.5 ${accent ? "text-[#1a73e8]" : "text-gray-900"}`}>
-                    {v as React.ReactNode}
-                  </p>
+                  {loadingInitial && !topic
+                    ? "—"
+                    : !showGrowthMetric
+                      ? "Not enough data"
+                      : `${topic!.growth >= 0 ? "+" : ""}${topic!.growth}%`}
+                </p>
+                <p
+                  title={topic ? `${topic.snapshotCount ?? 1} snapshots · ${timeWindowText}` : ""}
+                  className="mt-1 text-[12px] text-[#5B6472] tnum truncate"
+                >
+                  {topic ? `${topic.snapshotCount ?? 1} snaps · ${timeWindowText}` : "—"}
+                </p>
+              </div>
+
+              <div className="p-5 hover:bg-white transition-colors">
+                <div className="flex items-center justify-between gap-1">
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.05em] text-[#5B6472]">Emotion</p>
+                  <span className="text-[12px] text-[#5B6472]">Inferred</span>
                 </div>
-              ))}
+                <p
+                  className={`mt-1.5 tnum ${
+                    leadingEmotion === "Not enough data"
+                      ? "text-[14px] font-semibold text-[#5B6472] py-1"
+                      : "text-[20px] font-bold text-[#111827]"
+                  }`}
+                >
+                  {loadingInitial && !topic ? "—" : leadingEmotion}
+                </p>
+                {emotionBreakdown.length > 0 && leadingEmotion !== "Not enough data" ? (
+                  <div className="mt-2 flex h-1.5 w-full rounded bg-[#E4E7EC] overflow-hidden" aria-label="Inferred emotion distribution">
+                    {emotionBreakdown.map((seg) => (
+                      <span
+                        key={seg.key}
+                        title={`${seg.label}: ${seg.pct}% (inferred)`}
+                        className="h-full"
+                        style={{ width: `${seg.widthPct}%`, backgroundColor: seg.color }}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-1 text-[12px] text-[#5B6472]">Inferred from posts (n = {sampleSizeCount})</p>
+                )}
+              </div>
             </div>
-          </div>
+
+            {/* Methodology & Limits */}
+            <div className="px-6 py-3.5 border-t border-[#E4E7EC] bg-white">
+              <p className="text-[12px] text-[#5B6472] leading-relaxed">
+                <strong className="font-semibold text-[#111827]">Methodology &amp; limits:</strong> Sampled from public X, Reddit, and Telegram posts matching tracked topics — these platforms do not represent all of India. Summaries, emotions, and audience demographics are inferred by AI.
+              </p>
+            </div>
+          </section>
+
+          {/* RIGHT PANE: TODAY'S TOP NEWS / TODAY'S SPOTLIGHT */}
+          <aside
+            ref={spotlightRef}
+            onPointerMove={(e) => updateTilt(spotlightRef.current, e, setSpotlightTilt)}
+            onPointerLeave={() => setSpotlightTilt({ rx: 0, ry: 0 })}
+            aria-label="Today's spotlight breaking topics"
+            className="bg-white rounded-xl border border-[#E4E7EC] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_4px_rgba(15,23,42,0.04),0_14px_30px_-14px_rgba(15,23,42,0.14),0_24px_48px_-24px_rgba(47,101,217,0.08)] overflow-hidden transition-transform duration-300 ease-out will-change-transform"
+            style={{
+              transform: `rotateX(${spotlightTilt.rx}deg) rotateY(${spotlightTilt.ry}deg)`,
+              transformStyle: "preserve-3d",
+            }}
+          >
+            <div className="px-6 py-5 border-b border-[#E4E7EC] flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#5B6472]">
+                  Today&apos;s Spotlight
+                </p>
+                <h2 className="text-[16px] font-bold text-[#111827] mt-1">
+                  Tracked breaking topics ({visibleSpotlightTopics.length})
+                </h2>
+              </div>
+
+              <div className="inline-flex bg-[#F4F5F7] border border-[#E4E7EC] rounded-lg p-0.5 text-[12px]">
+                <button
+                  type="button"
+                  onClick={() => setSpotlightFilter("today")}
+                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                    spotlightFilter === "today" ? "bg-white text-[#111827]" : "text-[#5B6472] hover:text-[#111827]"
+                  }`}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSpotlightFilter("all")}
+                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                    spotlightFilter === "all" ? "bg-white text-[#111827]" : "text-[#5B6472] hover:text-[#111827]"
+                  }`}
+                >
+                  All
+                </button>
+              </div>
+            </div>
+
+            {loadingInitial && visibleSpotlightTopics.length === 0 ? (
+              <div className="p-5 space-y-4">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <div key={i} className="h-24 rounded-lg skeleton-shimmer" />
+                ))}
+              </div>
+            ) : visibleSpotlightTopics.length === 0 ? (
+              <div className="p-6 text-[14px] text-[#5B6472]">
+                No breaking topics recorded for today yet. Switch to &ldquo;All&rdquo; to inspect recent archived briefings.
+              </div>
+            ) : (
+              <div className="max-h-[630px] overflow-y-auto overscroll-contain divide-y divide-[#E4E7EC]">
+                {visibleSpotlightTopics.map((item, idx) => {
+                  const isSelected = topic?.id === item.id;
+                  const leadPost = item.posts?.[0];
+                  const itemSample = item.sampleSize ?? item.vol ?? 0;
+                  const hasItemGrowth = item.growthAvailable !== false && itemSample >= 10;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`px-6 py-4 transition-colors ${
+                        isSelected ? "bg-[#F4F5F7]/80 border-l-2 border-l-[#2F65D9]" : "hover:bg-[#F9FAFB]"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => selectTopicManually(item.id)}
+                          className="text-left min-w-0 flex-1 cursor-pointer group"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-[12px] font-semibold text-[#5B6472] tnum">#{idx + 1}</span>
+                            <span
+                              className={`font-semibold text-[14px] truncate ${
+                                isSelected ? "text-[#2F65D9]" : "text-[#111827] group-hover:text-[#2F65D9]"
+                              }`}
+                            >
+                              {item.label}
+                            </span>
+                          </div>
+                        </button>
+
+                        <span
+                          className={`text-[12px] font-semibold tnum shrink-0 ${
+                            !hasItemGrowth
+                              ? "text-[#5B6472]"
+                              : item.growth >= 0
+                                ? "text-[#18794E]"
+                                : "text-[#C0362C]"
+                          }`}
+                        >
+                          {!hasItemGrowth
+                            ? "Not enough data"
+                            : `${item.growth >= 0 ? "+" : ""}${item.growth}%`}
+                        </span>
+                      </div>
+
+                      {leadPost && (
+                        <p className="mt-1.5 text-[14px] text-[#5B6472] leading-snug line-clamp-1">
+                          {leadPost.t}
+                        </p>
+                      )}
+
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5B6472] tnum">
+                        <span>
+                          n = {fmt(itemSample)} · {item.timeWindowLabel || "Active"}
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {leadPost?.url && (
+                            <a
+                              href={leadPost.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#2F65D9] hover:underline font-medium"
+                            >
+                              Source ↗
+                            </a>
+                          )}
+                          <Link
+                            href={`/trends?topic=${encodeURIComponent(item.id)}&snapshot=${formatSnapshotIsoDate(item.lastSeenAt)}`}
+                            className="text-[#111827] hover:text-[#2F65D9] font-medium"
+                          >
+                            Report →
+                          </Link>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </aside>
         </div>
 
-        <div className="flex justify-center mt-10 mb-2">
-          <div
-            className="relative flex items-center bg-white border border-gray-200/80 shadow-xs px-4 py-2 font-medium text-[#1a73e8] text-sm floating"
-            style={{ clipPath: "polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%)" }}
-          >
+        {/* Clean White "Made with Love" 3D Floating Container */}
+        <footer className="flex justify-center mt-8">
+          <div className="bg-white border border-[#E4E7EC] rounded-lg px-4 py-1.5 font-medium text-[#2F65D9] text-[12px] floating shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_3px_0_rgba(203,213,225,0.55),0_10px_22px_-8px_rgba(15,23,42,0.14)]">
             Made with Love
           </div>
+        </footer>
         </div>
-      </section>
+      </main>
     </div>
   );
 }

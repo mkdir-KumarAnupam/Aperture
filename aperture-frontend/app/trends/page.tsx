@@ -84,7 +84,7 @@ function TrendsContent() {
     setLoadingDetail(true);
     setNotFoundQuery(null);
 
-    fetchLiveTrendDetail(target, range, region).then(({ source, trend }) => {
+    fetchLiveTrendDetail(target, range).then(({ source, trend }) => {
       if (!active) return;
       if (trend) {
         setActiveTopic(trend);
@@ -100,7 +100,7 @@ function TrendsContent() {
     return () => {
       active = false;
     };
-  }, [topicId, rawTopic, range, region]);
+  }, [topicId, rawTopic, range]);
 
   // Keep URL in sync with presentation state and slide index
   useEffect(() => {
@@ -284,7 +284,7 @@ function TrendsContent() {
   );
 
   return (
-    <div className="research-desk-bg">
+    <div className="research-desk-bg trends-table-surface overflow-x-clip">
       {/* Presentation Mode Elements */}
       <div id="presentProgress">
         <div

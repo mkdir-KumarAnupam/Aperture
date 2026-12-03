@@ -19,12 +19,27 @@ export interface LiveTrendSummary {
   label: string;
   mentions: string;
   shape: number[];
-  posts: { src: string; c: string; t: string; ago: string; tag: string }[];
+  posts: {
+    src: string;
+    c: string;
+    t: string;
+    ago: string;
+    tag: string;
+    url?: string | null;
+    author?: string;
+    publishedAt?: string | null;
+  }[];
   narratives: Narrative[];
   lastSeenAt: string | null;
   status: string;
   isRealData: boolean;
   platformMix?: { X: number; Reddit: number; Telegram: number };
+  sampleSize?: number;
+  uniqueAuthors?: number;
+  snapshotCount?: number;
+  timeWindowLabel?: string;
+  growthAvailable?: boolean;
+  emotionAvailable?: boolean;
 }
 
 export interface LiveTrendDetail extends LiveTrendSummary {
@@ -34,6 +49,12 @@ export interface LiveTrendDetail extends LiveTrendSummary {
     Reddit: (number | null)[];
     Telegram: (number | null)[];
     total: (number | null)[];
+    rawCounts?: {
+      X: (number | null)[];
+      Reddit: (number | null)[];
+      Telegram: (number | null)[];
+      total: (number | null)[];
+    };
     coverageStartLabel?: string | null;
     forecastTail: {
       X: number[];
@@ -56,6 +77,7 @@ export interface LiveTrendDetail extends LiveTrendSummary {
     emotionKey: string;
     emotionLabel: string;
     emotionColor: string;
+    url?: string | null;
   }[];
   networkGraph: {
     nodes: {
@@ -161,6 +183,150 @@ export interface LiveTrendDetail extends LiveTrendSummary {
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface LiveTrendKeySummary {
+  id: string;
+  trendKey: string;
+  name: string;
+  label: string;
+  vol: number;
+  status: string;
+  lastSeenAt: string | null;
+}
+
+interface RawTrendDetailBundle {
+  id: string;
+  trendKey: string;
+  name: string;
+  trendDescription?: string | null;
+  status: string;
+  lastSeenAt: string | null;
+  events: any[];
+  snapshots: any[];
+  narrativePool: any[];
+  narrativeEventLinks: any[];
+  narrativeSnapshots: any[];
+  networkRels: any[];
+  totalEventCount?: number;
+  totalSnapPosts?: number;
+  uniqueAuthors?: number;
+  earliestPostAt?: string | null;
+  latestPostAt?: string | null;
+  platformTotals?: { X: number; Reddit: number; Telegram: number };
+}
+
+interface TrendsMemoryCache {
+  keys?: { expiresAt: number; data: LiveTrendKeySummary[] } | null;
+  keysInFlight?: Promise<LiveTrendKeySummary[]> | null;
+  list?: { expiresAt: number; data: LiveTrendSummary[] } | null;
+  listInFlight?: Promise<LiveTrendSummary[]> | null;
+  detailBundles: Map<string, { expiresAt: number; data: RawTrendDetailBundle }>;
+  detailAliasToId: Map<string, { expiresAt: number; id: string }>;
+  detailInFlight: Map<string, Promise<RawTrendDetailBundle | null>>;
+}
+
+const SERVER_CACHE_TTL_MS = 90_000;
+const MAX_DETAIL_CACHE_ENTRIES = 40;
+
+const globalForTrendsCache = globalThis as typeof globalThis & {
+  __apertureTrendsCacheV4?: TrendsMemoryCache;
+};
+
+function getTrendsCache(): TrendsMemoryCache {
+  if (!globalForTrendsCache.__apertureTrendsCacheV4) {
+    globalForTrendsCache.__apertureTrendsCacheV4 = {
+      keys: null,
+      keysInFlight: null,
+      list: null,
+      listInFlight: null,
+      detailBundles: new Map(),
+      detailAliasToId: new Map(),
+      detailInFlight: new Map(),
+    };
+  }
+  return globalForTrendsCache.__apertureTrendsCacheV4;
+}
+
+function resolveSourcePostUrl(ev: any): string | null {
+  const plat = String(ev?.platform || "").toLowerCase();
+  const postId = ev?.platform_post_id ? String(ev.platform_post_id).trim() : "";
+  const handle = ev?.handle ? String(ev.handle).replace(/^@/, "").trim() : "";
+
+  if (plat === "x" || plat === "twitter") {
+    if (/^\d{5,}$/.test(postId)) {
+      return handle && !/^\d+$/.test(handle)
+        ? `https://x.com/${encodeURIComponent(handle)}/status/${postId}`
+        : `https://x.com/i/web/status/${postId}`;
+    }
+  }
+
+  if (plat === "reddit" || plat === "rd") {
+    const perm = typeof ev?.reddit_permalink === "string" ? ev.reddit_permalink.trim() : "";
+    if (perm.startsWith("http://") || perm.startsWith("https://")) return perm;
+    if (perm.startsWith("/")) return `https://www.reddit.com${perm}`;
+    if (postId.startsWith("t3_") && postId.length > 3) {
+      return `https://www.reddit.com/comments/${postId.slice(3)}`;
+    }
+  }
+
+  if (plat === "telegram" || plat === "tg") {
+    const tgMatch = postId.match(/^telegram:channel:([^:]+):(\d+)$/);
+    const channelUser =
+      (typeof ev?.telegram_channel === "string" && ev.telegram_channel.replace(/^@/, "").trim()) ||
+      (handle && !handle.includes(" ") && !/^\d+$/.test(handle) ? handle : "");
+    if (tgMatch && channelUser) {
+      return `https://t.me/${encodeURIComponent(channelUser)}/${tgMatch[2]}`;
+    }
+  }
+
+  if (Array.isArray(ev?.urls)) {
+    for (const u of ev.urls) {
+      const candidate = typeof u === "string" ? u : u?.expanded_url || u?.url;
+      if (
+        typeof candidate === "string" &&
+        /^https?:\/\//i.test(candidate) &&
+        !candidate.includes("t.co/")
+      ) {
+        return candidate;
+      }
+    }
+  }
+
+  return null;
+}
+
+function computeTimeWindowLabel(earliest?: string | Date | null, latest?: string | Date | null): string {
+  if (!earliest && !latest) return "Active window";
+  const t1 = earliest ? new Date(earliest).getTime() : NaN;
+  const t2 = latest ? new Date(latest).getTime() : NaN;
+  if (!Number.isFinite(t1) || !Number.isFinite(t2) || t2 <= t1) {
+    if (Number.isFinite(t2)) {
+      return `Updated ${new Date(t2).toLocaleDateString("en-IN", { month: "short", day: "numeric" })}`;
+    }
+    return "Active window";
+  }
+  const diffHours = Math.max(1, Math.round((t2 - t1) / 3_600_000));
+  if (diffHours < 24) return `Last ${diffHours}h window`;
+  const diffDays = Math.round(diffHours / 24);
+  if (diffDays <= 7) return `Last ${diffDays}d`;
+  if (diffDays <= 30) return `Last ${diffDays}d`;
+  const dt1 = new Date(t1);
+  const dt2 = new Date(t2);
+  const sameYear = dt1.getFullYear() === dt2.getFullYear();
+  if (!sameYear) {
+    return `${dt1.toLocaleDateString("en-IN", { month: "short", year: "numeric" })}–${dt2.toLocaleDateString("en-IN", { month: "short", year: "numeric" })}`;
+  }
+  const fmtOpts: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+  return `${dt1.toLocaleDateString("en-IN", fmtOpts)}–${dt2.toLocaleDateString("en-IN", fmtOpts)}`;
+}
+
+function setBoundedDetailCache(cache: TrendsMemoryCache, id: string, data: RawTrendDetailBundle, expiresAt: number) {
+  if (cache.detailBundles.size >= MAX_DETAIL_CACHE_ENTRIES && !cache.detailBundles.has(id)) {
+    const oldestKey = cache.detailBundles.keys().next().value;
+    if (oldestKey) cache.detailBundles.delete(oldestKey);
+  }
+  cache.detailBundles.set(id, { expiresAt, data });
+}
 
 function fmtCompact(n: number): string {
   if (n >= 1e6) {
@@ -699,7 +865,7 @@ function resolveGeoScoresAndOrigin(params: {
         ? mapStateNameFromGeo(ev.region)
         : null;
     const locMatch = !explicit && ev.location ? inferIndianStateFromText(String(ev.location)) : null;
-    const bioSubText = [ev.platform_data?.subreddit, ev.bio].filter(Boolean).join(" ");
+    const bioSubText = [ev.subreddit ?? ev.platform_data?.subreddit, ev.bio].filter(Boolean).join(" ");
     const bioMatch = !explicit && !locMatch && bioSubText ? inferIndianStateFromText(bioSubText) : null;
     const bodyText = [ev.title, ev.content_text].filter(Boolean).join(" ");
     const textMatch = !explicit && !locMatch && !bioMatch && bodyText ? inferIndianStateFromText(bodyText) : null;
@@ -804,12 +970,124 @@ function classifyLanguageLabel(code?: string | null): string {
   return "Regional";
 }
 
-export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSummary[]> {
+function filterLiveTrendSummaries(summaries: LiveTrendSummary[], searchQuery?: string, limit?: number): LiveTrendSummary[] {
+  const q = (searchQuery || "").trim();
+  let result = summaries;
+  if (q) {
+    const lower = q.toLowerCase();
+    const stripped = lower.replace(/^#/, "");
+    result = summaries.filter((t) => {
+      return (
+        t.name.toLowerCase().includes(lower) ||
+        t.name.toLowerCase().replace(/^#/, "").includes(stripped) ||
+        t.trendKey.toLowerCase().includes(lower) ||
+        t.kw.some((k) => k.toLowerCase().includes(stripped)) ||
+        t.desc.toLowerCase().includes(lower) ||
+        t.posts.some((p) => p.t.toLowerCase().includes(lower))
+      );
+    });
+  }
+  if (typeof limit === "number" && Number.isFinite(limit) && limit > 0) {
+    return result.slice(0, limit);
+  }
+  return result;
+}
+
+export async function listLiveTrendKeys(limit: number = 100): Promise<LiveTrendKeySummary[]> {
   const pool = getDbPool();
   if (!pool) return [];
 
-  const q = (searchQuery || "").trim();
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit || 100)));
+  const cache = getTrendsCache();
+  const now = Date.now();
+  if (cache.keys && cache.keys.expiresAt > now) {
+    return cache.keys.data.slice(0, safeLimit);
+  }
 
+  if (!cache.keysInFlight) {
+    cache.keysInFlight = (async () => {
+      const res = await pool.query(
+        `
+        SELECT
+          t.id,
+          t.trend_key,
+          t.canonical_label,
+          t.status,
+          t.last_seen_at,
+          GREATEST(
+            COALESCE(ev_stats.event_count, 0),
+            COALESCE(snap_stats.total_snap_posts, 0)
+          )::int AS vol
+        FROM trends t
+        LEFT JOIN LATERAL (
+          SELECT COUNT(*)::int AS event_count
+          FROM trend_events te
+          WHERE te.trend_id = t.id
+        ) ev_stats ON true
+        LEFT JOIN LATERAL (
+          SELECT
+            COUNT(*)::int AS snap_count,
+            COALESCE(SUM(ts.post_count), 0)::int AS total_snap_posts,
+            MAX(ts.captured_at) AS latest_captured_at
+          FROM trend_snapshots ts
+          WHERE ts.trend_id = t.id
+        ) snap_stats ON true
+        WHERE t.trend_key LIKE 'trend:%'
+           OR COALESCE(snap_stats.snap_count, 0) > 0
+           OR COALESCE(ev_stats.event_count, 0) > 0
+        ORDER BY
+          (COALESCE(ev_stats.event_count, 0) >= 30 AND COALESCE(snap_stats.snap_count, 0) >= 2) DESC,
+          COALESCE(snap_stats.latest_captured_at, t.last_seen_at) DESC NULLS LAST,
+          COALESCE(ev_stats.event_count, 0) DESC
+        LIMIT 200
+        `
+      );
+      const keys: LiveTrendKeySummary[] = res.rows.map((r) => ({
+        id: r.id,
+        trendKey: r.trend_key,
+        name: r.canonical_label,
+        label: r.canonical_label,
+        vol: Number(r.vol || 0),
+        status: r.status || "active",
+        lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
+      }));
+      cache.keys = { expiresAt: Date.now() + SERVER_CACHE_TTL_MS, data: keys };
+      return keys;
+    })().finally(() => {
+      cache.keysInFlight = null;
+    });
+  }
+
+  const allKeys = await cache.keysInFlight;
+  return allKeys.slice(0, safeLimit);
+}
+
+export async function listLiveTrends(searchQuery?: string, limit?: number): Promise<LiveTrendSummary[]> {
+  const pool = getDbPool();
+  if (!pool) return [];
+
+  const cache = getTrendsCache();
+  const now = Date.now();
+  if (cache.list && cache.list.expiresAt > now) {
+    return filterLiveTrendSummaries(cache.list.data, searchQuery, limit);
+  }
+
+  if (!cache.listInFlight) {
+    cache.listInFlight = fetchLiveTrendSummariesFromDb(pool)
+      .then((allSummaries) => {
+        cache.list = { expiresAt: Date.now() + SERVER_CACHE_TTL_MS, data: allSummaries };
+        return allSummaries;
+      })
+      .finally(() => {
+        cache.listInFlight = null;
+      });
+  }
+
+  const summaries = await cache.listInFlight;
+  return filterLiveTrendSummaries(summaries, searchQuery, limit);
+}
+
+async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof getDbPool>>): Promise<LiveTrendSummary[]> {
   // Fetch all real trends (exclude zero-snapshot synthetic test keys unless matched explicitly)
   const trendsRes = await pool.query(
     `
@@ -822,18 +1100,34 @@ export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSum
       t.first_seen_at,
       t.last_seen_at,
       COALESCE(ev_stats.event_count, 0)::int AS event_count,
+      COALESCE(ev_stats.x_count, 0)::int AS x_count,
+      COALESCE(ev_stats.reddit_count, 0)::int AS reddit_count,
+      COALESCE(ev_stats.telegram_count, 0)::int AS telegram_count,
+      COALESCE(ev_stats.follower_reach, 0)::bigint AS follower_reach,
+      COALESCE(ev_stats.unique_authors, 0)::int AS unique_authors,
+      ev_stats.earliest_post_at,
+      ev_stats.latest_post_at,
       COALESCE(snap_stats.snap_count, 0)::int AS snap_count,
       COALESCE(snap_stats.total_snap_posts, 0)::int AS total_snap_posts,
       COALESCE(snap_stats.max_reach, 0)::bigint AS max_reach,
       COALESCE(snap_stats.latest_score, 0)::numeric AS latest_score,
       snap_stats.latest_captured_at,
       ls.sentiment_data,
-      ls.demo_data,
-      tn.narratives AS narrative_pool
+      ls.google_trends_data
     FROM trends t
     LEFT JOIN LATERAL (
-      SELECT COUNT(*) AS event_count
+      SELECT
+        COUNT(*) AS event_count,
+        COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('x', 'twitter')) AS x_count,
+        COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('reddit', 'rd')) AS reddit_count,
+        COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('telegram', 'tg')) AS telegram_count,
+        COALESCE(SUM(COALESCE(a.follower_count, 0)), 0) AS follower_reach,
+        COUNT(DISTINCT e.author_id) AS unique_authors,
+        MIN(COALESCE(e.published_at, e.observed_at)) AS earliest_post_at,
+        MAX(COALESCE(e.published_at, e.observed_at)) AS latest_post_at
       FROM trend_events te
+      JOIN events e ON e.id = te.event_id
+      LEFT JOIN authors a ON a.id = e.author_id
       WHERE te.trend_id = t.id
     ) ev_stats ON true
     LEFT JOIN LATERAL (
@@ -849,7 +1143,7 @@ export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSum
     LEFT JOIN LATERAL (
       SELECT
         tss.data AS sentiment_data,
-        tds.data AS demo_data
+        tds.data->'googleTrends' AS google_trends_data
       FROM trend_snapshots ts
       LEFT JOIN trend_sentiment_snapshots tss ON tss.snapshot_id = ts.id
       LEFT JOIN trend_demographic_snapshots tds ON tds.snapshot_id = ts.id
@@ -857,12 +1151,14 @@ export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSum
       ORDER BY ts.captured_at DESC
       LIMIT 1
     ) ls ON true
-    LEFT JOIN trend_narratives tn
-      ON LOWER(tn.trend_label) = LOWER(t.canonical_label)
     WHERE t.trend_key LIKE 'trend:%'
        OR COALESCE(snap_stats.snap_count, 0) > 0
        OR COALESCE(ev_stats.event_count, 0) > 0
-    ORDER BY COALESCE(ev_stats.event_count, 0) DESC, t.last_seen_at DESC NULLS LAST
+    ORDER BY
+      (COALESCE(ev_stats.event_count, 0) >= 30 AND COALESCE(snap_stats.snap_count, 0) >= 2) DESC,
+      COALESCE(snap_stats.latest_captured_at, t.last_seen_at) DESC NULLS LAST,
+      COALESCE(ev_stats.event_count, 0) DESC
+    LIMIT 100
     `
   );
 
@@ -871,44 +1167,89 @@ export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSum
 
   const trendIds = rows.map((r) => r.id);
 
-  // Batch fetch top posts, hashtags, platform counts, and snapshot series across all trends
+  // Batch fetch top 15 engagement/recent posts and latest 40 snapshots per trend
   const [eventsRes, snapsRes] = await Promise.all([
     pool.query(
       `
       SELECT
-        te.trend_id,
-        e.id AS event_id,
-        e.platform,
-        e.content_text,
-        e.title,
-        e.published_at,
-        e.observed_at,
-        e.likes,
-        e.reposts,
-        e.replies,
-        e.hashtags,
-        e.detected_language,
-        e.platform_data,
-        a.handle,
-        a.region,
-        a.location,
-        a.bio,
-        a.follower_count
-      FROM trend_events te
-      JOIN events e ON e.id = te.event_id
-      LEFT JOIN authors a ON a.id = e.author_id
-      WHERE te.trend_id = ANY($1::uuid[])
-      ORDER BY (COALESCE(e.likes, 0) + COALESCE(e.reposts, 0) + COALESCE(e.replies, 0)) DESC,
-               COALESCE(e.published_at, e.observed_at) DESC
+        trend_id,
+        event_id,
+        platform,
+        platform_post_id,
+        urls,
+        reddit_permalink,
+        telegram_channel,
+        content_text,
+        title,
+        published_at,
+        observed_at,
+        likes,
+        reposts,
+        replies,
+        hashtags,
+        detected_language,
+        subreddit,
+        handle,
+        region,
+        location,
+        bio,
+        follower_count
+      FROM (
+        SELECT
+          te.trend_id,
+          e.id AS event_id,
+          e.platform,
+          e.platform_post_id,
+          e.urls,
+          (e.platform_data->>'permalink') AS reddit_permalink,
+          (e.platform_data->>'channelUsername') AS telegram_channel,
+          e.content_text,
+          e.title,
+          e.published_at,
+          e.observed_at,
+          e.likes,
+          e.reposts,
+          e.replies,
+          e.hashtags,
+          e.detected_language,
+          (e.platform_data->>'subreddit') AS subreddit,
+          a.handle,
+          a.region,
+          a.location,
+          a.bio,
+          a.follower_count,
+          ROW_NUMBER() OVER (
+            PARTITION BY te.trend_id
+            ORDER BY (COALESCE(e.likes, 0) + COALESCE(e.reposts, 0) + COALESCE(e.replies, 0)) DESC,
+                     COALESCE(e.published_at, e.observed_at) DESC
+          ) AS rn
+        FROM trend_events te
+        JOIN events e ON e.id = te.event_id
+        LEFT JOIN authors a ON a.id = e.author_id
+        WHERE te.trend_id = ANY($1::uuid[])
+      ) sub
+      WHERE rn <= 15
+      ORDER BY trend_id, (COALESCE(likes, 0) + COALESCE(reposts, 0) + COALESCE(replies, 0)) DESC,
+               COALESCE(published_at, observed_at) DESC
       `,
       [trendIds]
     ),
     pool.query(
       `
-      SELECT trend_id, captured_at, post_count, score
-      FROM trend_snapshots
-      WHERE trend_id = ANY($1::uuid[])
-      ORDER BY captured_at ASC
+      SELECT trend_id, captured_at, post_count, score, tier
+      FROM (
+        SELECT
+          ts.trend_id,
+          ts.captured_at,
+          ts.post_count,
+          ts.score,
+          ts.tier,
+          ROW_NUMBER() OVER (PARTITION BY ts.trend_id ORDER BY ts.captured_at DESC) AS rn
+        FROM trend_snapshots ts
+        WHERE ts.trend_id = ANY($1::uuid[])
+      ) sub
+      WHERE rn <= 40
+      ORDER BY trend_id, captured_at ASC
       `,
       [trendIds]
     ),
@@ -928,19 +1269,13 @@ export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSum
     snapsByTrend.set(s.trend_id, list);
   }
 
-  let summaries: LiveTrendSummary[] = rows.map((r) => {
+  return rows.map((r) => {
     const trendEvents = eventsByTrend.get(r.id) || [];
     const trendSnaps = snapsByTrend.get(r.id) || [];
 
-    // Aggregate hashtags
+    // Aggregate hashtags from top sampled events
     const tagCounts = new Map<string, number>();
-    const platCounts = { X: 0, Reddit: 0, Telegram: 0 };
-    let followerReach = 0;
-
     for (const ev of trendEvents) {
-      const p = normalizePlatformDisplay(ev.platform);
-      platCounts[p.name] += 1;
-      followerReach += Number(ev.follower_count || 0);
       const tags = Array.isArray(ev.hashtags) ? ev.hashtags : [];
       for (const rawTag of tags) {
         if (typeof rawTag === "string" && rawTag.trim()) {
@@ -957,7 +1292,12 @@ export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSum
       .slice(0, 5)
       .map(([tag]) => tag);
 
-    const totalEvents = trendEvents.length;
+    const totalEvents = Number(r.event_count || trendEvents.length);
+    const platCounts = {
+      X: Number(r.x_count || 0),
+      Reddit: Number(r.reddit_count || 0),
+      Telegram: Number(r.telegram_count || 0),
+    };
     const platformMix =
       totalEvents > 0
         ? {
@@ -971,17 +1311,17 @@ export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSum
         : { X: 50, Reddit: 25, Telegram: 25 };
 
     const vol = Math.max(totalEvents, Number(r.total_snap_posts || 0));
-    const reach = Math.max(Number(r.max_reach || 0), followerReach, vol * 120);
+    const reach = Math.max(Number(r.max_reach || 0), Number(r.follower_reach || 0), vol * 120);
     const growth = computeGrowth(trendSnaps, Number(r.latest_score || 0));
 
-    const googleRegions: any[] = r.demo_data?.googleTrends?.regionals?.regions || [];
+    const googleRegions: any[] = r.google_trends_data?.regionals?.regions || [];
     const { hubs } = resolveGeoScoresAndOrigin({
       googleRegions,
       events: trendEvents,
       platformMix,
     });
 
-    const googleTimeline = r.demo_data?.googleTrends?.timelines?.timeline || null;
+    const googleTimeline = r.google_trends_data?.timelines?.timeline || null;
     const snapCounts = trendSnaps.map((s) => Number(s.post_count || 0));
     const shape = buildWaveShape(googleTimeline, snapCounts);
 
@@ -991,34 +1331,35 @@ export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSum
       const p = normalizePlatformDisplay(ev.platform);
       const rawText = (ev.title || ev.content_text || r.canonical_label).replace(/\s+/g, " ").trim();
       const snippet = rawText.length > 130 ? rawText.slice(0, 127) + "..." : rawText;
+      const rawHandle = ev.handle ? String(ev.handle).trim() : "";
+      const author =
+        p.name === "X" && rawHandle && !rawHandle.startsWith("@")
+          ? `@${rawHandle}`
+          : p.name === "Reddit" && rawHandle && !rawHandle.startsWith("u/")
+            ? `u/${rawHandle}`
+            : rawHandle || p.name;
       return {
         src: p.src,
         c: p.color,
         t: snippet,
         ago: formatAgeOrDate(ev.published_at || ev.observed_at),
         tag: p.tag,
+        url: resolveSourcePostUrl(ev),
+        author,
+        publishedAt: ev.published_at
+          ? new Date(ev.published_at).toISOString()
+          : ev.observed_at
+            ? new Date(ev.observed_at).toISOString()
+            : null,
       };
     });
 
-    const poolItems: any[] = Array.isArray(r.narrative_pool) ? r.narrative_pool : [];
-    const narratives: Narrative[] = poolItems.map((n: any, idx: number) => ({
-      id: n.id || `${r.id}-n-${idx}`,
-      title: n.narrative_text?.slice(0, 72) || "Discovered Narrative",
-      description: n.narrative_text || "",
-      assignedPostsCount: Math.max(1, Math.round(vol / Math.max(1, poolItems.length))),
-      sentiment: resolveNarrativeSentiment({
-        title: n.title || n.narrative_text?.slice(0, 72),
-        description: n.narrative_text,
-        rawResult: n.latest_sentiment || r.sentiment_data?.result,
-        emo,
-        eventCount: trendEvents.length,
-      }),
-      updatedAt: n.updated_at || n.created_at || r.last_seen_at,
-    }));
+    const growthAvailable = Number(r.snap_count || trendSnaps.length) >= 2 && totalEvents >= 10;
+    const emotionAvailable = totalEvents >= 10 && Boolean(r.sentiment_data);
+    const timeWindowLabel = computeTimeWindowLabel(r.earliest_post_at, r.latest_post_at || r.last_seen_at);
 
     const desc =
       r.description ||
-      poolItems[0]?.narrative_text ||
       r.sentiment_data?.narrative?.text ||
       `Live tracked topic with ${vol} collected posts across X, Reddit, and Telegram${kw.length ? ` — related tags: #${kw.slice(0, 3).join(", #")}` : ""}.`;
 
@@ -1050,36 +1391,26 @@ export async function listLiveTrends(searchQuery?: string): Promise<LiveTrendSum
           : [
               {
                 src: "Aperture Pipeline",
-                c: "#1a73e8",
+                c: "#2F65D9",
                 t: `Tracked via Google Trends & social discovery (${r.snap_count} snapshot${r.snap_count === 1 ? "" : "s"})`,
                 ago: formatAgeOrDate(r.last_seen_at),
                 tag: "X",
+                url: null,
               },
             ],
-      narratives,
+      narratives: [],
       lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
       status: r.status || "active",
       isRealData: true,
       platformMix,
+      sampleSize: totalEvents,
+      uniqueAuthors: Number(r.unique_authors || 0),
+      snapshotCount: Number(r.snap_count || trendSnaps.length),
+      timeWindowLabel,
+      growthAvailable,
+      emotionAvailable,
     };
   });
-
-  if (q) {
-    const lower = q.toLowerCase();
-    const stripped = lower.replace(/^#/, "");
-    summaries = summaries.filter((t) => {
-      return (
-        t.name.toLowerCase().includes(lower) ||
-        t.name.toLowerCase().replace(/^#/, "").includes(stripped) ||
-        t.trendKey.toLowerCase().includes(lower) ||
-        t.kw.some((k) => k.toLowerCase().includes(stripped)) ||
-        t.desc.toLowerCase().includes(lower) ||
-        t.posts.some((p) => p.t.toLowerCase().includes(lower))
-      );
-    });
-  }
-
-  return summaries;
 }
 
 export async function getLiveTrendDetail(
@@ -1091,235 +1422,489 @@ export async function getLiveTrendDetail(
   if (!pool) return null;
 
   const raw = decodeURIComponent(idOrQuery || "").trim();
+  if (!raw) return null;
+
   const stripped = raw.replace(/^#/, "").toLowerCase();
+  const aliasKey = raw.toLowerCase();
+  const cache = getTrendsCache();
+  const now = Date.now();
 
-  let trendRow: any = null;
+  const aliasHit = cache.detailAliasToId.get(aliasKey);
+  const candidateId = UUID_REGEX.test(raw)
+    ? raw
+    : aliasHit && aliasHit.expiresAt > now
+      ? aliasHit.id
+      : undefined;
 
-  if (UUID_REGEX.test(raw)) {
-    const res = await pool.query(`SELECT * FROM trends WHERE id = $1 LIMIT 1`, [raw]);
-    trendRow = res.rows[0] || null;
+  if (candidateId) {
+    const bundleHit = cache.detailBundles.get(candidateId);
+    if (bundleHit && bundleHit.expiresAt > now) {
+      return buildTrendDetailFromEvents({
+        ...bundleHit.data,
+        range,
+      });
+    }
   }
 
-  if (!trendRow && raw) {
-    const res = await pool.query(
-      `
-      SELECT t.*,
-        (SELECT COUNT(*) FROM trend_events te WHERE te.trend_id = t.id) AS ev_cnt
-      FROM trends t
-      WHERE LOWER(t.trend_key) = LOWER($1)
-         OR LOWER(t.trend_key) = LOWER('trend:' || $1)
-         OR LOWER(t.trend_key) = LOWER('trend:#' || $2)
-         OR LOWER(t.canonical_label) = LOWER($1)
-         OR REPLACE(LOWER(t.canonical_label), '#', '') = $2
-         OR LOWER(t.canonical_label) LIKE '%' || $2 || '%'
-      ORDER BY
-        CASE
-          WHEN LOWER(t.canonical_label) = LOWER($1) OR REPLACE(LOWER(t.canonical_label), '#', '') = $2 THEN 0
-          ELSE 1
-        END,
-        ev_cnt DESC
-      LIMIT 1
-      `,
-      [raw, stripped]
-    );
-    trendRow = res.rows[0] || null;
-  }
+  const inFlightKey = candidateId || aliasKey;
+  let inFlightPromise = cache.detailInFlight.get(inFlightKey);
+  if (!inFlightPromise) {
+    inFlightPromise = (async (): Promise<RawTrendDetailBundle | null> => {
+      let trendRow: any = null;
 
-  // Fallback: search inside events content_text or hashtags if query didn't match trend name
-  let adHocEvents: any[] = [];
-  if (!trendRow && raw) {
-    const evMatch = await pool.query(
-      `
-      SELECT e.*, a.handle, a.display_name, a.region, a.follower_count
-      FROM events e
-      LEFT JOIN authors a ON a.id = e.author_id
-      WHERE e.content_text ILIKE '%' || $1 || '%'
-         OR e.title ILIKE '%' || $1 || '%'
-         OR EXISTS (
-           SELECT 1 FROM jsonb_array_elements_text(COALESCE(e.hashtags, '[]'::jsonb)) ht
-           WHERE LOWER(ht) LIKE '%' || $2 || '%'
-         )
-      ORDER BY (COALESCE(e.likes, 0) + COALESCE(e.reposts, 0)) DESC, COALESCE(e.published_at, e.observed_at) DESC
-      LIMIT 50
-      `,
-      [raw, stripped]
-    );
-    adHocEvents = evMatch.rows;
-    if (adHocEvents.length === 0) return null;
-  }
+      if (UUID_REGEX.test(raw)) {
+        const res = await pool.query(
+          `
+          SELECT
+            t.id,
+            t.trend_key,
+            t.canonical_label,
+            t.description,
+            t.status,
+            t.last_seen_at,
+            COALESCE(ev_stats.event_count, 0)::int AS ev_cnt,
+            COALESCE(ev_stats.x_count, 0)::int AS x_count,
+            COALESCE(ev_stats.reddit_count, 0)::int AS reddit_count,
+            COALESCE(ev_stats.telegram_count, 0)::int AS telegram_count,
+            COALESCE(ev_stats.unique_authors, 0)::int AS unique_authors,
+            ev_stats.earliest_post_at,
+            ev_stats.latest_post_at,
+            COALESCE((SELECT SUM(ts.post_count) FROM trend_snapshots ts WHERE ts.trend_id = t.id), 0)::int AS total_snap_posts
+          FROM trends t
+          LEFT JOIN LATERAL (
+            SELECT
+              COUNT(*) AS event_count,
+              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('x', 'twitter')) AS x_count,
+              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('reddit', 'rd')) AS reddit_count,
+              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('telegram', 'tg')) AS telegram_count,
+              COUNT(DISTINCT e.author_id) AS unique_authors,
+              MIN(COALESCE(e.published_at, e.observed_at)) AS earliest_post_at,
+              MAX(COALESCE(e.published_at, e.observed_at)) AS latest_post_at
+            FROM trend_events te
+            JOIN events e ON e.id = te.event_id
+            WHERE te.trend_id = t.id
+          ) ev_stats ON true
+          WHERE t.id = $1
+          LIMIT 1
+          `,
+          [raw]
+        );
+        trendRow = res.rows[0] || null;
+      }
 
-  if (!trendRow && adHocEvents.length > 0) {
-    return buildTrendDetailFromEvents({
-      id: `search-${encodeURIComponent(stripped)}`,
-      trendKey: `search:${stripped}`,
-      name: raw,
-      status: "active",
-      lastSeenAt: adHocEvents[0]?.published_at || adHocEvents[0]?.observed_at || null,
-      events: adHocEvents,
-      snapshots: [],
-      narrativePool: [],
-      networkRels: [],
-      range,
+      if (!trendRow && raw) {
+        const res = await pool.query(
+          `
+          SELECT
+            t.id,
+            t.trend_key,
+            t.canonical_label,
+            t.description,
+            t.status,
+            t.last_seen_at,
+            COALESCE(ev_stats.event_count, 0)::int AS ev_cnt,
+            COALESCE(ev_stats.x_count, 0)::int AS x_count,
+            COALESCE(ev_stats.reddit_count, 0)::int AS reddit_count,
+            COALESCE(ev_stats.telegram_count, 0)::int AS telegram_count,
+            COALESCE(ev_stats.unique_authors, 0)::int AS unique_authors,
+            ev_stats.earliest_post_at,
+            ev_stats.latest_post_at,
+            COALESCE((SELECT SUM(ts.post_count) FROM trend_snapshots ts WHERE ts.trend_id = t.id), 0)::int AS total_snap_posts
+          FROM trends t
+          LEFT JOIN LATERAL (
+            SELECT
+              COUNT(*) AS event_count,
+              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('x', 'twitter')) AS x_count,
+              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('reddit', 'rd')) AS reddit_count,
+              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('telegram', 'tg')) AS telegram_count,
+              COUNT(DISTINCT e.author_id) AS unique_authors,
+              MIN(COALESCE(e.published_at, e.observed_at)) AS earliest_post_at,
+              MAX(COALESCE(e.published_at, e.observed_at)) AS latest_post_at
+            FROM trend_events te
+            JOIN events e ON e.id = te.event_id
+            WHERE te.trend_id = t.id
+          ) ev_stats ON true
+          WHERE LOWER(t.trend_key) = LOWER($1)
+             OR LOWER(t.trend_key) = LOWER('trend:' || $1)
+             OR LOWER(t.trend_key) = LOWER('trend:#' || $2)
+             OR LOWER(t.canonical_label) = LOWER($1)
+             OR REPLACE(LOWER(t.canonical_label), '#', '') = $2
+             OR LOWER(t.canonical_label) LIKE '%' || $2 || '%'
+          ORDER BY
+            CASE
+              WHEN LOWER(t.canonical_label) = LOWER($1) OR REPLACE(LOWER(t.canonical_label), '#', '') = $2 THEN 0
+              ELSE 1
+            END,
+            ev_cnt DESC
+          LIMIT 1
+          `,
+          [raw, stripped]
+        );
+        trendRow = res.rows[0] || null;
+      }
+
+      // Fallback: search inside events content_text or hashtags if query didn't match trend name
+      if (!trendRow && raw) {
+        const evMatch = await pool.query(
+          `
+          SELECT
+            e.id,
+            e.event_id,
+            e.platform,
+            e.content_text,
+            e.title,
+            e.published_at,
+            e.observed_at,
+            e.likes,
+            e.reposts,
+            e.replies,
+            e.hashtags,
+            e.detected_language,
+            e.language,
+            e.conversation_id,
+            e.reply_to_author_id,
+            e.quote_of_id,
+            e.forward_of_id,
+            e.mentions,
+            (e.platform_data->>'subreddit') AS subreddit,
+            a.handle,
+            a.external_author_id AS author_external_id,
+            a.display_name,
+            a.region,
+            a.location,
+            a.bio,
+            a.follower_count,
+            a.profile_image_url,
+            a.verified
+          FROM events e
+          LEFT JOIN authors a ON a.id = e.author_id
+          WHERE e.content_text ILIKE '%' || $1 || '%'
+             OR e.title ILIKE '%' || $1 || '%'
+             OR EXISTS (
+               SELECT 1 FROM jsonb_array_elements_text(COALESCE(e.hashtags, '[]'::jsonb)) ht
+               WHERE LOWER(ht) LIKE '%' || $2 || '%'
+             )
+          ORDER BY (COALESCE(e.likes, 0) + COALESCE(e.reposts, 0)) DESC, COALESCE(e.published_at, e.observed_at) DESC
+          LIMIT 50
+          `,
+          [raw, stripped]
+        );
+        const adHocEvents = evMatch.rows;
+        if (adHocEvents.length === 0) return null;
+
+        const adHocBundle: RawTrendDetailBundle = {
+          id: `search-${encodeURIComponent(stripped)}`,
+          trendKey: `search:${stripped}`,
+          name: raw,
+          status: "active",
+          lastSeenAt: adHocEvents[0]?.published_at || adHocEvents[0]?.observed_at || null,
+          events: adHocEvents,
+          snapshots: [],
+          narrativePool: [],
+          narrativeEventLinks: [],
+          narrativeSnapshots: [],
+          networkRels: [],
+        };
+        const expiresAt = Date.now() + SERVER_CACHE_TTL_MS;
+        cache.detailAliasToId.set(aliasKey, { expiresAt, id: adHocBundle.id });
+        setBoundedDetailCache(cache, adHocBundle.id, adHocBundle, expiresAt);
+        return adHocBundle;
+      }
+
+      if (!trendRow) return null;
+
+      const [snapsRes, eventsRes, narrRes, netRes, narLinksRes, narEventsRes, narSnapsRes] = await Promise.all([
+        pool.query(
+          `
+          WITH latest_snaps AS (
+            SELECT
+              ts.id,
+              ts.trend_id,
+              ts.captured_at,
+              ts.created_at,
+              ts.post_count,
+              ts.reach,
+              ts.score,
+              ts.tier,
+              ts.analytics,
+              ROW_NUMBER() OVER (ORDER BY ts.captured_at DESC) AS snap_rn
+            FROM trend_snapshots ts
+            WHERE ts.trend_id = $1
+            ORDER BY ts.captured_at DESC
+            LIMIT 60
+          )
+          SELECT
+            ls.id,
+            ls.trend_id,
+            ls.captured_at,
+            ls.created_at,
+            ls.post_count,
+            ls.reach,
+            ls.score,
+            ls.tier,
+            CASE WHEN ls.snap_rn <= 3 THEN ls.analytics ELSE NULL END AS analytics,
+            tss.data AS sentiment_data,
+            tds.data AS demo_data,
+            tds.age_distribution AS demo_age,
+            tds.gender_distribution AS demo_gender,
+            tds.professional_interests AS demo_cohorts,
+            tns.nodes AS net_nodes,
+            tns.edges AS net_edges,
+            tns.communities,
+            tns.density,
+            tns.top_influencer_score,
+            tns.data AS net_data
+          FROM latest_snaps ls
+          LEFT JOIN trend_sentiment_snapshots tss
+            ON tss.snapshot_id = ls.id AND ls.snap_rn <= 5
+          LEFT JOIN trend_demographic_snapshots tds
+            ON tds.snapshot_id = ls.id AND ls.snap_rn <= 3
+          LEFT JOIN trend_network_snapshots tns
+            ON tns.snapshot_id = ls.id AND ls.snap_rn <= 3
+          ORDER BY ls.captured_at ASC
+          `,
+          [trendRow.id]
+        ),
+        pool.query(
+          `
+          SELECT
+            id,
+            event_id,
+            platform,
+            platform_post_id,
+            urls,
+            reddit_permalink,
+            telegram_channel,
+            content_text,
+            title,
+            published_at,
+            observed_at,
+            likes,
+            reposts,
+            replies,
+            hashtags,
+            detected_language,
+            language,
+            conversation_id,
+            reply_to_author_id,
+            quote_of_id,
+            forward_of_id,
+            mentions,
+            subreddit,
+            handle,
+            author_external_id,
+            display_name,
+            region,
+            location,
+            bio,
+            follower_count,
+            profile_image_url,
+            verified
+          FROM (
+            SELECT
+              e.id,
+              e.event_id,
+              e.platform,
+              e.platform_post_id,
+              e.urls,
+              (e.platform_data->>'permalink') AS reddit_permalink,
+              (e.platform_data->>'channelUsername') AS telegram_channel,
+              e.content_text,
+              e.title,
+              e.published_at,
+              e.observed_at,
+              e.likes,
+              e.reposts,
+              e.replies,
+              e.hashtags,
+              e.detected_language,
+              e.language,
+              e.conversation_id,
+              e.reply_to_author_id,
+              e.quote_of_id,
+              e.forward_of_id,
+              e.mentions,
+              (e.platform_data->>'subreddit') AS subreddit,
+              a.handle,
+              a.external_author_id AS author_external_id,
+              a.display_name,
+              a.region,
+              a.location,
+              a.bio,
+              a.follower_count,
+              a.profile_image_url,
+              a.verified,
+              ROW_NUMBER() OVER (
+                PARTITION BY LOWER(e.platform)
+                ORDER BY COALESCE(e.published_at, e.observed_at) DESC
+              ) AS rn
+            FROM trend_events te
+            JOIN events e ON e.id = te.event_id
+            LEFT JOIN authors a ON a.id = e.author_id
+            WHERE te.trend_id = $1
+          ) sub
+          WHERE rn <= 60
+          ORDER BY COALESCE(published_at, observed_at) DESC
+          LIMIT 150
+          `,
+          [trendRow.id]
+        ),
+        pool.query(
+          `
+          SELECT narratives
+          FROM trend_narratives
+          WHERE LOWER(trend_label) = LOWER($1)
+          LIMIT 1
+          `,
+          [trendRow.canonical_label]
+        ),
+        pool.query(
+          `
+          SELECT
+            nr.relationship_type,
+            nr.platform,
+            nr.occurred_at,
+            nr.metadata,
+            nr.source_external_id,
+            nr.target_external_id,
+            sa.handle AS source_handle,
+            sa.display_name AS source_name,
+            sa.follower_count AS source_followers,
+            sa.profile_image_url AS source_avatar,
+            sa.verified AS source_verified,
+            sa.bio AS source_bio,
+            ta.handle AS target_handle,
+            ta.display_name AS target_name,
+            ta.follower_count AS target_followers,
+            ta.profile_image_url AS target_avatar,
+            ta.verified AS target_verified,
+            ta.bio AS target_bio
+          FROM network_relationships nr
+          JOIN collections c ON c.id = nr.collection_id
+          LEFT JOIN authors sa ON sa.id = nr.source_author_id
+          LEFT JOIN authors ta ON ta.id = nr.target_author_id
+          WHERE c.trend_id = $1
+          ORDER BY nr.occurred_at ASC NULLS LAST
+          LIMIT 250
+          `,
+          [trendRow.id]
+        ),
+        pool
+          .query(
+            `
+            SELECT
+              n.id,
+              n.title,
+              n.description AS narrative_text,
+              n.keywords,
+              n.created_at,
+              n.updated_at,
+              ntl.batch_count,
+              ntl.relevant_event_count,
+              ntl.latest_sentiment,
+              ntl.latest_stance
+            FROM narrative_trend_links ntl
+            JOIN narratives n ON n.id = ntl.narrative_id
+            WHERE ntl.trend_id = $1
+            ORDER BY ntl.relevant_event_count DESC, ntl.last_seen_at DESC
+            LIMIT 40
+            `,
+            [trendRow.id]
+          )
+          .catch(() => ({ rows: [] as any[] })),
+        pool
+          .query(
+            `
+            SELECT narrative_id, event_id, relevance, sentiment_label, stance
+            FROM narrative_event_links
+            WHERE trend_id = $1
+            ORDER BY relevance DESC
+            LIMIT 250
+            `,
+            [trendRow.id]
+          )
+          .catch(() => ({ rows: [] as any[] })),
+        pool
+          .query(
+            `
+            SELECT narrative_id, captured_at, batch_volume, relevant_event_count, affect, distribution, sentiment_result, stance
+            FROM (
+              SELECT
+                narrative_id,
+                captured_at,
+                batch_volume,
+                relevant_event_count,
+                affect,
+                distribution,
+                sentiment_result,
+                stance
+              FROM narrative_snapshots
+              WHERE trend_id = $1
+              ORDER BY captured_at DESC
+              LIMIT 60
+            ) sub
+            ORDER BY captured_at ASC
+            `,
+            [trendRow.id]
+          )
+          .catch(() => ({ rows: [] as any[] })),
+      ]);
+
+      const jsonbPool = Array.isArray(narrRes.rows[0]?.narratives) ? narrRes.rows[0].narratives : [];
+      const mergedPoolMap = new Map<string, any>();
+      for (const row of narLinksRes.rows) {
+        mergedPoolMap.set(String(row.id), row);
+      }
+      for (const item of jsonbPool) {
+        const key = String(item.id || item.narrative_text);
+        if (!mergedPoolMap.has(key)) mergedPoolMap.set(key, item);
+      }
+
+      const bundle: RawTrendDetailBundle = {
+        id: trendRow.id,
+        trendKey: trendRow.trend_key,
+        name: trendRow.canonical_label,
+        trendDescription: trendRow.description || null,
+        status: trendRow.status || "active",
+        lastSeenAt: trendRow.last_seen_at ? new Date(trendRow.last_seen_at).toISOString() : null,
+        events: eventsRes.rows,
+        snapshots: snapsRes.rows,
+        narrativePool: Array.from(mergedPoolMap.values()),
+        narrativeEventLinks: narEventsRes.rows,
+        narrativeSnapshots: narSnapsRes.rows,
+        networkRels: netRes.rows,
+        totalEventCount: Number(trendRow.ev_cnt || eventsRes.rows.length),
+        totalSnapPosts: Number(trendRow.total_snap_posts || 0),
+        uniqueAuthors: Number(trendRow.unique_authors || 0),
+        earliestPostAt: trendRow.earliest_post_at ? new Date(trendRow.earliest_post_at).toISOString() : null,
+        latestPostAt: trendRow.latest_post_at ? new Date(trendRow.latest_post_at).toISOString() : null,
+        platformTotals: {
+          X: Number(trendRow.x_count || 0),
+          Reddit: Number(trendRow.reddit_count || 0),
+          Telegram: Number(trendRow.telegram_count || 0),
+        },
+      };
+
+      const expiresAt = Date.now() + SERVER_CACHE_TTL_MS;
+      setBoundedDetailCache(cache, bundle.id, bundle, expiresAt);
+      cache.detailAliasToId.set(aliasKey, { expiresAt, id: bundle.id });
+      cache.detailAliasToId.set(bundle.name.toLowerCase(), { expiresAt, id: bundle.id });
+      cache.detailAliasToId.set(bundle.name.replace(/^#/, "").toLowerCase(), { expiresAt, id: bundle.id });
+      cache.detailAliasToId.set(bundle.trendKey.toLowerCase(), { expiresAt, id: bundle.id });
+
+      return bundle;
+    })().finally(() => {
+      cache.detailInFlight.delete(inFlightKey);
     });
+
+    cache.detailInFlight.set(inFlightKey, inFlightPromise);
   }
 
-  if (!trendRow) return null;
-
-  const [snapsRes, eventsRes, narrRes, netRes, narLinksRes, narEventsRes, narSnapsRes] = await Promise.all([
-    pool.query(
-      `
-      SELECT
-        ts.*,
-        tss.data AS sentiment_data,
-        tds.data AS demo_data,
-        tds.age_distribution AS demo_age,
-        tds.gender_distribution AS demo_gender,
-        tds.professional_interests AS demo_cohorts,
-        tns.nodes AS net_nodes,
-        tns.edges AS net_edges,
-        tns.communities,
-        tns.density,
-        tns.top_influencer_score,
-        tns.data AS net_data
-      FROM trend_snapshots ts
-      LEFT JOIN trend_sentiment_snapshots tss ON tss.snapshot_id = ts.id
-      LEFT JOIN trend_demographic_snapshots tds ON tds.snapshot_id = ts.id
-      LEFT JOIN trend_network_snapshots tns ON tns.snapshot_id = ts.id
-      WHERE ts.trend_id = $1
-      ORDER BY ts.captured_at ASC
-      `,
-      [trendRow.id]
-    ),
-    pool.query(
-      `
-      SELECT
-        e.*,
-        a.handle,
-        a.external_author_id AS author_external_id,
-        a.display_name,
-        a.region,
-        a.location,
-        a.bio,
-        a.follower_count,
-        a.profile_image_url,
-        a.verified
-      FROM trend_events te
-      JOIN events e ON e.id = te.event_id
-      LEFT JOIN authors a ON a.id = e.author_id
-      WHERE te.trend_id = $1
-      ORDER BY COALESCE(e.published_at, e.observed_at) DESC
-      `,
-      [trendRow.id]
-    ),
-    pool.query(
-      `
-      SELECT narratives
-      FROM trend_narratives
-      WHERE LOWER(trend_label) = LOWER($1)
-      LIMIT 1
-      `,
-      [trendRow.canonical_label]
-    ),
-    pool.query(
-      `
-      SELECT
-        nr.relationship_type,
-        nr.platform,
-        nr.occurred_at,
-        nr.metadata,
-        nr.source_external_id,
-        nr.target_external_id,
-        sa.handle AS source_handle,
-        sa.display_name AS source_name,
-        sa.follower_count AS source_followers,
-        sa.profile_image_url AS source_avatar,
-        sa.verified AS source_verified,
-        sa.bio AS source_bio,
-        ta.handle AS target_handle,
-        ta.display_name AS target_name,
-        ta.follower_count AS target_followers,
-        ta.profile_image_url AS target_avatar,
-        ta.verified AS target_verified,
-        ta.bio AS target_bio
-      FROM network_relationships nr
-      JOIN collections c ON c.id = nr.collection_id
-      LEFT JOIN authors sa ON sa.id = nr.source_author_id
-      LEFT JOIN authors ta ON ta.id = nr.target_author_id
-      WHERE c.trend_id = $1
-      ORDER BY nr.occurred_at ASC NULLS LAST
-      LIMIT 600
-      `,
-      [trendRow.id]
-    ),
-    pool
-      .query(
-        `
-        SELECT
-          n.id,
-          n.title,
-          n.description AS narrative_text,
-          n.keywords,
-          n.created_at,
-          n.updated_at,
-          ntl.batch_count,
-          ntl.relevant_event_count,
-          ntl.latest_sentiment,
-          ntl.latest_stance
-        FROM narrative_trend_links ntl
-        JOIN narratives n ON n.id = ntl.narrative_id
-        WHERE ntl.trend_id = $1
-        ORDER BY ntl.relevant_event_count DESC, ntl.last_seen_at DESC
-        `,
-        [trendRow.id]
-      )
-      .catch(() => ({ rows: [] as any[] })),
-    pool
-      .query(
-        `
-        SELECT narrative_id, event_id, relevance, sentiment_label, stance
-        FROM narrative_event_links
-        WHERE trend_id = $1
-        ORDER BY relevance DESC
-        `,
-        [trendRow.id]
-      )
-      .catch(() => ({ rows: [] as any[] })),
-    pool
-      .query(
-        `
-        SELECT narrative_id, captured_at, batch_volume, relevant_event_count, affect, distribution, sentiment_result, stance
-        FROM narrative_snapshots
-        WHERE trend_id = $1
-        ORDER BY captured_at ASC
-        `,
-        [trendRow.id]
-      )
-      .catch(() => ({ rows: [] as any[] })),
-  ]);
-
-  const jsonbPool = Array.isArray(narrRes.rows[0]?.narratives) ? narrRes.rows[0].narratives : [];
-  const mergedPoolMap = new Map<string, any>();
-  for (const row of narLinksRes.rows) {
-    mergedPoolMap.set(String(row.id), row);
-  }
-  for (const item of jsonbPool) {
-    const key = String(item.id || item.narrative_text);
-    if (!mergedPoolMap.has(key)) mergedPoolMap.set(key, item);
-  }
+  const bundle = await inFlightPromise;
+  if (!bundle) return null;
 
   return buildTrendDetailFromEvents({
-    id: trendRow.id,
-    trendKey: trendRow.trend_key,
-    name: trendRow.canonical_label,
-    trendDescription: trendRow.description || null,
-    status: trendRow.status || "active",
-    lastSeenAt: trendRow.last_seen_at ? new Date(trendRow.last_seen_at).toISOString() : null,
-    events: eventsRes.rows,
-    snapshots: snapsRes.rows,
-    narrativePool: Array.from(mergedPoolMap.values()),
-    narrativeEventLinks: narEventsRes.rows,
-    narrativeSnapshots: narSnapsRes.rows,
-    networkRels: netRes.rows,
+    ...bundle,
     range,
   });
 }
@@ -1337,6 +1922,12 @@ function buildTrendDetailFromEvents(params: {
   narrativeEventLinks?: any[];
   narrativeSnapshots?: any[];
   networkRels: any[];
+  totalEventCount?: number;
+  totalSnapPosts?: number;
+  uniqueAuthors?: number;
+  earliestPostAt?: string | null;
+  latestPostAt?: string | null;
+  platformTotals?: { X: number; Reddit: number; Telegram: number };
   range: string;
 }): LiveTrendDetail {
   const {
@@ -1352,6 +1943,12 @@ function buildTrendDetailFromEvents(params: {
     narrativeEventLinks = [],
     narrativeSnapshots = [],
     networkRels,
+    totalEventCount,
+    totalSnapPosts: totalSnapPostsFromDb,
+    uniqueAuthors: uniqueAuthorsFromDb,
+    earliestPostAt,
+    latestPostAt,
+    platformTotals,
     range,
   } = params;
 
@@ -1392,14 +1989,19 @@ function buildTrendDetailFromEvents(params: {
     .map(([tag]) => tag);
 
   const totalEvents = events.length;
+  const effectivePlatTotal =
+    platformTotals && platformTotals.X + platformTotals.Reddit + platformTotals.Telegram > 0
+      ? platformTotals
+      : platCounts;
+  const platDenom = effectivePlatTotal.X + effectivePlatTotal.Reddit + effectivePlatTotal.Telegram;
   const platformMix =
-    totalEvents > 0
+    platDenom > 0
       ? {
-          X: Math.round((platCounts.X / totalEvents) * 100),
-          Reddit: Math.round((platCounts.Reddit / totalEvents) * 100),
+          X: Math.round((effectivePlatTotal.X / platDenom) * 100),
+          Reddit: Math.round((effectivePlatTotal.Reddit / platDenom) * 100),
           Telegram: Math.max(
             0,
-            100 - Math.round((platCounts.X / totalEvents) * 100) - Math.round((platCounts.Reddit / totalEvents) * 100)
+            100 - Math.round((effectivePlatTotal.X / platDenom) * 100) - Math.round((effectivePlatTotal.Reddit / platDenom) * 100)
           ),
         }
       : { X: 50, Reddit: 25, Telegram: 25 };
@@ -1414,7 +2016,12 @@ function buildTrendDetailFromEvents(params: {
 
   const totalSnapPosts = snapshots.reduce((sum, s) => sum + Number(s.post_count || 0), 0);
   const maxReach = Math.max(...snapshots.map((s) => Number(s.reach || 0)), 0);
-  const vol = Math.max(totalEvents, totalSnapPosts);
+  const vol = Math.max(
+    totalEvents,
+    Number(totalEventCount || 0),
+    totalSnapPosts,
+    Number(totalSnapPostsFromDb || 0)
+  );
   const reach = Math.max(maxReach, followerReach, vol * 120);
   const analyticsGrowth = latestSnap?.analytics?.growthPercent;
   const growth =
@@ -1469,7 +2076,8 @@ function buildTrendDetailFromEvents(params: {
   const rawForecastPayload = rawForecastSnap?.analytics?.forecastData || null;
 
   // Time-series bucketed across real events or snapshots
-  const bucketCount = range === "6H" ? 12 : range === "1D" ? 16 : range === "7D" ? 14 : 20;
+  const bucketCount =
+    ({ "1H": 12, "3H": 12, "6H": 12, "12H": 14, "1D": 16, "7D": 14, "30D": 20 } as Record<string, number>)[range] || 20;
   const {
     seriesByPlatform,
     projectedPeakIndex,
@@ -1655,6 +2263,7 @@ function buildTrendDetailFromEvents(params: {
       emotionKey: postEmotion,
       emotionLabel: meta.label,
       emotionColor: meta.color,
+      url: resolveSourcePostUrl(ev),
     };
   });
 
@@ -1675,6 +2284,7 @@ function buildTrendDetailFromEvents(params: {
       t: rawText.length > 130 ? rawText.slice(0, 127) + "..." : rawText,
       ago: formatAgeOrDate(ev.published_at || ev.observed_at),
       tag: p.tag,
+      url: resolveSourcePostUrl(ev),
     };
   });
 
@@ -1709,6 +2319,12 @@ function buildTrendDetailFromEvents(params: {
     status,
     isRealData: true,
     platformMix,
+    sampleSize: Number(totalEventCount || events.length),
+    uniqueAuthors: Number(uniqueAuthorsFromDb || 0),
+    snapshotCount: snapshots.length,
+    timeWindowLabel: computeTimeWindowLabel(earliestPostAt, latestPostAt || lastSeenAt),
+    growthAvailable: snapshots.length >= 2 && Number(totalEventCount || events.length) >= 10,
+    emotionAvailable: Number(totalEventCount || events.length) >= 10 && Boolean(latestWithAffect?.sentiment_data),
     seriesByPlatform,
     stateScores,
     languages,
@@ -1749,19 +2365,23 @@ function buildRealTimeSeries(
     .sort((a, b) => a - b);
 
   const rangeMsMap: Record<string, number> = {
+    "1H": 1 * 3600_000,
+    "3H": 3 * 3600_000,
     "6H": 6 * 3600_000,
+    "12H": 12 * 3600_000,
     "1D": 24 * 3600_000,
     "7D": 7 * 86400_000,
     "30D": 30 * 86400_000,
   };
   const windowMs = rangeMsMap[range] || 30 * 86400_000;
+  const minEventsForRange = windowMs <= 3 * 3600_000 ? 2 : 4;
 
   let datedEvents = allDated;
   let refMaxTs = Date.now();
   if (allDated.length >= 2) {
     refMaxTs = allDated[allDated.length - 1].ts;
     const inRange = allDated.filter((e) => e.ts >= refMaxTs - windowMs);
-    if (inRange.length >= 4) {
+    if (inRange.length >= minEventsForRange) {
       datedEvents = inRange;
     } else {
       const within30d = allDated.filter((e) => e.ts >= refMaxTs - 30 * 86400_000);
@@ -2016,6 +2636,12 @@ function buildRealTimeSeries(
       Reddit: rNorm,
       Telegram: tNorm,
       total: totNorm,
+      rawCounts: {
+        X: xCounts,
+        Reddit: rCounts,
+        Telegram: tCounts,
+        total: totalCounts,
+      },
       coverageStartLabel,
       forecastTail: {
         X: buildAnchoredTail(xNorm, Math.round(targetTotalIndex * Math.max(0.25, sumX / sumAll))),
@@ -2577,7 +3203,8 @@ function buildRealNetworkGraph(
     const actor = ensureActor(handle, plat, ts);
     if (ev.display_name && !actor.displayName) actor.displayName = String(ev.display_name);
     if (ev.bio && !actor.bio) actor.bio = String(ev.bio);
-    if (ev.platform_data?.subreddit && !actor.subreddit) actor.subreddit = String(ev.platform_data.subreddit);
+    const subVal = ev.subreddit ?? ev.platform_data?.subreddit;
+    if (subVal && !actor.subreddit) actor.subreddit = String(subVal);
     if (ev.profile_image_url && !actor.avatarUrl) actor.avatarUrl = String(ev.profile_image_url);
     if (ev.verified) actor.verified = true;
     actor.followers = Math.max(actor.followers, Number(ev.follower_count || 0));

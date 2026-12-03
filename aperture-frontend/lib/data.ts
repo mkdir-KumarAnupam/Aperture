@@ -681,7 +681,15 @@ export const STATES=[
   ['Kerala','KL',4,8]
 ];
 
-export const RANGES=[{id:'6H',label:'6H',n:24,step:'15 min'},{id:'1D',label:'1D',n:24,step:'hourly'},{id:'7D',label:'7D',n:28,step:'6 hourly'},{id:'30D',label:'30D',n:30,step:'daily'}];
+export const RANGES = [
+  { id: '1H', label: '1H', n: 12, step: '5 min' },
+  { id: '3H', label: '3H', n: 18, step: '10 min' },
+  { id: '6H', label: '6H', n: 24, step: '15 min' },
+  { id: '12H', label: '12H', n: 24, step: '30 min' },
+  { id: '1D', label: '1D', n: 24, step: 'hourly' },
+  { id: '7D', label: '7D', n: 28, step: '6 hourly' },
+  { id: '30D', label: '30D', n: 30, step: 'daily' },
+];
 export const REGIONS=['All India','North','West','South','East & North-East'];
 export const REGION_OF: Record<string, string>={'Ladakh':'North','Jammu & Kashmir':'North','Himachal':'North','Uttarakhand':'North','Punjab':'North','Haryana':'North','Delhi':'North','Rajasthan':'North','Uttar Pradesh':'North',
   'Gujarat':'West','Madhya Pradesh':'West','Maharashtra':'West','Goa':'West','Chhattisgarh':'West',
