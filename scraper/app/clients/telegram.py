@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 from telethon import TelegramClient
 from telethon.errors.rpcerrorlist import FloodWaitError
 from telethon.tl.functions.channels import SearchPostsRequest
+from telethon.tl.functions.contacts import SearchRequest as ContactsSearchRequest
 from telethon.tl.types import (
     InputPeerChannel,
     InputPeerEmpty,
@@ -1332,32 +1333,114 @@ async def fetch_telegram_search(
             )
 
             # ------------------------------------------------------------
-            # Explicit Telegram search mode
+            # Explicit Telegram search mode (with channel fallback when
+            # SearchPostsRequest is gated behind Telegram Premium)
             # ------------------------------------------------------------
 
-            search_request = SearchPostsRequest(
-                hashtag=hashtag_value,
-                query=query_value,
-                offset_rate=offset_rate,
-                offset_peer=offset_peer,
-                offset_id=offset_id,
-                limit=batch_size,
-            )
+            messages = []
+            chats = []
+            result = None
+            used_fallback_search = False
 
-            result = await client(
-                search_request
-            )
-
-            pages_fetched += 1
-
-            messages = (
-                getattr(
-                    result,
-                    "messages",
-                    None,
+            try:
+                search_request = SearchPostsRequest(
+                    hashtag=hashtag_value,
+                    query=query_value,
+                    offset_rate=offset_rate,
+                    offset_peer=offset_peer,
+                    offset_id=offset_id,
+                    limit=batch_size,
                 )
-                or []
-            )
+
+                result = await client(
+                    search_request
+                )
+                pages_fetched += 1
+                messages = getattr(result, "messages", None) or []
+                chats = getattr(result, "chats", None) or []
+            except FloodWaitError:
+                raise
+            except Exception as search_exc:
+                err_name = type(search_exc).__name__
+                is_premium_gated = (
+                    "Premium" in err_name
+                    or "PREMIUM" in str(search_exc).upper()
+                )
+                if not is_premium_gated:
+                    raise
+
+                plain_query = hashtag_value or query_value or keyword
+                # 1. If non-hashtag single token, try hashtag SearchPostsRequest first
+                if not is_hashtag and plain_query and not any(c.isspace() for c in plain_query):
+                    try:
+                        ht_result = await client(
+                            SearchPostsRequest(
+                                hashtag=plain_query,
+                                query=None,
+                                offset_rate=offset_rate,
+                                offset_peer=offset_peer,
+                                offset_id=offset_id,
+                                limit=batch_size,
+                            )
+                        )
+                        result = ht_result
+                        pages_fetched += 1
+                        messages = getattr(ht_result, "messages", None) or []
+                        chats = getattr(ht_result, "chats", None) or []
+                    except FloodWaitError:
+                        raise
+                    except Exception:
+                        messages = []
+                        chats = []
+
+                # 2. Fall back to searching matching public channels & joined channels
+                if not messages:
+                    used_fallback_search = True
+                    candidate_channels = []
+                    seen_channel_ids = set()
+
+                    try:
+                        contacts_res = await client(
+                            ContactsSearchRequest(q=plain_query, limit=8)
+                        )
+                        for ch in (getattr(contacts_res, "chats", None) or []):
+                            if isinstance(ch, Channel) and ch.id not in seen_channel_ids:
+                                seen_channel_ids.add(ch.id)
+                                candidate_channels.append(ch)
+                    except Exception:
+                        pass
+
+                    if len(candidate_channels) < 6:
+                        try:
+                            dialogs = await client.get_dialogs(limit=25)
+                            for dlg in dialogs:
+                                ent = getattr(dlg, "entity", None)
+                                if isinstance(ent, Channel) and ent.id not in seen_channel_ids:
+                                    seen_channel_ids.add(ent.id)
+                                    candidate_channels.append(ent)
+                                    if len(candidate_channels) >= 10:
+                                        break
+                        except Exception:
+                            pass
+
+                    chats = candidate_channels
+                    for ch in candidate_channels:
+                        if len(messages) >= batch_size:
+                            break
+                        try:
+                            ch_msgs = await client.get_messages(
+                                ch,
+                                search=plain_query,
+                                limit=min(5, batch_size - len(messages)),
+                            )
+                            pages_fetched += 1
+                            for m in (ch_msgs or []):
+                                if isinstance(m, Message):
+                                    messages.append(m)
+                        except FloodWaitError:
+                            raise
+                        except Exception:
+                            continue
 
             if not messages:
 
@@ -1366,15 +1449,6 @@ async def fetch_telegram_search(
                 )
 
                 break
-
-            chats = (
-                getattr(
-                    result,
-                    "chats",
-                    None,
-                )
-                or []
-            )
 
             chats_dict = {
                 chat.id: chat
@@ -1958,7 +2032,7 @@ async def fetch_telegram_search(
             # Telegram returned fewer results than requested
             # ----------------------------------------------------------------
 
-            if len(messages) < batch_size:
+            if used_fallback_search or len(messages) < batch_size:
 
                 stopped_because = (
                     "no_more_results"

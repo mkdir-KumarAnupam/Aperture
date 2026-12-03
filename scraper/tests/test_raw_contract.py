@@ -23,7 +23,7 @@ def payload(record):
 
 
 def test_markdown_url_target_is_not_concatenated():
-    assert extract_urls("[example](https://example.com)") == [{"raw": "https://example.com", "resolved": None, "domain": None, "resolutionStatus": "unresolved"}]
+    assert extract_urls("[example](https://example.com)") == [{"raw": "https://example.com", "resolved": None, "domain": "example.com", "resolutionStatus": "unresolved"}]
 
 
 def test_epoch_and_bad_reddit_author_are_reported_without_dropping_record():
@@ -41,4 +41,4 @@ def test_telegram_bare_relationship_is_reported():
     record["platform"] = "telegram"
     record["relationships"] = {"replyToId": "9"}
     checked = validate_collection(payload(record))
-    assert any("chat scope" in error for error in checked["quality"]["errors"])
+    assert any("telegram:<peer_kind>:<peer_scope>:<message_id>" in error for error in checked["quality"]["errors"])

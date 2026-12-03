@@ -1,0 +1,631 @@
+#!/usr/bin/env node
+"use strict";
+
+/**
+ * Aperture Unified CLI Launcher
+ * Starts, checks, diagnoses, and stops the full Aperture stack
+ * (Local Redis, Scraper API, Daemon, Producer, Worker, Frontend)
+ * in one command without needing separate shell scripts.
+ */
+
+const fs = require("fs");
+const path = require("path");
+const net = require("net");
+const http = require("http");
+const { spawn, spawnSync } = require("child_process");
+
+const ROOT = __dirname;
+const SCRAPER_DIR = path.join(ROOT, "scraper");
+const INGEST_DIR = path.join(ROOT, "dataIngestion");
+const WEB_DIR = path.join(ROOT, "aperture-frontend");
+const VENV_DIR = path.join(SCRAPER_DIR, "venv");
+
+const SCRAPER_PORT = Number(process.env.SCRAPER_PORT || 8000);
+const WEB_PORT = Number(process.env.WEB_PORT || 3000);
+
+const C = {
+  reset: "\x1b[0m",
+  bold: "\x1b[1m",
+  dim: "\x1b[2m",
+  red: "\x1b[31m",
+  green: "\x1b[32m",
+  yellow: "\x1b[33m",
+  blue: "\x1b[34m",
+  magenta: "\x1b[35m",
+  cyan: "\x1b[36m",
+};
+
+const TAG_STYLE = {
+  redis: C.red,
+  api: C.cyan,
+  daemon: C.green,
+  producer: C.yellow,
+  worker: C.magenta,
+  web: C.blue,
+  aperture: C.bold,
+};
+
+function logLine(tag, msg) {
+  const color = TAG_STYLE[tag] || C.dim;
+  const label = `${color}[${tag.padEnd(8)}]${C.reset}`;
+  process.stdout.write(`${label} ${msg}\n`);
+}
+
+function pipeStream(tag, stream, isErr = false) {
+  let buf = "";
+  const color = TAG_STYLE[tag] || C.dim;
+  const prefix = `${color}[${tag.padEnd(8)}]${C.reset} `;
+  stream.on("data", (chunk) => {
+    buf += chunk.toString();
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const out = isErr ? process.stderr : process.stdout;
+      out.write(`${prefix}${line}\n`);
+    }
+  });
+  stream.on("end", () => {
+    if (buf.trim()) {
+      const out = isErr ? process.stderr : process.stdout;
+      out.write(`${prefix}${buf}\n`);
+    }
+  });
+}
+
+function cmdExists(cmd) {
+  const res = spawnSync("which", [cmd], { encoding: "utf8" });
+  return res.status === 0 ? res.stdout.trim() : null;
+}
+
+function isPortListening(port, host = "127.0.0.1") {
+  return new Promise((resolve) => {
+    const sock = net.connect({ port, host });
+    sock.setTimeout(800);
+    sock.on("connect", () => {
+      sock.destroy();
+      resolve(true);
+    });
+    sock.on("timeout", () => {
+      sock.destroy();
+      resolve(false);
+    });
+    sock.on("error", () => resolve(false));
+  });
+}
+
+function httpGetJson(url, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const req = http.get(url, { timeout: timeoutMs }, (res) => {
+      let body = "";
+      res.on("data", (d) => (body += d));
+      res.on("end", () => {
+        try {
+          resolve({ ok: res.statusCode >= 200 && res.statusCode < 400, status: res.statusCode, json: JSON.parse(body) });
+        } catch {
+          resolve({ ok: res.statusCode >= 200 && res.statusCode < 400, status: res.statusCode, body });
+        }
+      });
+    });
+    req.on("timeout", () => {
+      req.destroy();
+      resolve({ ok: false });
+    });
+    req.on("error", () => resolve({ ok: false }));
+  });
+}
+
+function readEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return {};
+  const map = {};
+  const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq === -1) continue;
+    const key = line.slice(0, eq).trim();
+    const val = line.slice(eq + 1).trim().replace(/^['"]|['"]$/g, "");
+    map[key] = val;
+  }
+  return map;
+}
+
+function findPython() {
+  for (const bin of ["python3.12", "python3.11", "python3.10", "python3"]) {
+    const found = cmdExists(bin);
+    if (!found) continue;
+    const res = spawnSync(found, ["-c", "import sys; print(sys.version_info >= (3,10))"], { encoding: "utf8" });
+    if (res.status === 0 && res.stdout.trim() === "True") return found;
+  }
+  return null;
+}
+
+function getPkgMgr() {
+  return cmdExists("pnpm") ? "pnpm" : "npm";
+}
+
+function openBrowser(url) {
+  const opener = process.platform === "darwin" ? "open" : cmdExists("xdg-open");
+  if (!opener) return;
+  try {
+    const child = spawn(opener, [url], { detached: true, stdio: "ignore" });
+    child.unref();
+  } catch {
+    // non-fatal
+  }
+}
+
+function killPattern(pattern, sig = "SIGTERM") {
+  spawnSync("pkill", [`-${sig === "SIGKILL" ? "9" : "TERM"}`, "-f", pattern], { stdio: "ignore" });
+}
+
+function getListeningPids(port) {
+  const res = spawnSync("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"], { encoding: "utf8" });
+  if (res.status !== 0 || !res.stdout) return [];
+  return res.stdout
+    .split(/\s+/)
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0);
+}
+
+function isPatternRunning(pattern) {
+  const res = spawnSync("pgrep", ["-f", pattern], { encoding: "utf8" });
+  if (res.status !== 0 || !res.stdout) return null;
+  const first = res.stdout.trim().split(/\s+/)[0];
+  return first ? Number(first) : null;
+}
+
+async function waitUntil(fn, timeoutMs = 25000, intervalMs = 400) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await fn()) return true;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  return false;
+}
+
+function runChecked(cmd, args, cwd, label) {
+  logLine("aperture", `${label}...`);
+  const res = spawnSync(cmd, args, { cwd, stdio: "inherit" });
+  if (res.status !== 0) {
+    logLine("aperture", `${C.red}Failed:${C.reset} ${cmd} ${args.join(" ")}`);
+    process.exit(res.status || 1);
+  }
+}
+
+function bootstrapPython({ installMissing = true } = {}) {
+  const venvPy = path.join(VENV_DIR, "bin", "python3");
+  if (!fs.existsSync(venvPy)) {
+    const sysPy = findPython();
+    if (!sysPy) {
+      logLine("aperture", `${C.red}Python 3.10+ is required.${C.reset} Install Python 3.11+ and retry.`);
+      process.exit(1);
+    }
+    if (!installMissing) return false;
+    runChecked(sysPy, ["-m", "venv", VENV_DIR], SCRAPER_DIR, "Creating scraper/venv");
+    runChecked(path.join(VENV_DIR, "bin", "pip"), ["install", "-r", "requirements.txt"], SCRAPER_DIR, "Installing Python dependencies");
+  } else {
+    const check = spawnSync(venvPy, ["-c", "import fastapi, uvicorn, redis, requests, dotenv, twikit, telethon, langdetect"], {
+      stdio: "ignore",
+    });
+    if (check.status !== 0 && installMissing) {
+      runChecked(path.join(VENV_DIR, "bin", "pip"), ["install", "-r", "requirements.txt"], SCRAPER_DIR, "Installing missing Python packages");
+    }
+  }
+  return venvPy;
+}
+
+function bootstrapNode({ needWeb = true } = {}) {
+  const pkg = getPkgMgr();
+  if (!fs.existsSync(path.join(INGEST_DIR, "node_modules"))) {
+    runChecked(pkg, ["install"], INGEST_DIR, `Installing dataIngestion packages (${pkg})`);
+  }
+  if (needWeb && fs.existsSync(WEB_DIR) && !fs.existsSync(path.join(WEB_DIR, "node_modules"))) {
+    runChecked(pkg, ["install"], WEB_DIR, `Installing aperture-frontend packages (${pkg})`);
+  }
+}
+
+function ensureEnvFiles({ needScraper = true, needNode = true, needWeb = true } = {}) {
+  const issues = [];
+
+  if (needScraper) {
+    const envPath = path.join(SCRAPER_DIR, ".env");
+    const exPath = path.join(SCRAPER_DIR, ".env.example");
+    if (!fs.existsSync(envPath) && fs.existsSync(exPath)) {
+      fs.copyFileSync(exPath, envPath);
+      issues.push("Created scraper/.env from .env.example — fill UPSTASH_REDIS_URL & X/Reddit tokens.");
+    } else if (!fs.existsSync(envPath)) {
+      issues.push("Missing scraper/.env.");
+    } else {
+      const env = readEnvFile(envPath);
+      if (!env.UPSTASH_REDIS_URL || env.UPSTASH_REDIS_URL.includes("<your-")) {
+        issues.push("scraper/.env is missing UPSTASH_REDIS_URL.");
+      }
+    }
+  }
+
+  if (needNode) {
+    const envPath = path.join(INGEST_DIR, ".env");
+    const exPath = path.join(INGEST_DIR, ".env.example");
+    if (!fs.existsSync(envPath) && fs.existsSync(exPath)) {
+      fs.copyFileSync(exPath, envPath);
+      issues.push("Created dataIngestion/.env from .env.example — fill DATABASE_URL, UPSTASH_REDIS_URL.");
+    } else if (!fs.existsSync(envPath)) {
+      issues.push("Missing dataIngestion/.env.");
+    } else {
+      const env = readEnvFile(envPath);
+      for (const k of ["DATABASE_URL", "UPSTASH_REDIS_URL", "LOCAL_REDIS_URL"]) {
+        if (!env[k] || env[k].includes("<your-")) {
+          issues.push(`dataIngestion/.env is missing ${k}.`);
+        }
+      }
+    }
+  }
+
+  if (needWeb && fs.existsSync(WEB_DIR)) {
+    const webEnv = path.join(WEB_DIR, ".env.local");
+    const webAlt = path.join(WEB_DIR, ".env");
+    if (!fs.existsSync(webEnv) && !fs.existsSync(webAlt)) {
+      const ingestEnv = readEnvFile(path.join(INGEST_DIR, ".env"));
+      if (ingestEnv.DATABASE_URL && !ingestEnv.DATABASE_URL.includes("<your-")) {
+        fs.writeFileSync(webEnv, `DATABASE_URL=${ingestEnv.DATABASE_URL}\n`, "utf8");
+        logLine("aperture", `${C.green}Synced DATABASE_URL${C.reset} -> aperture-frontend/.env.local`);
+      } else {
+        issues.push("Missing aperture-frontend/.env.local (DATABASE_URL).");
+      }
+    }
+  }
+
+  if (issues.length > 0) {
+    for (const msg of issues) logLine("aperture", `${C.yellow}!${C.reset} ${msg}`);
+    process.exit(1);
+  }
+}
+
+async function ensureRedis() {
+  if (await isPortListening(6379)) {
+    logLine("redis", `${C.green}ready${C.reset} on 127.0.0.1:6379`);
+    return true;
+  }
+  logLine("redis", "Starting local Redis on :6379...");
+  const redisServer = cmdExists("redis-server");
+  if (redisServer) {
+    spawnSync(redisServer, ["--daemonize", "yes", "--appendonly", "yes", "--dir", INGEST_DIR], { stdio: "ignore" });
+  } else if (cmdExists("docker")) {
+    spawnSync("docker", ["compose", "-f", path.join(INGEST_DIR, "docker-compose.yml"), "up", "-d"], { stdio: "ignore" });
+  }
+  const ok = await waitUntil(() => isPortListening(6379), 8000, 300);
+  if (!ok) {
+    logLine("redis", `${C.red}not listening on :6379.${C.reset} Start redis-server or Docker Desktop and retry.`);
+    process.exit(1);
+  }
+  logLine("redis", `${C.green}started${C.reset} on 127.0.0.1:6379`);
+  return true;
+}
+
+async function stopAll({ needScraper = true, needNode = true, needWeb = true, quiet = false } = {}) {
+  if (!quiet) logLine("aperture", "Stopping Aperture services...");
+
+  const killPort = (port) => {
+    for (const pid of getListeningPids(port)) {
+      try { process.kill(pid, "SIGTERM"); } catch {}
+    }
+  };
+
+  if (needScraper) {
+    killPattern("uvicorn main:app", "SIGTERM");
+    killPattern("uvicorn app\\.main:app", "SIGTERM");
+    killPattern("daemon\\.py", "SIGTERM");
+    killPort(SCRAPER_PORT);
+  }
+  if (needNode) {
+    killPattern("node producer\\.js", "SIGTERM");
+    killPattern("node worker\\.js", "SIGTERM");
+    killPattern("blockchain/api\\.js", "SIGTERM");
+  }
+  if (needWeb) {
+    killPattern("next dev", "SIGTERM");
+    killPattern("next-server", "SIGTERM");
+    killPort(WEB_PORT);
+  }
+
+  await waitUntil(async () => {
+    const active =
+      (needScraper && (isPatternRunning("daemon\\.py") || isPatternRunning("uvicorn main:app"))) ||
+      (needNode && (isPatternRunning("node producer\\.js") || isPatternRunning("node worker\\.js"))) ||
+      (needWeb && (await isPortListening(WEB_PORT)));
+    return !active;
+  }, 5000, 200);
+
+  if (needScraper) {
+    killPattern("daemon\\.py", "SIGKILL");
+    killPattern("uvicorn main:app", "SIGKILL");
+    for (const f of [path.join(SCRAPER_DIR, "daemon.pid"), path.join(SCRAPER_DIR, ".api.pid"), path.join(SCRAPER_DIR, ".daemon.pid")]) {
+      fs.rmSync(f, { force: true });
+    }
+  }
+  if (needNode) {
+    killPattern("node producer\\.js", "SIGKILL");
+    killPattern("node worker\\.js", "SIGKILL");
+    killPattern("blockchain/api\\.js", "SIGKILL");
+    for (const f of [
+      path.join(INGEST_DIR, ".producer.pid"),
+      path.join(INGEST_DIR, ".worker.pid"),
+      path.join(INGEST_DIR, ".blockchain-api.pid"),
+    ]) {
+      fs.rmSync(f, { force: true });
+    }
+  }
+  if (needWeb) {
+    for (const pid of getListeningPids(WEB_PORT)) {
+      try { process.kill(pid, "SIGKILL"); } catch {}
+    }
+    fs.rmSync(path.join(INGEST_DIR, ".web.pid"), { force: true });
+    fs.rmSync(path.join(WEB_DIR, ".next", "dev", "lock"), { force: true });
+  }
+
+  if (!quiet) logLine("aperture", `${C.green}All requested services stopped.${C.reset}`);
+}
+
+async function printStatus() {
+  const [redisUp, apiRes, webRes, webPort] = await Promise.all([
+    isPortListening(6379),
+    httpGetJson(`http://127.0.0.1:${SCRAPER_PORT}/health`),
+    httpGetJson(`http://127.0.0.1:${WEB_PORT}/`, 3000),
+    isPortListening(WEB_PORT),
+  ]);
+  const daemonPid = isPatternRunning("daemon\\.py");
+  const producerPid = isPatternRunning("node producer\\.js");
+  const workerPid = isPatternRunning("node worker\\.js");
+
+  const badge = (ok, text) => `${ok ? C.green + "●" : C.red + "○"}${C.reset} ${text}`;
+
+  console.log(`\n${C.bold}Aperture Stack Status${C.reset}`);
+  console.log(`  ${badge(redisUp, `Local Redis   ${redisUp ? `127.0.0.1:6379` : "stopped"}`)}`);
+  console.log(`  ${badge(apiRes.ok, `Scraper API   ${apiRes.ok ? `http://127.0.0.1:${SCRAPER_PORT} (v${apiRes.json?.collectorVersion || "?"})` : "stopped"}`)}`);
+  console.log(`  ${badge(Boolean(daemonPid), `ScraperDaemon ${daemonPid ? `PID ${daemonPid}` : "stopped"}`)}`);
+  console.log(`  ${badge(Boolean(producerPid), `Producer      ${producerPid ? `PID ${producerPid}` : "stopped"}`)}`);
+  console.log(`  ${badge(Boolean(workerPid), `Worker        ${workerPid ? `PID ${workerPid}` : "stopped"}`)}`);
+  console.log(`  ${badge(webRes.ok || webPort, `Web App       ${webRes.ok ? `http://localhost:${WEB_PORT}` : webPort ? `starting on :${WEB_PORT}` : "stopped"}`)}\n`);
+}
+
+async function runDoctor() {
+  console.log(`\n${C.bold}Aperture Environment Check${C.reset}\n`);
+  const ok = (label, detail) => console.log(`  ${C.green}✓${C.reset} ${label.padEnd(24)} ${C.dim}${detail}${C.reset}`);
+  const fail = (label, detail) => console.log(`  ${C.red}✗${C.reset} ${label.padEnd(24)} ${C.yellow}${detail}${C.reset}`);
+
+  const nodeMajor = Number(process.versions.node.split(".")[0]);
+  nodeMajor >= 18 ? ok("Node.js", `v${process.versions.node}`) : fail("Node.js", `v${process.versions.node} (need 18+)`);
+
+  const py = findPython();
+  py ? ok("Python 3.10+", py) : fail("Python 3.10+", "Install Python 3.10+");
+
+  const venvPy = path.join(VENV_DIR, "bin", "python3");
+  fs.existsSync(venvPy) ? ok("scraper/venv", "present (run './aperture setup' to verify pkgs)") : fail("scraper/venv", "missing (auto-created on start)");
+
+  fs.existsSync(path.join(INGEST_DIR, "node_modules"))
+    ? ok("dataIngestion deps", "installed")
+    : fail("dataIngestion deps", "missing (auto-installed on start)");
+
+  fs.existsSync(path.join(WEB_DIR, "node_modules"))
+    ? ok("frontend deps", "installed")
+    : fail("frontend deps", "missing (auto-installed on start)");
+
+  const redisUp = await isPortListening(6379);
+  redisUp
+    ? ok("Local Redis :6379", "listening")
+    : cmdExists("redis-server") || cmdExists("docker")
+      ? ok("Local Redis :6379", "stopped (can auto-start via redis-server/docker)")
+      : fail("Local Redis :6379", "stopped & no redis-server/docker found");
+
+  const sEnv = readEnvFile(path.join(SCRAPER_DIR, ".env"));
+  sEnv.UPSTASH_REDIS_URL && !sEnv.UPSTASH_REDIS_URL.includes("<your-")
+    ? ok("scraper/.env", "UPSTASH_REDIS_URL configured")
+    : fail("scraper/.env", "missing UPSTASH_REDIS_URL");
+
+  const iEnv = readEnvFile(path.join(INGEST_DIR, ".env"));
+  iEnv.DATABASE_URL && iEnv.UPSTASH_REDIS_URL && !iEnv.DATABASE_URL.includes("<your-")
+    ? ok("dataIngestion/.env", "DATABASE_URL + Redis URLs configured")
+    : fail("dataIngestion/.env", "missing DATABASE_URL or Redis URLs");
+
+  const wEnvExists = fs.existsSync(path.join(WEB_DIR, ".env.local")) || fs.existsSync(path.join(WEB_DIR, ".env"));
+  wEnvExists ? ok("frontend .env.local", "present") : fail("frontend .env.local", "auto-synced from dataIngestion/.env on start");
+  console.log("");
+}
+
+async function startStack({ needScraper, needNode, needWeb, withBlockchain, autoOpen }) {
+  console.log(`\n${C.bold}${C.cyan}  APERTURE${C.reset} ${C.dim}— Unified Stack Launcher${C.reset}\n`);
+
+  let venvPy = null;
+  if (needScraper) venvPy = bootstrapPython({ installMissing: true });
+  if (needNode || needWeb) bootstrapNode({ needWeb });
+  ensureEnvFiles({ needScraper, needNode, needWeb });
+  if (needNode) await ensureRedis();
+
+  await stopAll({ needScraper, needNode, needWeb, quiet: true });
+
+  const children = new Map();
+  let shuttingDown = false;
+
+  const spawnManaged = (tag, cmd, args, cwd, extraEnv = {}, maxRestarts = 3, attempt = 0) => {
+    const child = spawn(cmd, args, {
+      cwd,
+      env: { ...process.env, ...extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    children.set(tag, child);
+    pipeStream(tag, child.stdout, false);
+    pipeStream(tag, child.stderr, true);
+    child.on("exit", (code, sig) => {
+      if (shuttingDown) return;
+      logLine(tag, `${C.yellow}exited${C.reset} (code=${code}, signal=${sig || "none"})`);
+      if (code !== 0 && attempt < maxRestarts) {
+        const nextAttempt = attempt + 1;
+        logLine(tag, `restarting (${nextAttempt}/${maxRestarts})...`);
+        setTimeout(() => {
+          if (!shuttingDown) spawnManaged(tag, cmd, args, cwd, extraEnv, maxRestarts, nextAttempt);
+        }, 800);
+      }
+    });
+    return child;
+  };
+
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log("");
+    logLine("aperture", `${C.yellow}Shutting down services cleanly...${C.reset}`);
+    for (const child of children.values()) {
+      if (!child.killed) {
+        try { child.kill("SIGTERM"); } catch {}
+      }
+    }
+    await stopAll({ needScraper, needNode, needWeb, quiet: true });
+    logLine("aperture", `${C.green}Done.${C.reset}`);
+    process.exit(0);
+  };
+
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+
+  if (needScraper) {
+    logLine("api", `Starting FastAPI Scraper API on http://127.0.0.1:${SCRAPER_PORT}...`);
+    spawnManaged("api", venvPy, ["-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", String(SCRAPER_PORT)], SCRAPER_DIR);
+
+    const apiReady = await waitUntil(async () => (await httpGetJson(`http://127.0.0.1:${SCRAPER_PORT}/health`)).ok, 25000, 400);
+    if (!apiReady) {
+      logLine("api", `${C.red}failed health check within 25s${C.reset}`);
+      await shutdown();
+    }
+    logLine("api", `${C.green}healthy${C.reset} at http://127.0.0.1:${SCRAPER_PORT}`);
+
+    logLine("daemon", "Starting scraper/daemon.py...");
+    spawnManaged("daemon", venvPy, ["daemon.py"], SCRAPER_DIR, {
+      SCRAPER_API_URL: process.env.SCRAPER_API_URL || `http://127.0.0.1:${SCRAPER_PORT}`,
+    });
+  }
+
+  if (needNode) {
+    logLine("producer", "Starting dataIngestion/producer.js...");
+    spawnManaged("producer", "node", ["producer.js"], INGEST_DIR);
+
+    logLine("worker", "Starting dataIngestion/worker.js...");
+    spawnManaged("worker", "node", ["worker.js"], INGEST_DIR);
+
+    if (withBlockchain) {
+      logLine("aperture", "Starting dataIngestion/blockchain/api.js on :5050...");
+      spawnManaged("aperture", "node", ["blockchain/api.js"], INGEST_DIR);
+    }
+  }
+
+  if (needWeb && fs.existsSync(WEB_DIR)) {
+    const pkg = getPkgMgr();
+    logLine("web", `Starting Next.js dashboard on http://localhost:${WEB_PORT}...`);
+    spawnManaged("web", pkg, ["dev", "-p", String(WEB_PORT)], WEB_DIR);
+
+    waitUntil(async () => (await httpGetJson(`http://127.0.0.1:${WEB_PORT}/`, 2000)).ok, 30000, 600).then((up) => {
+      if (up && !shuttingDown) {
+        logLine("web", `${C.green}${C.bold}Dashboard ready -> http://localhost:${WEB_PORT}${C.reset}`);
+        if (autoOpen) openBrowser(`http://localhost:${WEB_PORT}`);
+      }
+    });
+  }
+
+  if (process.stdin.isTTY) {
+    logLine("aperture", `${C.dim}Hotkeys: [s] status  [o] open browser  [q / Ctrl+C] stop all${C.reset}`);
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", async (key) => {
+      if (key === "\u0003" || key.toLowerCase() === "q") {
+        await shutdown();
+      } else if (key.toLowerCase() === "s") {
+        await printStatus();
+      } else if (key.toLowerCase() === "o") {
+        openBrowser(`http://localhost:${WEB_PORT}`);
+        logLine("aperture", `Opened http://localhost:${WEB_PORT}`);
+      }
+    });
+  }
+
+  // Keep process alive while children run
+  setInterval(() => {}, 60_000);
+}
+
+function showHelp() {
+  console.log(`
+${C.bold}Aperture Unified Launcher${C.reset}
+
+${C.bold}Quickstart:${C.reset}
+  pnpm dev              Launch the ENTIRE app (Redis + Scraper + Ingestion + Frontend)
+  ./aperture            Same as above (no .sh script needed!)
+
+${C.bold}Commands:${C.reset}
+  ./aperture [all]      Start full stack: Scraper API, Daemon, Producer, Worker, Frontend
+  ./aperture scraper    Start only Scraper API (:8000) + Daemon
+  ./aperture node       Start only Redis + Producer + Worker + Frontend
+  ./aperture backend    Start full ingestion pipeline without Next.js frontend
+  ./aperture setup      First-time install of Python venv, Node deps & .env templates
+  ./aperture doctor     Check Python, Node, Redis, deps & .env health
+  ./aperture status     Show live status of every Aperture service
+  ./aperture stop       Stop all running Aperture services cleanly
+
+${C.bold}Options:${C.reset}
+  --open                Open http://localhost:3000 in browser once ready
+  --with-blockchain     Also launch dataIngestion/blockchain/api.js on :5050
+  -h, --help            Show this help
+`);
+}
+
+(async () => {
+  const args = process.argv.slice(2);
+  let target = "all";
+  let autoOpen = false;
+  let withBlockchain = false;
+
+  for (const arg of args) {
+    if (arg === "-h" || arg === "--help" || arg === "help") {
+      showHelp();
+      process.exit(0);
+    } else if (arg === "--open") {
+      autoOpen = true;
+    } else if (arg === "--with-blockchain") {
+      withBlockchain = true;
+    } else if (["all", "scraper", "node", "backend", "status", "stop", "doctor", "setup"].includes(arg)) {
+      target = arg;
+    } else {
+      console.error(`Unknown argument: ${arg}`);
+      showHelp();
+      process.exit(1);
+    }
+  }
+
+  if (target === "status") {
+    await printStatus();
+    process.exit(0);
+  }
+  if (target === "doctor") {
+    await runDoctor();
+    process.exit(0);
+  }
+  if (target === "stop") {
+    await stopAll({ needScraper: true, needNode: true, needWeb: true });
+    process.exit(0);
+  }
+  if (target === "setup") {
+    bootstrapPython({ installMissing: true });
+    bootstrapNode({ needWeb: true });
+    ensureEnvFiles({ needScraper: true, needNode: true, needWeb: true });
+    await runDoctor();
+    process.exit(0);
+  }
+
+  await startStack({
+    needScraper: target === "all" || target === "scraper" || target === "backend",
+    needNode: target === "all" || target === "node" || target === "backend",
+    needWeb: target === "all" || target === "node",
+    withBlockchain,
+    autoOpen,
+  });
+})();

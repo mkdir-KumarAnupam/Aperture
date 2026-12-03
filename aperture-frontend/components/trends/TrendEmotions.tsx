@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useMemo } from "react";
-import { EMO, QUOTE, hash } from "@/lib/data";
+import { EMO } from "@/lib/data";
 import { Narrative } from "@/lib/types";
 
 function face(score: number) {
@@ -21,46 +21,12 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
   const [animKey, setAnimKey] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Determine emotions based on narrative or topic
+  // Determine emotions from real narrative/topic JEV affect data without synthetic PRNG
   const emo: Record<string, number> = useMemo(() => {
     if (narrative?.emo) return narrative.emo;
-    if (narrative) {
-      const h = Math.abs(hash(narrative.id || narrative.title));
-      const v1 = (h % 7) - 3;
-      const v2 = ((h >> 3) % 7) - 3;
-      if (narrative.sentiment === "Positive") {
-        const exc = Math.max(10, 42 + v1);
-        const sup = Math.max(10, 30 + v2);
-        const neu = 14;
-        const anx = 6;
-        const sar = 5;
-        const agn = Math.max(1, 100 - (exc + sup + neu + anx + sar));
-        return { excitement: exc, supportive: sup, neutral: neu, anxiety: anx, sarcasm: sar, against: agn };
-      } else if (narrative.sentiment === "Negative") {
-        const anx = Math.max(10, 36 + v1);
-        const agn = Math.max(10, 30 + v2);
-        const sar = 18;
-        const neu = 8;
-        const sup = 5;
-        const exc = Math.max(1, 100 - (anx + agn + sar + neu + sup));
-        return { anxiety: anx, against: agn, sarcasm: sar, neutral: neu, supportive: sup, excitement: exc };
-      } else if (narrative.sentiment === "Uncertain") {
-        const anx = Math.max(10, 34 + v1);
-        const neu = Math.max(10, 26 + v2);
-        const sar = 18;
-        const sup = 12;
-        const agn = 6;
-        const exc = Math.max(1, 100 - (anx + neu + sar + sup + agn));
-        return { anxiety: anx, neutral: neu, sarcasm: sar, supportive: sup, against: agn, excitement: exc };
-      } else {
-        if (topic?.emo) return topic.emo;
-        return { neutral: 38, supportive: 22, anxiety: 16, excitement: 12, sarcasm: 8, against: 4 };
-      }
-    }
-    return topic?.emo || { excitement: 34, supportive: 22, anxiety: 17, sarcasm: 12, against: 9, neutral: 6 };
+    if (topic?.emo) return topic.emo;
+    return { excitement: 0, supportive: 0, anxiety: 0, sarcasm: 0, against: 0, neutral: 100 };
   }, [narrative, topic]);
-
-  const entityId = narrative?.id || topic?.id || "narrative";
 
   useEffect(() => {
     setAnimKey((prev) => prev + 1);
@@ -105,19 +71,19 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
     <div>
       {/* Subheader with score & helper description */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-2.5">
-        <p className="text-xs sm:text-[13px] text-gray-500 leading-relaxed">
+        <p className="text-xs sm:text-[13px] text-gray-600 leading-relaxed">
           Classified across 6 emotional dimensions inferred from post phrasing and narrative sentiment.
         </p>
-        <div className="flex items-center gap-1.5 self-start sm:self-auto bg-gray-50/90 border border-gray-200/70 rounded-full px-2.5 py-1 shrink-0 shadow-2xs">
+        <div className="flex items-center gap-1.5 self-start sm:self-auto bg-[#F4F5F7] border border-gray-200/80 rounded-full px-2.5 py-1 shrink-0 shadow-2xs">
           <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0">{face(sc)}</svg>
           <span className="text-xs font-bold text-gray-800">
-            {sc}<span className="text-gray-400 font-medium text-[10px] ml-0.5 uppercase">/5 Polarity</span>
+            {sc}<span className="text-gray-500 font-medium text-[10px] ml-0.5 uppercase">/5 Polarity</span>
           </span>
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 text-[11px] text-gray-400 mb-3.5">
-        <svg className="w-3.5 h-3.5 text-gray-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <div className="flex items-center gap-1.5 text-[11.5px] text-gray-500 mb-3.5">
+        <svg className="w-3.5 h-3.5 text-gray-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="12" cy="12" r="10" />
           <line x1="12" y1="16" x2="12" y2="12" />
           <line x1="12" y1="8" x2="12.01" y2="8" />
@@ -148,23 +114,25 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
                   setTip(null);
                 } else {
                   const rect = ev.currentTarget.getBoundingClientRect();
+                  const evData = topic?.emoEvidence?.[e.k];
                   setTip({
                     e,
                     x: rect.left + rect.width / 2,
                     y: rect.top,
-                    quote: QUOTE[e.k],
-                    conf: (0.72 + ((hash(entityId + e.k) % 22) / 100)).toFixed(2)
+                    quote: evData?.quote || "Aggregated from JEV affect intensities for this batch.",
+                    conf: evData?.conf || "JEV SystemOne",
                   });
                 }
               }}
               onMouseEnter={(ev) => {
                 const rect = ev.currentTarget.getBoundingClientRect();
-                setTip({ 
-                  e, 
-                  x: rect.left + rect.width / 2, 
+                const evData = topic?.emoEvidence?.[e.k];
+                setTip({
+                  e,
+                  x: rect.left + rect.width / 2,
                   y: rect.top,
-                  quote: QUOTE[e.k],
-                  conf: (0.72 + ((hash(entityId + e.k) % 22) / 100)).toFixed(2)
+                  quote: evData?.quote || "Aggregated from JEV affect intensities for this batch.",
+                  conf: evData?.conf || "JEV SystemOne",
                 });
               }}
               onMouseLeave={() => setTip(null)}
@@ -213,7 +181,7 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
             </span>
             <span className="text-white font-mono text-[11px]">{emo[tip.e.k]}%</span>
           </div>
-          <p className="text-gray-200 italic mb-2 leading-relaxed">“{tip.quote || QUOTE[tip.e.k]}”</p>
+          <p className="text-gray-200 italic mb-2 leading-relaxed">“{tip.quote || "Aggregated from JEV affect intensities."}”</p>
           <p className="text-gray-400 text-[10px] uppercase font-bold tracking-wider">
             Classifier Confidence: {tip.conf}
           </p>

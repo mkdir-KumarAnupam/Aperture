@@ -35,8 +35,38 @@ UPSTASH_REDIS_URL = os.getenv(
 )
 
 TOP_TREND_LIMIT = int(
-    os.getenv("TOP_TREND_LIMIT", 10)
+    os.getenv("TOP_TREND_LIMIT", 15)
 )
+
+TIERED_SCRAPING_ENABLED = os.getenv(
+    "TIERED_SCRAPING_ENABLED",
+    "true",
+).strip().lower() in {"1", "true", "yes", "on"}
+
+TIER_BREAKPOINTS = [
+    int(x.strip())
+    for x in os.getenv("TIER_BREAKPOINTS", "5,10,15").split(",")
+    if x.strip().isdigit() and int(x.strip()) > 0
+] or [5, 10, 15]
+
+TIER_MIN_EVENTS = int(
+    os.getenv("TIER_MIN_EVENTS", 30)
+)
+
+TIER_MIN_COLLECTIONS = int(
+    os.getenv("TIER_MIN_COLLECTIONS", 2)
+)
+
+TIER_MAX_ATTEMPTS = int(
+    os.getenv("TIER_MAX_ATTEMPTS", 4)
+)
+
+FRONTEND_API_URL = os.getenv(
+    "FRONTEND_API_URL",
+    "http://127.0.0.1:3000",
+).rstrip("/")
+
+TIER_STATS_REDIS_KEY = "daemon:trend_tier_stats"
 
 TREND_REFRESH_INTERVAL = int(
     os.getenv("TREND_REFRESH_INTERVAL", 60)
@@ -219,23 +249,33 @@ def normalize_hashtag(
     value: str,
 ) -> str:
     """
-    Convert a trend label into a hashtag query.
+    Convert a single-token trend label into a hashtag query.
 
     Examples:
-        GaneshChaturthi  -> #GaneshChaturthi
-        #GaneshChaturthi -> #GaneshChaturthi
+        GaneshChaturthi       -> #GaneshChaturthi
+        #GaneshChaturthi      -> #GaneshChaturthi
+        MUMMA HEALED SCOUT OP -> MUMMA HEALED SCOUT OP
 
-    Existing hashtags are preserved.
+    Existing hashtags and multi-word phrases are preserved without forcing '#'.
     """
     value = value.strip()
 
     if not value:
         return value
 
-    if value.startswith("#"):
+    if value.startswith("#") or any(ch.isspace() for ch in value):
         return value
 
     return f"#{value}"
+
+
+def x_search_query(
+    value: str,
+) -> str:
+    """
+    Preserve existing hashtags and multi-word or plain-text trend labels for X search.
+    """
+    return value.strip()
 
 
 def reddit_query(
@@ -1270,7 +1310,7 @@ def collect_one_trend(
     # Platform-specific query forms
     # --------------------------------------------------------
 
-    x_query = normalize_hashtag(
+    x_query = x_search_query(
         target_label
     )
 
@@ -1480,7 +1520,153 @@ def collect_one_trend(
         f"events={len(payload['events'])}"
     )
 
-    return redis_id
+    return redis_id, len(payload["events"])
+
+
+# ============================================================
+# TIERED PROGRESSIVE TREND EXPANSION (5 -> 10 -> 15)
+# ============================================================
+
+_local_tier_stats: dict[str, dict] = {}
+
+
+def _norm_tier_key(label: str) -> str:
+    return str(label or "").strip().casefold()
+
+
+def _get_tier_stat(label: str) -> dict:
+    key = _norm_tier_key(label)
+    if key in _local_tier_stats:
+        return dict(_local_tier_stats[key])
+
+    if redis_client is not None:
+        try:
+            raw = redis_client.hget(TIER_STATS_REDIS_KEY, key)
+            if raw:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    stat = {
+                        "label": parsed.get("label", label),
+                        "events": int(parsed.get("events", 0)),
+                        "collections": int(parsed.get("collections", 0)),
+                        "attempts": int(parsed.get("attempts", 0)),
+                    }
+                    _local_tier_stats[key] = stat
+                    return dict(stat)
+        except Exception as exc:
+            logging.debug(f"Tier stat Redis read failed for {label}: {exc}")
+
+    return {"label": label, "events": 0, "collections": 0, "attempts": 0}
+
+
+def _record_tier_stat(label: str, event_count: int) -> dict:
+    key = _norm_tier_key(label)
+    stat = _get_tier_stat(label)
+    stat["label"] = label
+    stat["attempts"] = int(stat.get("attempts", 0)) + 1
+    stat["events"] = int(stat.get("events", 0)) + max(0, int(event_count))
+    if event_count > 0:
+        stat["collections"] = int(stat.get("collections", 0)) + 1
+    stat["updatedAt"] = utc_now()
+
+    _local_tier_stats[key] = stat
+
+    if redis_client is not None:
+        try:
+            redis_client.hset(TIER_STATS_REDIS_KEY, key, json.dumps(stat))
+        except Exception as exc:
+            logging.debug(f"Tier stat Redis write failed for {label}: {exc}")
+
+    return stat
+
+
+def _is_trend_data_sufficient(stat: dict) -> bool:
+    has_volume = stat.get("events", 0) >= TIER_MIN_EVENTS
+    has_timestamps = stat.get("collections", 0) >= TIER_MIN_COLLECTIONS
+    exhausted_attempts = stat.get("attempts", 0) >= TIER_MAX_ATTEMPTS
+    return (has_volume and has_timestamps) or exhausted_attempts
+
+
+def _evaluate_tier_gate(tier_trends: list[dict]) -> tuple[bool, int, list[str]]:
+    """Return (all_ready, ready_count, missing_summaries) for one tier slice."""
+    if not tier_trends:
+        return False, 0, ["no trends in tier"]
+
+    ready_count = 0
+    missing: list[str] = []
+    for t in tier_trends:
+        label = t["label"]
+        stat = _get_tier_stat(label)
+        if _is_trend_data_sufficient(stat):
+            ready_count += 1
+        else:
+            missing.append(
+                f"{label} (ev={stat['events']}/{TIER_MIN_EVENTS}, "
+                f"col={stat['collections']}/{TIER_MIN_COLLECTIONS}, "
+                f"try={stat['attempts']}/{TIER_MAX_ATTEMPTS})"
+            )
+
+    return len(missing) == 0, ready_count, missing
+
+
+def _seed_tier_stats_from_frontend():
+    """Hydrate initial trend readiness from persisted Postgres trends via /api/trends."""
+    if not FRONTEND_API_URL:
+        return
+    try:
+        resp = http.get(f"{FRONTEND_API_URL}/api/trends?limit=50", timeout=5)
+        if resp.status_code != 200:
+            return
+        body = resp.json() or {}
+        trends = body.get("trends") or []
+        seeded = 0
+        for item in trends:
+            name = item.get("name")
+            vol = int(item.get("vol") or 0)
+            if not name or vol <= 0:
+                continue
+            key = _norm_tier_key(name)
+            existing = _get_tier_stat(name)
+            if existing["events"] >= vol:
+                continue
+            stat = {
+                "label": name,
+                "events": max(existing["events"], vol),
+                "collections": max(
+                    existing["collections"],
+                    TIER_MIN_COLLECTIONS if vol >= TIER_MIN_EVENTS else 1,
+                ),
+                "attempts": max(existing["attempts"], 1),
+                "updatedAt": utc_now(),
+            }
+            _local_tier_stats[key] = stat
+            if redis_client is not None:
+                redis_client.hset(TIER_STATS_REDIS_KEY, key, json.dumps(stat))
+            seeded += 1
+        if seeded > 0:
+            logging.info(f"Seeded tier readiness stats for {seeded} existing DB trend(s)")
+    except Exception as exc:
+        logging.debug(f"Tier seed from frontend API skipped: {exc}")
+
+
+def _build_tier_slices(unique_trends: list[dict]) -> list[tuple[int, int, list[dict]]]:
+    """Partition deduplicated trends into progressive cumulative tier ranges."""
+    if not TIERED_SCRAPING_ENABLED:
+        return [(1, len(unique_trends), unique_trends)]
+
+    caps = sorted({c for c in TIER_BREAKPOINTS if c > 0})
+    slices: list[tuple[int, int, list[dict]]] = []
+    start = 0
+    for cap in caps:
+        end = min(cap, len(unique_trends))
+        if end > start:
+            slices.append((start + 1, end, unique_trends[start:end]))
+            start = end
+        if start >= len(unique_trends):
+            break
+    if start < len(unique_trends):
+        slices.append((start + 1, len(unique_trends), unique_trends[start:]))
+    return slices
 
 
 # ============================================================
@@ -1495,6 +1681,9 @@ def run_daemon():
         return
 
     verify_redis()
+
+    if TIERED_SCRAPING_ENABLED:
+        _seed_tier_stats_from_frontend()
 
     logging.info(
         "Starting Continuous Scraper Daemon"
@@ -1517,7 +1706,9 @@ def run_daemon():
     )
 
     logging.info(
-        f"Top trends: {TOP_TREND_LIMIT}"
+        f"Top trends cap: {TOP_TREND_LIMIT} | "
+        f"Tiered={TIERED_SCRAPING_ENABLED} {TIER_BREAKPOINTS} "
+        f"(minEvents={TIER_MIN_EVENTS}, minCollections={TIER_MIN_COLLECTIONS}, maxAttempts={TIER_MAX_ATTEMPTS})"
     )
 
     logging.info(
@@ -1640,34 +1831,57 @@ def run_daemon():
                 continue
 
             # =================================================
-            # COLLECT ALL TRENDS
+            # COLLECT TRENDS PROGRESSIVELY BY TIER (5 -> 10 -> 15)
             # =================================================
 
-            for index, trend_obj in enumerate(
-                unique_trends,
-                start=1,
-            ):
+            tier_slices = _build_tier_slices(unique_trends)
+            for tier_idx, (rank_start, rank_end, tier_trends) in enumerate(tier_slices):
                 if _shutdown_requested:
                     break
 
-                label = trend_obj["label"]
-
                 logging.info(
-                    f"Processing trend "
-                    f"[{index}/"
-                    f"{len(unique_trends)}] "
-                    f"{label}"
+                    f"Starting Tier {tier_idx + 1} (ranks {rank_start}-{rank_end}, "
+                    f"{len(tier_trends)} trend(s))"
                 )
 
-                try:
-                    collect_one_trend(
-                        trend_obj
+                for offset, trend_obj in enumerate(tier_trends):
+                    if _shutdown_requested:
+                        break
+
+                    rank_num = rank_start + offset
+                    label = trend_obj["label"]
+
+                    logging.info(
+                        f"Processing trend [{rank_num}/{len(unique_trends)}] {label}"
                     )
 
-                except Exception as exc:
-                    logging.exception(
-                        f"Trend collection failed "
-                        f"for {label}: {exc}"
+                    collected_count = 0
+                    try:
+                        _, collected_count = collect_one_trend(
+                            trend_obj
+                        )
+                    except Exception as exc:
+                        logging.exception(
+                            f"Trend collection failed "
+                            f"for {label}: {exc}"
+                        )
+                    finally:
+                        if TIERED_SCRAPING_ENABLED:
+                            _record_tier_stat(label, collected_count)
+
+                if TIERED_SCRAPING_ENABLED and tier_idx + 1 < len(tier_slices):
+                    next_start, next_end, _ = tier_slices[tier_idx + 1]
+                    all_ready, ready_count, missing = _evaluate_tier_gate(tier_trends)
+                    if not all_ready:
+                        logging.info(
+                            f"Tier gate [ranks {rank_start}-{rank_end} -> {next_start}-{next_end}] "
+                            f"LOCKED ({ready_count}/{len(tier_trends)} ready). "
+                            f"Holding compute on current tier. Needs: {'; '.join(missing)}"
+                        )
+                        break
+                    logging.info(
+                        f"Tier gate [ranks {rank_start}-{rank_end} -> {next_start}-{next_end}] "
+                        f"UNLOCKED ({ready_count}/{len(tier_trends)} ready). Expanding to next tier."
                     )
 
             # =================================================

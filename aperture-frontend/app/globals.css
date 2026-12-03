@@ -37,6 +37,49 @@ select:focus {
 }
 
 /* Animations */
+@keyframes visualize-pulse {
+  0% { transform: scale(1); opacity: 0.65; }
+  70% { transform: scale(1.65); opacity: 0; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+.net-pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: visualize-pulse 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+@keyframes net-dash-flow {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -22; }
+}
+.net-edge-flowing {
+  stroke-dasharray: 6 5;
+  animation: net-dash-flow 1.05s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .net-pulse-ring,
+  .net-edge-flowing { animation: none; }
+}
+
+/* Native Visualize Mode Top-Layer Dialog */
+dialog.visualize-dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  max-width: min(94vw, 1140px);
+  width: 100%;
+  max-height: 92vh;
+  border: 1px solid #e5e7eb;
+  border-radius: 1rem;
+  padding: 0;
+  background: #ffffff;
+  box-shadow: 0 20px 50px -12px rgba(17, 24, 39, 0.18);
+}
+dialog.visualize-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(17, 24, 39, 0.4);
+  backdrop-filter: blur(4px);
+}
+
 #wave path {
   transition: d .9s cubic-bezier(.4, 0, .2, 1);
 }
@@ -358,62 +401,27 @@ body.presentation-mode .interactive-card {
 }
 
 body.presentation-mode .keywords-section,
+body.presentation-mode .dossier-cover-masthead,
 body.presentation-mode article > section:not(.slide-panel) {
   display: none !important;
 }
 
 /* Slide 3: Demographics Slide Calibration */
 body.presentation-mode .present-demo-panel {
-  max-width: min(94vw, 1080px) !important;
-  padding: 2.5rem 1.5rem 2.5rem 1.5rem !important;
+  max-width: min(94vw, 1020px) !important;
+  padding: 2rem 1.5rem !important;
 }
 body.presentation-mode .trend-demographics-card {
-  padding: 2.25rem 2.5rem !important;
+  padding: 2rem 2.25rem !important;
   border-radius: 1.5rem !important;
   box-shadow: 0 4px 28px -2px rgba(0, 0, 0, 0.04) !important;
 }
-body.presentation-mode .demo-age-container {
-  max-width: 290px !important;
-  padding: 0.6rem 0 !important;
-}
-body.presentation-mode .demo-age-container > div {
-  margin-bottom: 0.75rem !important;
-}
-body.presentation-mode .demo-age-container .bg-\[\#f1f3f4\] {
-  height: 0.45rem !important;
-}
-body.presentation-mode .demo-age-container .bg-\[\#f1f3f4\] > div {
-  height: 0.45rem !important;
-}
-
 body.presentation-mode .lang-donut-container {
-  width: 185px !important;
-  height: 185px !important;
+  width: 165px !important;
+  height: 165px !important;
 }
 body.presentation-mode .lang-donut-container span.tnum {
-  font-size: 2.15rem !important;
-}
-body.presentation-mode .demo-lang-matrix {
-  max-width: 280px !important;
-  gap: 0.45rem !important;
-  padding-top: 0.85rem !important;
-}
-body.presentation-mode .demo-lang-matrix > div {
-  padding: 0.35rem 0.65rem !important;
-  font-size: 0.725rem !important;
-}
-
-body.presentation-mode .demo-cohorts-ribbons {
-  height: 200px !important;
-  gap: 0.65rem !important;
-}
-body.presentation-mode .demo-cohort-ribbon {
-  width: 26px !important;
-  padding: 0.75rem 0.15rem !important;
-}
-body.presentation-mode .demo-cohort-ribbon span {
-  font-size: 10px !important;
-  line-height: 1.15 !important;
+  font-size: 2rem !important;
 }
 
 /* Slide 5: Network spread height calibration */
@@ -487,8 +495,325 @@ body.presentation-mode #presentProgress { opacity: 1; z-index: 40; }
 #presentProgress { position: fixed; top: 0; left: 0; height: 4px; background: #e8eaed; width: 100vw; z-index: 40; }
 #presentProgressBar { height: 100%; background: #1a73e8; transition: width 0.4s ease; width: 0%; }
 
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #f3f4f6 25%, #e8ecf1 37%, #f3f4f6 63%);
+  background-size: 400% 100%;
+  animation: skeleton-shimmer 1.45s ease-in-out infinite;
+}
+
+/* Research Report Desk & Dotted Canvas (scoped to /trends, zero gradients) */
+.research-desk-bg {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  background-color: #F4F5F7;
+  background-image: radial-gradient(circle, #cfd5df 1.2px, transparent 1.2px);
+  background-size: 26px 26px;
+  background-position: 0 0;
+}
+
+@keyframes desk-dots-breathe {
+  0%, 100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.65;
+  }
+}
+
+.research-desk-bg::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(26, 115, 232, 0.24) 1.35px, transparent 1.35px);
+  background-size: 52px 52px;
+  background-position: 13px 13px;
+  opacity: 0.35;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: desk-dots-breathe 7.5s ease-in-out infinite;
+  }
+}
+
+.research-desk-bg::after {
+  display: none;
+}
+
+/* Tactile Staggered Element Entrances & Micro-Motion */
+@keyframes ui-stagger-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ui-bookmark-slide {
+  0% {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.ui-rise {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ui-stagger-rise 0.52s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+}
+
+.ui-bookmark-in {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ui-bookmark-slide 0.48s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    body:not(.presentation-mode) .research-paper-sheet.timeline section.scroll-animate {
+      animation: ui-stagger-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 14%;
+    }
+  }
+}
+
+body.presentation-mode .research-desk-bg::before,
+body.presentation-mode .research-desk-bg::after {
+  display: none !important;
+}
+
+body:not(.presentation-mode) .research-paper-sheet {
+  background-color: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 1rem;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 14px 34px -20px rgba(15, 23, 42, 0.08);
+  padding: 2.25rem 1.75rem 2.75rem;
+}
+
+@media (min-width: 768px) {
+  body:not(.presentation-mode) .research-paper-sheet {
+    padding: 2.75rem 2.75rem 3.25rem;
+  }
+}
+
+body:not(.presentation-mode) .research-paper-sheet.timeline::before {
+  display: none;
+}
+
+body:not(.presentation-mode) .research-paper-sheet.timeline section {
+  padding-left: 0;
+  padding-top: 2.5rem;
+  margin-bottom: 3rem;
+}
+
+body:not(.presentation-mode) .research-paper-sheet.timeline section:first-of-type {
+  padding-top: 0;
+}
+
+body:not(.presentation-mode) .research-paper-sheet.timeline section .marker {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  height: auto;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #F4F5F7;
+  border: 1px solid #e5e7eb;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #1a73e8;
+  font-variant-numeric: tabular-nums;
+  shrink: 0;
+}
+
+body:not(.presentation-mode) .research-paper-sheet.timeline section.in .marker {
+  background: #F4F5F7;
+  box-shadow: none;
+}
+
+/* Report Printer Dialog & Stepped Feed Choreography */
+dialog.report-printer-dialog {
+  opacity: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: auto;
+  max-width: min(94vw, 440px);
+  width: 100%;
+  max-height: 94vh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  box-shadow: none;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-behavior: allow-discrete;
+}
+dialog.report-printer-dialog::-webkit-scrollbar {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.report-printer-dialog {
+    transform: translateY(10px) scale(0.98);
+  }
+}
+dialog.report-printer-dialog[open] {
+  opacity: 1;
+}
+@starting-style {
+  dialog.report-printer-dialog[open] {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.report-printer-dialog[open] {
+    transform: translateY(0) scale(1);
+  }
+  @starting-style {
+    dialog.report-printer-dialog[open] {
+      transform: translateY(10px) scale(0.98);
+    }
+  }
+}
+dialog.report-printer-dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog.report-printer-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(243, 242, 238, 0);
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+dialog.report-printer-dialog[open]::backdrop {
+  background-color: rgba(243, 242, 238, 0.84);
+  backdrop-filter: blur(7px);
+}
+@starting-style {
+  dialog.report-printer-dialog[open]::backdrop {
+    background-color: rgba(243, 242, 238, 0);
+    backdrop-filter: blur(0px);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .draw-path, .pop-node, .floating, .bar-grow, .donut-segment, .stagger > *, .fadein, .pulse-dot, .swap, #wave path, .reveal {
+  dialog.report-printer-dialog,
+  dialog.report-printer-dialog::backdrop {
+    transition-duration: 0.1s;
+  }
+}
+
+@keyframes report-stepped-feed {
+  0% { transform: translateY(calc(-100% + 2px)); }
+  7.5% { transform: translateY(-91%); }
+  10.5% { transform: translateY(-91%); }
+  18% { transform: translateY(-81%); }
+  21% { transform: translateY(-81%); }
+  28.5% { transform: translateY(-70%); }
+  31.5% { transform: translateY(-70%); }
+  39% { transform: translateY(-58%); }
+  42% { transform: translateY(-58%); }
+  49.5% { transform: translateY(-45%); }
+  52.5% { transform: translateY(-45%); }
+  60% { transform: translateY(-32%); }
+  63% { transform: translateY(-32%); }
+  70.5% { transform: translateY(-20%); }
+  73.5% { transform: translateY(-20%); }
+  81% { transform: translateY(-10%); }
+  84% { transform: translateY(-10%); }
+  91.5% { transform: translateY(-3%); }
+  94.5% { transform: translateY(-3%); }
+  100% { transform: translateY(0%); }
+}
+
+.report-feed-stepped {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: report-stepped-feed 2.05s linear forwards;
+  }
+}
+
+/* In-page manuscript sheet gentle feed-in when switching or loading trends */
+@keyframes dossier-sheet-print {
+  0% {
+    opacity: 0.45;
+    transform: translateY(-10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dossier-print-enter {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: dossier-sheet-print 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* Navbar Scroll Reading Progress Bar (CSS Scroll-Driven Animation) */
+@keyframes nav-reading-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.nav-scroll-progress {
+  transform: scaleX(0);
+  opacity: 0;
+}
+
+@supports (animation-timeline: scroll()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .nav-scroll-progress {
+      opacity: 1;
+      animation: nav-reading-progress linear both;
+      animation-timeline: scroll(root block);
+    }
+  }
+}
+
+@media print {
+  nav, aside, #presentNav, #exitPresentBtn, #presentProgress, .no-print {
+    display: none !important;
+  }
+  .research-desk-bg {
+    background: #ffffff !important;
+  }
+  .research-desk-bg::before,
+  .research-desk-bg::after {
+    display: none !important;
+  }
+  .research-paper-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draw-path, .pop-node, .floating, .bar-grow, .donut-segment, .stagger > *, .fadein, .pulse-dot, .swap, #wave path, .reveal, .skeleton-shimmer {
     animation: none !important;
     transition: none !important;
   }

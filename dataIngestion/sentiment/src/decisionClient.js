@@ -1,0 +1,402 @@
+/**
+ * ============================================================================
+ * HYBRID DECISION CLIENT (Gemini Decision 1 + TypeSafe AI JEV SystemOne)
+ * ============================================================================
+ *
+ * Unifies Google's calibrated Decisions API (`gemini-decision-1`, v1beta)
+ * and TypeSafe AI JEV (`jev-1.13.0`) under one interface:
+ *   - Supports noul (binary) and choice (categorical) calibrated decisions.
+ *   - Rotates Gemini API keys across `GEMINI_DECISION_API_KEYS` / `LLM_API_KEYS`
+ *     with Redis cooldown tracking on HTTP 429 rate limits.
+ *   - In `'hybrid'` mode (default), routes routine batch scoring to free-tier
+ *     `gemini-decision-1` first and automatically fails over to JEV when
+ *     keys are exhausted, cooling, or errored.
+ */
+
+import { GoogleGenAI } from '@google/genai';
+import { TypeSafeClient, choice as jevChoice, noul as jevNoul } from '@typesafe-ai/sdk';
+
+const DECISION_MODE = String(process.env.DECISION_MODE || 'hybrid').toLowerCase();
+const GEMINI_DECISION_MODEL = process.env.GEMINI_DECISION_MODEL || 'gemini-decision-1';
+const DECISION_TIMEOUT_MS = parseInt(process.env.DECISION_TIMEOUT_MS || process.env.JEV_TIMEOUT_MS || '30000', 10);
+const DECISION_COOLING_S = parseInt(process.env.DECISION_COOLING_S || process.env.LLM_DEFAULT_COOLING_S || '60', 10);
+
+const clientCache = new Map();
+
+export function getGeminiDecisionKeys() {
+  const raw =
+    process.env.GEMINI_DECISION_API_KEYS ||
+    process.env.GEMINI_API_KEY ||
+    process.env.LLM_API_KEYS ||
+    '';
+  return raw
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean);
+}
+
+function getGenAIClient(apiKey) {
+  if (!clientCache.has(apiKey)) {
+    clientCache.set(apiKey, new GoogleGenAI({ apiKey, apiVersion: 'v1beta' }));
+  }
+  return clientCache.get(apiKey);
+}
+
+/**
+ * Normalizes criteria options so Gemini option IDs contain only safe keys
+ * and never collide with positional/whitespace restrictions.
+ */
+function sanitizeChoiceCriteria(criteriaMap = {}) {
+  const cleaned = {};
+  const idLookup = {};
+  for (const [rawKey, desc] of Object.entries(criteriaMap)) {
+    const safeKey = String(rawKey).trim();
+    if (!safeKey) continue;
+    cleaned[safeKey] = String(desc || '');
+    idLookup[safeKey] = safeKey;
+  }
+  return { cleaned, idLookup };
+}
+
+/**
+ * Executes a calibrated decision call against `gemini-decision-1` with Redis
+ * multi-key rotation on HTTP 429 / quota exhaustion.
+ */
+export async function callGeminiDecision({ input, questions, cacheRedis, timeoutMs = DECISION_TIMEOUT_MS }) {
+  const keys = getGeminiDecisionKeys();
+  if (keys.length === 0) {
+    throw new Error('no_gemini_decision_keys');
+  }
+
+  let lastError = null;
+  for (let idx = 0; idx < keys.length; idx++) {
+    const coolingKey = `cooling:decision:${idx}`;
+    try {
+      if (cacheRedis && typeof cacheRedis.get === 'function') {
+        const isCooling = await cacheRedis.get(coolingKey);
+        if (isCooling) continue;
+      }
+    } catch {
+      // Ignore Redis read glitches and attempt request anyway
+    }
+
+    const ai = getGenAIClient(keys[idx]);
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error('gemini_decision_timeout')), timeoutMs);
+      try {
+        const res = await ai.decisions.create(
+          {
+            model: GEMINI_DECISION_MODEL,
+            input,
+            questions,
+          },
+          { signal: controller.signal }
+        );
+        return {
+          provider: 'gemini-decision-1',
+          answers: res.answers || {},
+          usage: {
+            input_tokens: res.usage?.total_input_tokens ?? 0,
+            output_tokens: res.usage?.total_output_tokens ?? 0,
+          },
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      lastError = err;
+      const status = err?.status || err?.code;
+      const msg = String(err?.message || '').toLowerCase();
+      if (status === 429 || status === 'RESOURCE_EXHAUSTED' || msg.includes('429') || msg.includes('quota')) {
+        try {
+          if (cacheRedis && typeof cacheRedis.set === 'function') {
+            await cacheRedis.set(coolingKey, '1', 'EX', DECISION_COOLING_S);
+          }
+        } catch {
+          // non-fatal
+        }
+        continue;
+      }
+      // For transient 5xx, try next key if available; otherwise surface failure for JEV failover
+      if (Number(status) >= 500 || err?.name === 'AbortError') {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError || new Error('all_gemini_decision_keys_cooling');
+}
+
+/**
+ * Maps neutral Aperture batch decision specs onto Gemini Decision API `questions`.
+ */
+export function buildGeminiBatchQuestions(candidatePool, taxonomy, stanceTopK = 4) {
+  const narrativeCriteria = {
+    z_none_of_these: 'None of the provided narratives fit this discussion.',
+  };
+  const narTextById = new Map();
+  for (const p of candidatePool) {
+    if (p?.id && p?.narrative_text) {
+      const pid = String(p.id).trim();
+      narrativeCriteria[pid] = p.narrative_text;
+      narTextById.set(pid, p.narrative_text);
+    }
+  }
+
+  const cleanedNarrativeCriteria = sanitizeChoiceCriteria(narrativeCriteria).cleaned;
+  const hasNarrativeChoice = Object.keys(cleanedNarrativeCriteria).length >= 2;
+
+  const questions = {
+    ...(hasNarrativeChoice
+      ? {
+          narrative: {
+            type: 'choice',
+            instructions: 'Which narrative statement or topic is the dominant discussion focusing on or reacting to?',
+            criteria: cleanedNarrativeCriteria,
+          },
+          narrative_relevance: {
+            type: 'noul',
+            instructions: 'Does the discussion meaningfully participate in the selected narrative rather than incidental mentions?',
+            criteria: {
+              true_description: 'The batch posts materially engage with the selected narrative theme.',
+              false_description: 'Only passing keyword overlap, spam, or unrelated chatter.',
+            },
+          },
+        }
+      : {}),
+    sentiment: {
+      type: 'choice',
+      instructions: 'Overall emotional tone of the social discussion:',
+      criteria: taxonomy.sentiment,
+    },
+  };
+
+  const stanceTargets = candidatePool.slice(0, stanceTopK);
+  for (const p of stanceTargets) {
+    const pid = String(p.id).trim();
+    questions[`stance_${pid}`] = {
+      type: 'choice',
+      instructions: `Collective stance toward this narrative: "${p.narrative_text}"`,
+      criteria: taxonomy.stance,
+    };
+  }
+  if (candidatePool.length > stanceTargets.length || stanceTargets.length === 0) {
+    questions.stance = {
+      type: 'choice',
+      instructions: 'What is the dominant stance of the discussion toward its primary narrative or subject?',
+      criteria: taxonomy.stance,
+    };
+  }
+
+  for (const a of taxonomy.affect) {
+    questions[`affect_${a}`] = {
+      type: 'noul',
+      instructions: `Is there an audible emotional tone of ${a} in this batch?`,
+    };
+  }
+
+  return { questions, narTextById };
+}
+
+/**
+ * Normalizes Gemini `choice` (which returns narrative UUID or `z_none_of_these`)
+ * into the same shape consumed by `sentimentWorker.js` downstream logic.
+ */
+function normalizeGeminiBatchResponse(rawRes, narTextById) {
+  const answers = { ...(rawRes.answers || {}) };
+  const narAns = answers.narrative;
+  if (narAns?.type === 'choice' || narAns?.choice) {
+    const chosenKey = narAns.choice;
+    const mappedText =
+      chosenKey === 'z_none_of_these'
+        ? 'none_of_these'
+        : narTextById.get(chosenKey) || chosenKey;
+    answers.narrative = {
+      ...narAns,
+      choice: mappedText,
+      choiceId: chosenKey === 'z_none_of_these' ? 'none_of_these' : chosenKey,
+    };
+  } else {
+    answers.narrative = {
+      type: 'choice',
+      choice: 'none_of_these',
+      choiceId: 'none_of_these',
+      confidence: 0,
+      probabilities: { none_of_these: 1 },
+    };
+    answers.narrative_relevance = answers.narrative_relevance || {
+      type: 'noul',
+      noul: 0.01,
+      confidence: 0.99,
+    };
+  }
+  return {
+    provider: 'gemini-decision-1',
+    answers,
+    usage: rawRes.usage,
+  };
+}
+
+/**
+ * Evaluates one 25-post batch with hybrid routing:
+ *  - If caller injected a custom `jevClient` (e.g. unit/benchmark mock), uses it directly
+ *    unless `forceGeminiDecision: true` is passed.
+ *  - In `'hybrid'` (default) or `'gemini_decision'` mode, tries `gemini-decision-1`
+ *    across rotated free-tier keys first, failing over to JEV `systemOne()` cleanly.
+ *  - In `'jev'` mode, calls JEV `systemOne()` directly.
+ */
+export async function evaluateBatchWithHybridRouter({
+  batchState,
+  candidatePool,
+  taxonomy,
+  stanceTopK = 4,
+  buildJevQuestions,
+  jevClient,
+  withRetry,
+  cacheRedis,
+  hasInjectedJevClient = false,
+  forceGeminiDecision = false,
+}) {
+  const mode = forceGeminiDecision ? 'gemini_decision' : hasInjectedJevClient ? 'jev' : DECISION_MODE;
+  const geminiKeys = getGeminiDecisionKeys();
+  const canTryGemini = (mode === 'hybrid' || mode === 'gemini_decision') && geminiKeys.length > 0;
+
+  if (canTryGemini) {
+    try {
+      const { questions, narTextById } = buildGeminiBatchQuestions(candidatePool, taxonomy, stanceTopK);
+      const raw = await callGeminiDecision({
+        input: batchState,
+        questions,
+        cacheRedis,
+      });
+      return {
+        ...normalizeGeminiBatchResponse(raw, narTextById),
+        usedProvider: 'gemini-decision-1',
+      };
+    } catch (geminiErr) {
+      if (mode === 'gemini_decision') throw geminiErr;
+      console.warn(`[DecisionRouter] Gemini Decision unavailable (${geminiErr.message}); failing over to JEV.`);
+    }
+  }
+
+  const jevQuestions = buildJevQuestions(candidatePool);
+  const client = jevClient || new TypeSafeClient({ timeout: DECISION_TIMEOUT_MS, maxRetries: 0 });
+  const runJev = () => client.systemOne({ state: batchState, questions: jevQuestions });
+  const jevRes = withRetry ? await withRetry(runJev) : await runJev();
+  return {
+    provider: 'jev-1.13.0',
+    usedProvider: 'jev-1.13.0',
+    answers: jevRes.answers || {},
+    usage: {
+      input_tokens: jevRes.usage?.input_tokens ?? 0,
+      output_tokens: jevRes.usage?.output_tokens ?? 0,
+    },
+  };
+}
+
+/**
+ * 1-Call Deep Per-Post Reasoning Pass via `gemini-decision-1`:
+ * Packs up to `posts.length * 3` questions (<= 150 questions on 50 posts, well
+ * inside the 1,000-question shared-input limit) so the shared post payload is sent
+ * once while checking:
+ *   1) `rel_<i>`: Is the post genuinely on-topic for `trendLabel` (not spam/unrelated)?
+ *   2) `nar_<i>`: Which sub-narrative UUID (`candidatePool`) does post `i` express?
+ *   3) `stance_<i>`: What is post `i`'s stance (`support|oppose|neutral|discussing`)?
+ */
+export async function refinePostsWithGeminiDecisions({
+  trendLabel,
+  posts,
+  candidatePool,
+  taxonomy,
+  cacheRedis,
+  maxPosts = 50,
+}) {
+  const keys = getGeminiDecisionKeys();
+  if (keys.length === 0 || !Array.isArray(posts) || posts.length === 0 || !Array.isArray(candidatePool) || candidatePool.length === 0) {
+    return null;
+  }
+
+  const targetPosts = posts.filter((p) => p?.postId && p?.text).slice(0, maxPosts);
+  if (targetPosts.length === 0) return null;
+
+  const narrativeCriteria = {
+    z_incidental: 'Passing mention, promotional noise, or does not match any sub-narrative above.',
+  };
+  for (const nar of candidatePool) {
+    if (nar?.id && nar?.narrative_text) {
+      narrativeCriteria[String(nar.id)] = nar.narrative_text;
+    }
+  }
+
+  const compactInput = JSON.stringify({
+    trend: trendLabel,
+    narratives: candidatePool.map((n) => ({ id: n.id, text: n.narrative_text })),
+    posts: targetPosts.map((p, idx) => ({
+      i: idx,
+      postId: String(p.postId),
+      platform: p.platform || 'unknown',
+      text: String(p.text || '').slice(0, 320),
+    })),
+  });
+
+  const questions = {};
+  for (let i = 0; i < targetPosts.length; i++) {
+    const pid = String(targetPosts[i].postId);
+    questions[`rel_${i}`] = {
+      type: 'noul',
+      instructions: `Is post i=${i} (postId="${pid}") genuinely discussing "${trendLabel}" rather than unrelated spam or hijack noise?`,
+      criteria: {
+        true_description: 'On-topic social post genuinely reacting to or discussing the trend.',
+        false_description: 'Spam, promo, unrelated politics/links, or off-topic hashtag hijacking.',
+      },
+    };
+    questions[`nar_${i}`] = {
+      type: 'choice',
+      instructions: `Which narrative ID best fits post i=${i} (postId="${pid}")?`,
+      criteria: narrativeCriteria,
+    };
+    questions[`stance_${i}`] = {
+      type: 'choice',
+      instructions: `What is post i=${i}'s stance toward its matched narrative?`,
+      criteria: taxonomy.stance,
+    };
+  }
+
+  const res = await callGeminiDecision({
+    input: compactInput,
+    questions,
+    cacheRedis,
+  });
+
+  const byPostId = new Map();
+  let spamFilteredCount = 0;
+  for (let i = 0; i < targetPosts.length; i++) {
+    const pid = String(targetPosts[i].postId);
+    const relAns = res.answers[`rel_${i}`];
+    const narAns = res.answers[`nar_${i}`];
+    const stanceAns = res.answers[`stance_${i}`];
+
+    const onTopicProb = relAns?.noul ?? 0.85;
+    const isOnTopic = onTopicProb >= 0.35;
+    if (!isOnTopic) spamFilteredCount++;
+
+    byPostId.set(pid, {
+      onTopicProb: Number(onTopicProb.toFixed(3)),
+      isOnTopic,
+      narrativeId: narAns?.choice && narAns.choice !== 'z_incidental' ? narAns.choice : null,
+      narrativeConfidence: Number((narAns?.confidence ?? 0).toFixed(3)),
+      stance: stanceAns?.choice || 'discussing',
+    });
+  }
+
+  return {
+    provider: 'gemini-decision-1',
+    usage: res.usage,
+    spamFilteredCount,
+    byPostId,
+  };
+}
+
+export { jevChoice, jevNoul };

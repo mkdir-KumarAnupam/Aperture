@@ -71,16 +71,30 @@ class TrendIntegrityVerifier {
 
       const anchor = anchorRes.rows[0];
 
-      // 2. Fetch current analytics record from database
-      const analyticsQuery = isNumeric
-        ? `SELECT * FROM trend_analytics WHERE id = $1 LIMIT 1`
-        : `SELECT * FROM trend_analytics WHERE trend_label = $1 ORDER BY created_at DESC LIMIT 1`;
+      // 2. Fetch current analytics record from canonical snapshot tables
+      const analyticsRes = await client.query(
+        `
+        SELECT
+          ts.id,
+          ts.captured_at,
+          t.canonical_label AS trend_label,
+          jsonb_build_object(
+            'trend', ts.analytics,
+            'sentiment', tss.data,
+            'network', tns.data
+          ) AS analytics
+        FROM trend_snapshots ts
+        JOIN trends t ON t.id = ts.trend_id
+        LEFT JOIN trend_sentiment_snapshots tss ON tss.snapshot_id = ts.id
+        LEFT JOIN trend_network_snapshots tns ON tns.snapshot_id = ts.id
+        WHERE ts.id::text = $1 OR LOWER(t.canonical_label) = LOWER($2)
+        ORDER BY ts.captured_at DESC
+        LIMIT 1
+        `,
+        [String(anchor.snapshot_id ?? identifier), String(anchor.trend_label || identifier)],
+      );
 
-      const analyticsRes = await client.query(analyticsQuery, [
-        isNumeric ? Number(identifier) : String(identifier),
-      ]);
-
-      // If trend_analytics is empty, fall back to snapshot payload stored in anchor
+      // If snapshot tables have no matching row, fall back to snapshot payload stored in anchor
       const dbRow = analyticsRes.rows[0];
 
       let analyticsObj = dbRow?.analytics || {};

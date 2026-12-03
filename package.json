@@ -1,4 +1,32 @@
 {
+  "name": "aperture",
+  "version": "1.0.0",
+  "private": true,
+  "bin": {
+    "aperture": "./aperture"
+  },
+  "scripts": {
+    "dev": "node ./aperture",
+    "start": "node ./aperture",
+    "dev:open": "node ./aperture --open",
+    "backend": "node ./aperture backend",
+    "status": "node ./aperture status",
+    "stop": "node ./aperture stop",
+    "doctor": "node ./aperture doctor",
+    "setup": "node ./aperture setup",
+    "scraper": "bash ./run-scraper.sh",
+    "scraper:bg": "bash ./run-scraper.sh --bg",
+    "scraper:stop": "bash ./run-scraper.sh stop",
+    "scraper:status": "bash ./run-scraper.sh status",
+    "scraper:logs": "bash ./run-scraper.sh logs",
+    "node": "bash ./run-node.sh",
+    "node:bg": "bash ./run-node.sh --bg",
+    "node:backend": "bash ./run-node.sh backend",
+    "node:stop": "bash ./run-node.sh stop",
+    "node:status": "bash ./run-node.sh status",
+    "node:logs": "bash ./run-node.sh logs",
+    "stack": "bash ./start.sh"
+  },
   "dependencies": {
     "dotenv": "^17.4.2",
     "pg": "^8.23.0"

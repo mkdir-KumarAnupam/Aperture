@@ -1,0 +1,57 @@
+{
+  "updatedAt": "2026-12-03T00:05:10.513Z",
+  "totalSamples": 50,
+  "baselineLoss": 9.5577,
+  "calibratedLoss": 9.5396,
+  "weights": {
+    "velocity": 0.2591,
+    "acceleration": 0.3038,
+    "burst": 0.0833,
+    "engagementMomentum": 0.1443,
+    "influenceMomentum": 0.0652,
+    "rankMomentum": 0.0961,
+    "crossPlatform": 0.0481
+  },
+  "byHorizon": {
+    "1h": {
+      "samples": 37,
+      "directionalAccuracyPct": 51.4,
+      "mae": 5.518,
+      "rmse": 10.673,
+      "baselineMae": 5.054,
+      "skillVsPersistence": -0.092
+    },
+    "3h": {
+      "samples": 12,
+      "directionalAccuracyPct": 66.7,
+      "mae": 4.667,
+      "rmse": 7.821,
+      "baselineMae": 4.75,
+      "skillVsPersistence": 0.017
+    },
+    "6h": {
+      "samples": 1,
+      "directionalAccuracyPct": 100,
+      "mae": 3,
+      "rmse": 3,
+      "baselineMae": 2,
+      "skillVsPersistence": -0.5
+    },
+    "12h": {
+      "samples": 0,
+      "directionalAccuracyPct": null,
+      "mae": null,
+      "rmse": null,
+      "baselineMae": null,
+      "skillVsPersistence": null
+    },
+    "24h": {
+      "samples": 0,
+      "directionalAccuracyPct": null,
+      "mae": null,
+      "rmse": null,
+      "baselineMae": null,
+      "skillVsPersistence": null
+    }
+  }
+}

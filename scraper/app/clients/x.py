@@ -1323,11 +1323,22 @@ async def fetch_x_tweets(
                 "X tweet search limit must be >= 1"
             )
 
-        tweets = await client.search_tweet(
-            keyword,
-            product="Latest",
-            count=limit,
-        )
+        try:
+            tweets = await client.search_tweet(
+                keyword,
+                product="Latest",
+                count=limit,
+            )
+        except Exception as search_exc:
+            stripped_kw = keyword.strip()
+            if " " in stripped_kw and not (stripped_kw.startswith('"') and stripped_kw.endswith('"')):
+                tweets = await client.search_tweet(
+                    f'"{stripped_kw}"',
+                    product="Latest",
+                    count=limit,
+                )
+            else:
+                raise search_exc
 
         if tweets is None:
 
@@ -1626,86 +1637,86 @@ async def fetch_x_author(
             else None
         )
 
-        return {
-            "status": "success",
-
-            "data": {
-                "platform": "x",
-
-                "authorId": str(
-                    user.id
-                ),
-
-                "handle": (
-                    user.screen_name
-                ),
-
-                "name": getattr(
-                    user,
-                    "name",
-                    None,
-                ),
-
-                "bio": bio,
-
-                "location": location,
-
-                "followerCount": (
-                    follower_count
-                ),
-
-                "verified": verified,
-
-                "accountAge": (
-                    account_created
-                ),
-
-                "observedAt": _utc_now(),
-
-                "profileImageUrl": getattr(
-                    user,
-                    "profile_image_url",
-                    None,
-                ),
-
-                "platformData": {
-                    "pinnedTweetId": pinned,
-
-                    "url": (
-                        str(
-                            getattr(
-                                user,
-                                "url",
-                            )
-                        ).strip()
-                        if getattr(
+        profile = {
+            "authorId": _x_id(user.id),
+            "platform": "x",
+            "authorHandle": user.screen_name,
+            "authorName": getattr(
+                user,
+                "name",
+                None,
+            ),
+            "authorBio": bio,
+            "authorLocation": location,
+            "createdAt": account_created,
+            "followerCount": follower_count,
+            "verified": verified,
+            "profileImageUrl": getattr(
+                user,
+                "profile_image_url",
+                None,
+            ),
+            "observedAt": _utc_now(),
+            "platformData": {
+                "pinnedTweetId": pinned,
+                "url": (
+                    str(
+                        getattr(
                             user,
                             "url",
+                        )
+                    ).strip()
+                    if getattr(
+                        user,
+                        "url",
+                        None,
+                    )
+                    else None
+                ),
+                "followingCount": (
+                    _optional_int(
+                        getattr(
+                            user,
+                            "following_count",
                             None,
                         )
-                        else None
-                    ),
-
-                    "followingCount": (
-                        _optional_int(
-                            getattr(
-                                user,
-                                "following_count",
-                                None,
-                            )
+                    )
+                ),
+                "tweetCount": (
+                    _optional_int(
+                        getattr(
+                            user,
+                            "statuses_count",
+                            None,
                         )
-                    ),
+                    )
+                ),
+            },
+        }
 
-                    "tweetCount": (
-                        _optional_int(
-                            getattr(
-                                user,
-                                "statuses_count",
-                                None,
-                            )
-                        )
-                    ),
-                },
+        return {
+            "schemaVersion": SCHEMA_VERSION,
+            "platforms": {
+                "x": {
+                    "status": "success",
+                    "pagination": {
+                        "requestedLimit": 1,
+                        "primaryResultsReturned": 1,
+                        "relationshipRecordsCollected": 0,
+                        "recordsCollected": 0,
+                        "pagesFetched": 1,
+                        "hasMore": False,
+                        "stoppedBecause": "no_more_results",
+                    },
+                }
+            },
+            "events": [],
+            "authorProfiles": [profile],
+            "communities": [],
+            "quality": {
+                "recordsCollected": 0,
+                "warnings": [],
+                "errors": [],
             },
         }
 

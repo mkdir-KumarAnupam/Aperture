@@ -1,0 +1,115 @@
+{
+  "timestamp": "2026-12-02T23:48:21.092Z",
+  "mode": "live-jev-and-llm",
+  "partA": {
+    "summary": {
+      "casesEvaluated": 24,
+      "questionsPerCall": 14.5,
+      "sentimentAccuracy": 0.958,
+      "sentimentMacroPrecision": 0.969,
+      "sentimentMacroRecall": 0.981,
+      "sentimentMacroF1": 0.973,
+      "narrativeExactAccuracy": 0.958,
+      "narrativeMatchPrecision": 0.95,
+      "narrativeMatchRecall": 1,
+      "narrativeMatchF1": 0.974,
+      "fallbackTriggerAccuracy": 0.958,
+      "stanceAccuracy": 0.895,
+      "affectAlignment": 0.986,
+      "latencyAvgMs": 327.6,
+      "latencyP50Ms": 319.7,
+      "latencyP95Ms": 402.2,
+      "avgInputTokens": 3071.7,
+      "totalCostUSD": 0.003096,
+      "ab15PoolLegacyTokens": 5685,
+      "ab15PoolOptimizedTokens": 3467,
+      "ab15PoolTokenSavingsPct": 39
+    },
+    "perClassSentiment": {
+      "positive": {
+        "support": 7,
+        "precision": 0.875,
+        "recall": 1,
+        "f1": 0.933
+      },
+      "negative": {
+        "support": 13,
+        "precision": 1,
+        "recall": 0.923,
+        "f1": 0.96
+      },
+      "neutral": {
+        "support": 2,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "mixed": {
+        "support": 2,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      }
+    }
+  },
+  "partB": {
+    "metrics": {
+      "narrativesDiscovered": 3,
+      "distinctAnglesMatched": 3,
+      "eventsLinked": "22/22",
+      "clusterPurity": 1,
+      "associationAccuracy": 1,
+      "associationMacroPrecision": 1,
+      "associationMacroRecall": 1,
+      "associationMacroF1": 1,
+      "jevCalls": 1,
+      "llmCalls": 2,
+      "latencyMs": 4110.9
+    },
+    "perCluster": {
+      "praise": {
+        "support": 8,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "outage_billing": {
+        "support": 7,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "antitrust": {
+        "support": 7,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      }
+    }
+  },
+  "partD": {
+    "model": "gemini-decision-1",
+    "jevCallsOffloaded": 0,
+    "geminiDecisionCalls": 2,
+    "narrativesDiscovered": 3,
+    "spamFiltered": 2,
+    "spamLeaked": 0,
+    "cleanEventsLinked": 9,
+    "hybridLatencyMs": 3448.1,
+    "failoverToJevCalls": 1
+  },
+  "partC": {
+    "coldJevCalls": 2,
+    "coldLatencyMs": 3178.66,
+    "questionsPerCall": 16,
+    "warmCacheHit": true,
+    "warmOverlap": 0.96,
+    "warmJevCalls": 0,
+    "warmLatencyMs": 0.74,
+    "warmDeltaAssocs": 50,
+    "speedupFactor": "4295.5x",
+    "shiftedCacheHit": false,
+    "shiftedJevCalls": 2,
+    "shiftedLatencyMs": 2757.01
+  }
+}

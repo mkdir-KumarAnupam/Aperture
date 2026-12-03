@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { stateScore, REGION_OF, lerpColor, C } from "@/lib/data";
 
 const EXTRA: Record<string, string> = {
@@ -31,6 +31,24 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
   const [mapSvgStr, setMapSvgStr] = useState<string | null>(null);
   const [mapState, setMapState] = useState<'loading' | 'ok' | 'fail'>('loading');
   const [tip, setTip] = useState<{ html: string; x: number; y: number } | null>(null);
+
+  const originState = useMemo(() => {
+    const hubs: string[] = Array.isArray(topic?.hubs) ? topic.hubs : [];
+    if (region === 'All India') {
+      if (hubs[0]) return hubs[0];
+    } else {
+      const matchInZone = hubs.find((h) => REGION_OF[h] === region);
+      if (matchInZone) return matchInZone;
+    }
+    const scored = Object.entries((topic?.stateScores || {}) as Record<string, number>)
+      .filter(([st, val]) => Number(val) > 0 && (region === 'All India' || REGION_OF[st] === region))
+      .sort((a, b) => Number(b[1]) - Number(a[1]));
+    return scored[0]?.[0] || hubs[0] || null;
+  }, [topic, region]);
+
+  const isZoneFallbackOrigin = Boolean(
+    region !== 'All India' && originState && topic?.hubs?.[0] && originState !== topic.hubs[0]
+  );
 
   useEffect(() => {
     async function fetchMap() {
@@ -131,7 +149,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
       const score = stateScore(topic, sName);
       const inRegion = region === 'All India' || REGION_OF[sName] === region;
       const isSelected = selectedState === sName;
-      const isOrigin = sName === topic.hubs[0];
+      const isOrigin = Boolean(originState && sName === originState);
 
       let fill = '#f1f3f4';
       if (inRegion) fill = lerpColor(score / 100);
@@ -189,7 +207,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
     });
 
     host.appendChild(svg);
-  }, [mapState, mapSvgStr, topic, region, selectedState, zoom, setSelectedState]);
+  }, [mapState, mapSvgStr, topic, region, selectedState, zoom, setSelectedState, originState]);
 
   return (
     <div className="relative w-full min-h-[500px] bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden interactive-card trend-map-card">
@@ -228,7 +246,14 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
           }}
         />
         <span className="text-[11px] font-semibold text-gray-700 whitespace-nowrap">
-          Trend origin
+          {originState
+            ? `${isZoneFallbackOrigin ? `${region} hub` : "Origin"}: ${originState}`
+            : "Trend origin"}
+          {topic?.geoMeta?.source && topic.geoMeta.source !== "google_trends" && (
+            <span className="ml-1 text-[10px] font-normal text-gray-400">
+              ({topic.geoMeta.source === "social_signals" ? "social" : "est."})
+            </span>
+          )}
         </span>
       </div>
     </div>

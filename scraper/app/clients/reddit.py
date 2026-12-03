@@ -17,13 +17,22 @@ Canonical schema:
 import asyncio
 import html
 import random
+import re
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from urllib.parse import quote, urlparse
 
 import httpx
 
-from app.config import REDDIT_SESSION, logger
+from app.config import (
+    REDDIT_CLIENT_ID,
+    REDDIT_CLIENT_SECRET,
+    REDDIT_SESSION,
+    REDDIT_SUBREDDITS,
+    REDDIT_USER_AGENT,
+    logger,
+)
 from app.processing.text import (
     extract_hashtags,
     extract_mentions,
@@ -54,6 +63,196 @@ _USER_AGENT = (
 )
 
 REDDIT_BASE_URL = "https://www.reddit.com"
+REDDIT_OAUTH_BASE_URL = "https://oauth.reddit.com"
+ARCTIC_SHIFT_BASE_URL = "https://arctic-shift.photon-reddit.com"
+
+_oauth_token: str | None = None
+_oauth_expires_at: float = 0.0
+_oauth_lock = asyncio.Lock()
+
+_ARCTIC_SHIFT_LOCK = asyncio.Lock()
+_ARCTIC_SHIFT_MIN_INTERVAL = 1.2
+_ARCTIC_SHIFT_CACHE_TTL = 180.0
+_arctic_shift_last_call_at: float = 0.0
+_arctic_shift_cooldown_until: float = 0.0
+_arctic_shift_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _arctic_shift_normalize_query(keyword: str) -> str:
+    """Clean hashtags, underscores, and expand CamelCase tokens so Reddit text search matches."""
+    cleaned = keyword.lstrip("#").replace("_", " ").strip() or keyword.strip()
+    if " " not in cleaned:
+        spaced = re.sub(
+            r"(?<=[a-z])(?=[A-Z])|(?<=[a-z])(?=[0-9])",
+            " ",
+            cleaned,
+        ).strip()
+        if spaced:
+            cleaned = spaced
+    return re.sub(r"\s+", " ", cleaned)
+
+
+def _select_arctic_shift_subreddits(clean_kw: str) -> list[str]:
+    """Select up to 4 high-signal Indian subreddits tailored to the trend topic."""
+    lower = clean_kw.lower()
+    ordered: list[str] = ["india", "indiasocial"]
+    if any(k in lower for k in ("scout", "bgmi", "pubg", "valorant", "game", "gaming", "esports", "op")):
+        ordered = ["IndianGaming", "indiasocial", "india", "delhi"]
+    elif any(k in lower for k in (
+        "picture", "movie", "film", "song", "music", "spotify", "trailer", "bollywood",
+        "actor", "composer", "panchayat", "season", "series", "episode", "prime", "netflix", "ott", "mirzapur",
+    )) or re.search(r"\bs\d+\b", lower):
+        ordered = ["bollywood", "BollyBlindsNGossip", "indiasocial", "india"]
+    elif any(k in lower for k in ("ai", "tech", "code", "dev", "software", "startup", "llm", "python", "app")):
+        ordered = ["developersIndia", "india", "indiasocial", "bangalore"]
+    elif any(k in lower for k in ("stock", "ipo", "market", "nifty", "sensex", "finance", "rupee", "buffett", "berkshire")):
+        ordered = ["IndianStockMarket", "india", "indiasocial", "mumbai"]
+    else:
+        ordered = ["india", "indiasocial", "delhi", "bollywood"]
+
+    configured = {s.lower(): s for s in REDDIT_SUBREDDITS}
+    resolved = [configured.get(s.lower(), s) for s in ordered]
+    return resolved[:4]
+
+
+async def _arctic_shift_get(
+    client: httpx.AsyncClient,
+    url: str,
+) -> dict:
+    """
+    Rate-limited, TTL-cached HTTP GET helper for Arctic Shift.
+    Avoids 429 rate-limit bursts and 422 server query timeouts.
+    """
+    global _arctic_shift_last_call_at, _arctic_shift_cooldown_until
+
+    now = time.monotonic()
+    cached = _arctic_shift_cache.get(url)
+    if cached is not None:
+        expires_at, payload = cached
+        if expires_at > now:
+            return payload
+        _arctic_shift_cache.pop(url, None)
+
+    async with _ARCTIC_SHIFT_LOCK:
+        now = time.monotonic()
+        cached = _arctic_shift_cache.get(url)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+
+        if _arctic_shift_cooldown_until > now:
+            remaining = _arctic_shift_cooldown_until - now
+            if remaining > 5.0:
+                raise RedditRateLimitError(
+                    f"Arctic Shift rate limit cooldown ({remaining:.1f}s remaining)"
+                )
+            await asyncio.sleep(remaining)
+            now = time.monotonic()
+
+        wait_gap = _ARCTIC_SHIFT_MIN_INTERVAL - (now - _arctic_shift_last_call_at)
+        if wait_gap > 0:
+            await asyncio.sleep(wait_gap)
+
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            _arctic_shift_last_call_at = time.monotonic()
+            try:
+                async with _SEMAPHORE:
+                    resp = await client.get(url, timeout=15.0)
+            except (httpx.TimeoutException, httpx.NetworkError) as exc:
+                last_exc = RedditUpstreamError(f"Arctic Shift network error: {exc}")
+                if attempt == 0:
+                    await asyncio.sleep(0.8)
+                    continue
+                raise last_exc
+
+            if resp.status_code == 200:
+                payload = resp.json() or {}
+                if len(_arctic_shift_cache) >= 200:
+                    expired_keys = [
+                        k for k, (exp, _) in _arctic_shift_cache.items() if exp <= time.monotonic()
+                    ]
+                    for k in expired_keys:
+                        _arctic_shift_cache.pop(k, None)
+                    if len(_arctic_shift_cache) >= 200:
+                        _arctic_shift_cache.clear()
+                _arctic_shift_cache[url] = (
+                    time.monotonic() + _ARCTIC_SHIFT_CACHE_TTL,
+                    payload,
+                )
+                return payload
+
+            if resp.status_code == 429:
+                reset_hdr = resp.headers.get("x-ratelimit-reset")
+                retry_hdr = resp.headers.get("retry-after")
+                cooldown = 30.0
+                for raw_hdr in (retry_hdr, reset_hdr):
+                    if raw_hdr:
+                        try:
+                            cooldown = max(1.0, float(raw_hdr))
+                            break
+                        except ValueError:
+                            pass
+                _arctic_shift_cooldown_until = time.monotonic() + min(cooldown, 60.0)
+                raise RedditRateLimitError(
+                    f"Arctic Shift rate limited (reset in {cooldown:.0f}s)"
+                )
+
+            if resp.status_code == 422 and attempt == 0:
+                await asyncio.sleep(1.5)
+                continue
+
+            raise RedditUpstreamError(
+                f"Arctic Shift returned HTTP {resp.status_code}: {resp.text[:160]}"
+            )
+
+        if last_exc is not None:
+            raise last_exc
+        raise RedditUpstreamError("Arctic Shift request failed")
+
+
+async def _get_oauth_token() -> str | None:
+    """
+    Fetch and cache an app-only Reddit OAuth token when credentials are set.
+    """
+    global _oauth_token, _oauth_expires_at
+
+    if not (REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET):
+        return None
+
+    now = time.monotonic()
+    if _oauth_token and now < _oauth_expires_at - 60:
+        return _oauth_token
+
+    async with _oauth_lock:
+        now = time.monotonic()
+        if _oauth_token and now < _oauth_expires_at - 60:
+            return _oauth_token
+
+        ua = REDDIT_USER_AGENT or _USER_AGENT
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as auth_client:
+                resp = await auth_client.post(
+                    "https://www.reddit.com/api/v1/access_token",
+                    auth=(REDDIT_CLIENT_ID, REDDIT_CLIENT_SECRET),
+                    data={"grant_type": "client_credentials"},
+                    headers={"User-Agent": ua},
+                )
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    token = payload.get("access_token")
+                    expires_in = float(payload.get("expires_in") or 3600)
+                    if token:
+                        _oauth_token = token
+                        _oauth_expires_at = time.monotonic() + expires_in
+                        return _oauth_token
+        except Exception as exc:
+            logger.warning("reddit_oauth_token_failed", extra={"error": str(exc)})
+
+    return None
+
+
+def _active_reddit_base_url(token: str | None) -> str:
+    return REDDIT_OAUTH_BASE_URL if token else REDDIT_BASE_URL
 
 
 # ============================================================================
@@ -224,11 +423,14 @@ def reddit_comment_id(value):
 # HTTP
 # ============================================================================
 
-def _make_headers():
-    return {
-        "User-Agent": _USER_AGENT,
+def _make_headers(oauth_token: str | None = None):
+    headers = {
+        "User-Agent": REDDIT_USER_AGENT or _USER_AGENT,
         "Accept": "application/json",
     }
+    if oauth_token:
+        headers["Authorization"] = f"Bearer {oauth_token}"
+    return headers
 
 
 def _make_cookies():
@@ -243,8 +445,10 @@ def _make_cookies():
 @asynccontextmanager
 async def get_reddit_client():
     """
-    Create a bounded async HTTP client for Reddit.
+    Create a bounded async HTTP client for Reddit (OAuth when configured).
     """
+
+    oauth_token = await _get_oauth_token()
 
     timeout = httpx.Timeout(
         connect=10.0,
@@ -254,18 +458,18 @@ async def get_reddit_client():
     )
 
     limits = httpx.Limits(
-        max_connections=8,
-        max_keepalive_connections=4,
+        max_connections=12,
+        max_keepalive_connections=6,
     )
 
     async with httpx.AsyncClient(
-        headers=_make_headers(),
-        cookies=_make_cookies(),
+        headers=_make_headers(oauth_token),
+        cookies={} if oauth_token else _make_cookies(),
         timeout=timeout,
         limits=limits,
         follow_redirects=True,
     ) as client:
-
+        client._aperture_reddit_base_url = _active_reddit_base_url(oauth_token)  # type: ignore[attr-defined]
         yield client
 
 
@@ -640,21 +844,48 @@ async def fetch_subreddit(
         safe="",
     )
 
+    base_url = getattr(
+        client,
+        "_aperture_reddit_base_url",
+        REDDIT_BASE_URL,
+    )
+
     url = (
-        f"{REDDIT_BASE_URL}/r/"
+        f"{base_url}/r/"
         f"{encoded_subreddit}/hot.json"
         f"?limit={limit}"
         "&raw_json=1"
     )
 
-    response = await _get(
-        client,
-        url
-    )
-
-    return _parse_json(
-        response
-    )
+    try:
+        response = await _get(
+            client,
+            url
+        )
+        return _parse_json(
+            response
+        )
+    except (RedditPermissionError, RedditRateLimitError, RedditUpstreamError):
+        logger.warning(
+            "reddit_subreddit_fallback_arctic_shift",
+            extra={"subreddit": subreddit},
+        )
+        as_url = (
+            f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
+            f"?subreddit={encoded_subreddit}&limit={limit}&sort=desc"
+        )
+        payload = await _arctic_shift_get(client, as_url)
+        items = payload.get("data") or []
+        return {
+            "data": {
+                "children": [
+                    {"kind": "t3", "data": item}
+                    for item in items
+                    if isinstance(item, dict)
+                ],
+                "after": None,
+            }
+        }
 
 
 # ============================================================================
@@ -1768,6 +1999,152 @@ def _extract_search_children(
     return children
 
 
+def _post_matches_query(post: dict, query: str) -> bool:
+    """Word-boundary match against title/selftext using full phrase or all tokens."""
+    haystack = f"{post.get('title') or ''} {post.get('selftext') or ''}".lower()
+    needle = query.lower().strip()
+    if not needle:
+        return False
+    compact_needle = re.sub(r"[\s_]+", "", needle)
+    if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", haystack):
+        return True
+    if compact_needle != needle and re.search(rf"(?<![a-z0-9]){re.escape(compact_needle)}(?![a-z0-9])", haystack):
+        return True
+    tokens = [tok for tok in re.split(r"[\s_]+", needle) if len(tok) >= 2]
+    if len(tokens) < 2:
+        return False
+    return all(re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", haystack) for tok in tokens)
+
+
+async def _fetch_arctic_shift_search(
+    client: httpx.AsyncClient,
+    keyword: str,
+    limit: int,
+):
+    """
+    Fallback search across Indian subreddits via Arctic Shift when reddit.com
+    blocks unauthenticated .json requests (403/429).
+    Uses cached recent-100 subreddit feeds first (fast, live posts) and falls back
+    to targeted `query=` searches only if more matches are needed.
+    """
+    clean_kw = _arctic_shift_normalize_query(keyword)
+    encoded_kw = quote(clean_kw, safe="")
+    subreddits = _select_arctic_shift_subreddits(clean_kw)
+
+    seen_ids = set()
+    raw_posts = []
+    pages_fetched = 0
+    last_rate_limit_exc: RedditRateLimitError | None = None
+    deadline = time.monotonic() + 28.0
+
+    # Stage 1: Check cached/recent 100 posts per core subreddit (no expensive full-text scan)
+    for sub in subreddits:
+        if time.monotonic() >= deadline:
+            break
+        feed_url = (
+            f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
+            f"?subreddit={quote(sub, safe='')}&limit=100&sort=desc"
+        )
+        try:
+            payload = await _arctic_shift_get(client, feed_url)
+        except RedditRateLimitError as exc:
+            last_rate_limit_exc = exc
+            break
+        except RedditUpstreamError as exc:
+            logger.warning(
+                "arctic_shift_subreddit_feed_failed",
+                extra={"subreddit": sub, "error": str(exc)},
+            )
+            continue
+
+        pages_fetched += 1
+        data = payload.get("data")
+        if isinstance(data, list):
+            for item in data:
+                if not isinstance(item, dict) or not _post_matches_query(item, clean_kw):
+                    continue
+                pid = item.get("id")
+                if not pid or pid in seen_ids:
+                    continue
+                seen_ids.add(pid)
+                raw_posts.append(item)
+
+    # Stage 2: Targeted full-text query on top 2 subreddits only when recent feeds lacked enough hits
+    if len(raw_posts) < limit and last_rate_limit_exc is None:
+        per_sub = max(3, min(10, limit))
+        for sub in subreddits[:2]:
+            if len(raw_posts) >= limit or time.monotonic() >= deadline:
+                break
+            # Omit sort=desc when query= is passed; Arctic Shift returns 422 Timeout otherwise.
+            url = (
+                f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
+                f"?subreddit={quote(sub, safe='')}&query={encoded_kw}&limit={per_sub}"
+            )
+            try:
+                payload = await _arctic_shift_get(client, url)
+            except RedditRateLimitError as exc:
+                last_rate_limit_exc = exc
+                break
+            except RedditUpstreamError as exc:
+                logger.warning(
+                    "arctic_shift_subreddit_search_failed",
+                    extra={"subreddit": sub, "keyword": clean_kw, "error": str(exc)},
+                )
+                continue
+
+            pages_fetched += 1
+            data = payload.get("data")
+            if isinstance(data, list):
+                for item in data:
+                    # Guard against loose full-text FTS hits (e.g. "gram panchayat" matching "panchayat S5")
+                    if not isinstance(item, dict) or not _post_matches_query(item, clean_kw):
+                        continue
+                    pid = item.get("id")
+                    if not pid or pid in seen_ids:
+                        continue
+                    seen_ids.add(pid)
+                    raw_posts.append(item)
+
+    if not raw_posts and last_rate_limit_exc is not None:
+        raise last_rate_limit_exc
+
+    raw_posts.sort(
+        key=lambda p: float(p.get("created_utc") or 0),
+        reverse=True,
+    )
+
+    events = []
+    for post_data in raw_posts:
+        event = normalize_reddit_post(post_data, keyword=keyword)
+        if event is None:
+            continue
+        if isinstance(event.get("source"), dict):
+            event["source"]["sourceLayer"] = "arctic_shift_subreddit_fallback"
+        events.append(event)
+        if len(events) >= limit:
+            break
+
+    records_collected = len(events)
+    return {
+        "status": "success" if events else "success_empty",
+        "events": events,
+        "authorProfiles": [],
+        "pagination": {
+            "requestedLimit": limit,
+            "primaryResultsReturned": records_collected,
+            "relationshipRecordsCollected": 0,
+            "recordsCollected": records_collected,
+            "pagesFetched": pages_fetched,
+            "hasMore": False,
+            "stoppedBecause": (
+                "limit_reached"
+                if records_collected >= limit
+                else "no_more_results"
+            ),
+        },
+    }
+
+
 async def fetch_reddit_search(
     client: httpx.AsyncClient,
     keyword: str,
@@ -1797,18 +2174,35 @@ async def fetch_reddit_search(
         safe="",
     )
 
+    base_url = getattr(
+        client,
+        "_aperture_reddit_base_url",
+        REDDIT_BASE_URL,
+    )
+
     url = (
-        f"{REDDIT_BASE_URL}/search.json"
+        f"{base_url}/search.json"
         f"?q={encoded_keyword}"
         f"&limit={limit}"
         "&sort=relevance"
         "&raw_json=1"
     )
 
-    response = await _get(
-        client,
-        url
-    )
+    try:
+        response = await _get(
+            client,
+            url
+        )
+    except (RedditPermissionError, RedditRateLimitError, RedditUpstreamError) as exc:
+        logger.warning(
+            "reddit_search_fallback_arctic_shift",
+            extra={"keyword": keyword, "error": str(exc)},
+        )
+        return await _fetch_arctic_shift_search(
+            client,
+            keyword=keyword,
+            limit=limit,
+        )
 
     raw = _parse_json(
         response
@@ -2083,18 +2477,66 @@ async def fetch_reddit_comments(
         safe="",
     )
 
+    base_url = getattr(
+        client,
+        "_aperture_reddit_base_url",
+        REDDIT_BASE_URL,
+    )
+
     url = (
-        f"{REDDIT_BASE_URL}/comments/"
+        f"{base_url}/comments/"
         f"{encoded_post_id}.json"
         f"?limit={limit}"
         "&sort=top"
         "&raw_json=1"
     )
 
-    response = await _get(
-        client,
-        url
-    )
+    try:
+        response = await _get(
+            client,
+            url
+        )
+    except (RedditPermissionError, RedditRateLimitError, RedditUpstreamError):
+        logger.warning(
+            "reddit_comments_fallback_arctic_shift",
+            extra={"postId": clean_post_id},
+        )
+        as_url = (
+            f"{ARCTIC_SHIFT_BASE_URL}/api/comments/search"
+            f"?link_id={encoded_post_id}&limit={limit}&sort=desc"
+        )
+        payload = await _arctic_shift_get(client, as_url)
+        items = payload.get("data") or []
+        events = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            ev = normalize_reddit_comment(item)
+            if ev is not None:
+                if isinstance(ev.get("source"), dict):
+                    ev["source"]["sourceLayer"] = "arctic_shift_comments_fallback"
+                events.append(ev)
+                if len(events) >= limit:
+                    break
+        records_collected = len(events)
+        return {
+            "status": "success" if events else "success_empty",
+            "events": events,
+            "authorProfiles": [],
+            "pagination": {
+                "requestedLimit": limit,
+                "primaryResultsReturned": records_collected,
+                "relationshipRecordsCollected": records_collected,
+                "recordsCollected": records_collected,
+                "pagesFetched": 1,
+                "hasMore": False,
+                "stoppedBecause": (
+                    "limit_reached"
+                    if records_collected >= limit
+                    else "no_more_results"
+                ),
+            },
+        }
 
     raw = _parse_json(
         response
@@ -2326,8 +2768,14 @@ async def fetch_reddit_author(
         safe="",
     )
 
+    base_url = getattr(
+        client,
+        "_aperture_reddit_base_url",
+        REDDIT_BASE_URL,
+    )
+
     url = (
-        f"{REDDIT_BASE_URL}/user/"
+        f"{base_url}/user/"
         f"{encoded_handle}/about.json"
         "?raw_json=1"
     )

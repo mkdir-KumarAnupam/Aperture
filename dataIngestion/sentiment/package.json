@@ -6,6 +6,7 @@
   "main": "src/sentimentWorker.js",
   "scripts": {
     "test:benchmark": "node tests/run-benchmark.js",
+    "test:eval": "node tests/test-accuracy-precision-perf.js",
     "test:pipeline": "node tests/test-pipeline-run.js",
     "test:dual-write": "node tests/test-dual-write.js",
     "test:e2e": "node tests/test-e2e-worker.js"

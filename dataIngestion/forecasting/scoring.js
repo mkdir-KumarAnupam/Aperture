@@ -1,4 +1,4 @@
-const { weights } = require('./config');
+const config = require('./config');
 
 function normalize(value, min, max) {
     if (max === min) return 0;
@@ -6,7 +6,8 @@ function normalize(value, min, max) {
     return (val - min) / (max - min);
 }
 
-function calculateForecastScore(momentum, currentScore) {
+function calculateForecastScore(momentum, currentScore, weightsOverride = null) {
+    const weights = weightsOverride || config.weights;
     const velocitySignal = normalize(momentum.velocityDelta, -10, 10);
     const accelerationSignal = normalize(momentum.accelerationDelta, -5, 5);
     const burstSignal = normalize(currentScore.burstScore || 0, 0, 100);

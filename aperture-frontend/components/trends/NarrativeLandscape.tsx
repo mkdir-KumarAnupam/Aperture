@@ -12,6 +12,7 @@ interface NarrativeLandscapeProps {
   topicName?: string;
   topicId?: string;
   topic?: any;
+  embedded?: boolean;
   onSelectNarrative?: (narrative: Narrative) => void;
 }
 
@@ -66,20 +67,25 @@ function ActivitySparkline({
   className?: string;
 }) {
   const gradientId = useId();
+  const hasRealVariance =
+    Boolean(series) &&
+    series!.length >= 2 &&
+    Math.max(...series!) > Math.min(...series!) &&
+    new Set(series!.map((v) => Math.round(v * 10))).size >= 2;
 
-  if (!series || series.length < 2) {
+  if (!hasRealVariance) {
     return (
       <div
-        className={`flex items-center justify-center text-xs text-gray-300 font-mono tracking-widest select-none ${className}`}
+        className={`flex items-center justify-center text-[11px] text-gray-500 font-medium select-none ${className}`}
         style={{ width: responsive ? "100%" : width, height }}
-        title="Activity time-series data unavailable"
+        title="Single-window sample — insufficient distinct timestamps for a multi-point curve"
       >
         —
       </div>
     );
   }
 
-  const { line, area } = generateSmoothCurve(series, width, height, 3);
+  const { line, area } = generateSmoothCurve(series!, width, height, 3);
 
   return (
     <svg
@@ -157,6 +163,7 @@ export function NarrativeLandscape({
   topicName = "this trend",
   topicId,
   topic,
+  embedded = false,
   onSelectNarrative,
 }: NarrativeLandscapeProps) {
   // State for search, filter and sort
@@ -313,49 +320,32 @@ export function NarrativeLandscape({
 
   return (
     <div className="w-full">
-      {/* Outer Card Container */}
-      <div className="bg-white rounded-2xl border border-gray-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.04)] p-4 sm:p-6 lg:p-7 transition-all duration-300 w-full overflow-hidden">
-        {/* Header Bar matching Reference: Title (Left) | Search Input (Center) | Filter Button (Right) */}
+      {/* Outer Container (flat when embedded directly inside the research sheet) */}
+      <div
+        className={
+          embedded
+            ? "w-full"
+            : "bg-white rounded-2xl border border-gray-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.04)] p-4 sm:p-6 lg:p-7 transition-all duration-300 w-full overflow-hidden"
+        }
+      >
+        {/* Header Bar: Title (Left, hidden when parent §2 provides section heading) | Search Input | Filter Button */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mb-4">
-          {/* Left: Heading */}
-          <div className="flex items-center gap-2 shrink-0">
-            <h2 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
-              Narrative Landscape
-            </h2>
-            <div className="relative group inline-flex items-center">
-              <button
-                type="button"
-                aria-label="Information about Narrative Landscape"
-                className="text-gray-400 hover:text-gray-600 transition-colors p-0.5 rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              >
-                <svg
-                  className="w-4 h-4"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="12" y1="16" x2="12" y2="12" />
-                  <line x1="12" y1="8" x2="12.01" y2="8" />
-                </svg>
-              </button>
-              <div className="hidden group-hover:block absolute left-0 top-7 w-64 bg-gray-900 text-white text-xs rounded-lg p-2.5 shadow-xl z-30 pointer-events-none">
-                <p className="font-semibold mb-1 text-gray-200">
-                  Individual Interpretations
-                </p>
-                <p className="text-gray-300 leading-relaxed">
-                  Identified narrative storylines and claims detected across collected posts, ranked by activity volume.
-                </p>
-              </div>
+          {!embedded ? (
+            <div className="flex items-center gap-2 shrink-0">
+              <h2 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
+                Narrative Landscape
+              </h2>
             </div>
-          </div>
+          ) : (
+            <p className="text-sm text-gray-600 leading-relaxed max-w-md">
+              Identified narrative storylines ranked by activity volume. Click any row for supporting posts.
+            </p>
+          )}
 
-          {/* Center: Search Input */}
-          <div className="relative flex-1 max-w-full sm:max-w-xs md:max-w-sm sm:mx-3">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+          {/* Controls Group: Search + Filter */}
+          <div className="flex items-center gap-2 shrink-0">
+          <div className="relative flex-1 sm:flex-none sm:w-52 md:w-56">
+            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500">
               <svg
                 className="w-3.5 h-3.5"
                 viewBox="0 0 24 24"
@@ -375,7 +365,7 @@ export function NarrativeLandscape({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search narratives"
-              className="w-full pl-8 sm:pl-9 pr-7 py-1.5 sm:py-2 bg-gray-50/80 hover:bg-white focus:bg-white border border-gray-200/90 rounded-xl text-xs sm:text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all"
+              className="w-full pl-8 sm:pl-9 pr-7 py-1.5 sm:py-2 bg-[#F4F5F7] hover:bg-white focus:bg-white border border-gray-200/90 rounded-xl text-xs sm:text-sm text-gray-800 placeholder-gray-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all"
               aria-label="Search narratives"
             />
             {searchQuery && (
@@ -523,6 +513,7 @@ export function NarrativeLandscape({
               </div>
             )}
           </div>
+          </div>
         </div>
 
         {/* Active Filters Pill Bar (when filters applied) */}
@@ -575,18 +566,24 @@ export function NarrativeLandscape({
                 </svg>
               </div>
               <h3 className="text-sm font-bold text-gray-900 mb-1">
-                No narratives match your criteria
+                {narratives.length === 0
+                  ? "No narratives discovered for this trend yet"
+                  : "No narratives match your criteria"}
               </h3>
               <p className="text-xs text-gray-500 max-w-sm mx-auto mb-3">
-                Try clearing search or adjusting the platform and sentiment filters.
+                {narratives.length === 0
+                  ? "Narrative clustering will appear once the sentiment pipeline discovers sub-narratives for this topic."
+                  : "Try clearing search or adjusting the platform and sentiment filters."}
               </p>
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
-              >
-                Reset filters
-              </button>
+              {narratives.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-gray-100/90 w-full">
@@ -611,7 +608,8 @@ export function NarrativeLandscape({
                         handleRowClick(narrative);
                       }
                     }}
-                    className="group narrative-row grid grid-cols-[24px_minmax(0,1.2fr)_auto_minmax(0,1.4fr)_auto_16px] sm:grid-cols-[28px_minmax(130px,200px)_70px_1fr_76px_16px] md:grid-cols-[28px_minmax(140px,210px)_72px_1fr_78px_16px] lg:grid-cols-[28px_minmax(150px,220px)_75px_1fr_80px_16px] items-center gap-2 sm:gap-3 md:gap-4 lg:gap-5 py-2.5 px-2.5 sm:px-3.5 hover:bg-slate-50/80 cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset w-full"
+                    style={{ animationDelay: `${index * 55}ms` }}
+                    className="ui-rise group narrative-row grid grid-cols-[24px_minmax(0,1.2fr)_auto_minmax(0,1.4fr)_auto_16px] sm:grid-cols-[28px_minmax(130px,200px)_70px_1fr_76px_16px] md:grid-cols-[28px_minmax(140px,210px)_72px_1fr_78px_16px] lg:grid-cols-[28px_minmax(150px,220px)_75px_1fr_80px_16px] items-center gap-2 sm:gap-3 md:gap-4 lg:gap-5 py-2.5 px-2.5 sm:px-3.5 hover:bg-[#F4F5F7]/85 cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset w-full"
                     aria-label={`Narrative rank ${rankNumber}: ${narrative.title}. ${formattedPosts}. Sentiment: ${narrative.sentiment || "unspecified"}. Click to view details.`}
                   >
                     {/* 1. Rank Number */}
@@ -886,7 +884,7 @@ export function NarrativeLandscape({
                     )}
                   </div>
                   <span className="text-[11px] text-gray-400 font-medium">
-                    Simulated assignments · Live classifier integration pending
+                    Evidence-linked posts · Derived per narrative
                   </span>
                 </div>
 

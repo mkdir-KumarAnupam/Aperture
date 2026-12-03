@@ -27,4 +27,13 @@ CLAUDE.md
 
 # Logs and Data
 scraper/*.log
+scraper/logs/
+scraper/*.pid
+scraper/.api.pid
 scraper/data/
+dataIngestion/logs/
+dataIngestion/*.pid
+dataIngestion/.producer.pid
+dataIngestion/.worker.pid
+dataIngestion/.web.pid
+dataIngestion/.blockchain-api.pid

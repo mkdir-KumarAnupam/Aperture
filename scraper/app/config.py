@@ -24,6 +24,9 @@ TELEGRAM_API_HASH: str | None = os.getenv("TELEGRAM_API_HASH")
 
 # ── Reddit ────────────────────────────────────────────────────────────────────
 REDDIT_SESSION: str | None = os.getenv("REDDIT_SESSION")
+REDDIT_CLIENT_ID: str | None = os.getenv("REDDIT_CLIENT_ID")
+REDDIT_CLIENT_SECRET: str | None = os.getenv("REDDIT_CLIENT_SECRET")
+REDDIT_USER_AGENT: str | None = os.getenv("REDDIT_USER_AGENT")
 
 # ── Classification maps ───────────────────────────────────────────────────────
 REGION_MAP: dict[str, str] = {

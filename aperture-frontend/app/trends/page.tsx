@@ -4,8 +4,28 @@ import { Suspense, useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { NavBar } from "@/components/NavBar";
 import { TOPICS, REGIONS, RANGES } from "@/lib/data";
+import { fetchLiveTrends, fetchLiveTrendDetail } from "@/lib/api";
+import type { LiveTrendDetail, LiveTrendSummary } from "@/lib/trends-service";
 import { TrendSidebar } from "@/components/trends/TrendSidebar";
 import { TrendArticle } from "@/components/trends/TrendArticle";
+import { TrendSkeleton } from "@/components/trends/TrendSkeleton";
+import { ReportPrinter } from "@/components/trends/ReportPrinter";
+
+const FALLBACK_TOPICS = TOPICS.map((t) => ({
+  ...t,
+  trendKey: `demo:${t.id}`,
+  lastSeenAt: null,
+  status: "demo",
+  isRealData: false,
+})) as unknown as LiveTrendSummary[];
+
+function formatSyncLabel(lastSeenAt?: string | null, isRealData?: boolean): string {
+  if (!isRealData) return "DEMO SNAPSHOT";
+  if (!lastSeenAt) return "LIVE DB";
+  const d = new Date(lastSeenAt);
+  if (Number.isNaN(d.getTime())) return "LIVE DB";
+  return `LIVE DB · LAST SEEN ${d.toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }).toUpperCase()}`;
+}
 
 function TrendsContent() {
   const router = useRouter();
@@ -13,10 +33,17 @@ function TrendsContent() {
   const rawTopic = searchParams.get("topic");
   const rawPresent = searchParams.get("present") === "true";
   const rawSlide = parseInt(searchParams.get("slide") || "0", 10);
-  
-  const initialTopic = TOPICS.find((t) => t.id === rawTopic) ? rawTopic : "genai";
 
-  const [topicId, setTopicId] = useState<string>(initialTopic as string);
+  const [allTopics, setAllTopics] = useState<LiveTrendSummary[]>(FALLBACK_TOPICS);
+  const [topicId, setTopicId] = useState<string>(rawTopic || "");
+  const [activeTopic, setActiveTopic] = useState<LiveTrendDetail | LiveTrendSummary>(
+    (TOPICS.find((t) => t.id === rawTopic) || TOPICS[0]) as unknown as LiveTrendSummary
+  );
+  const [loadingDetail, setLoadingDetail] = useState<boolean>(true);
+  const [loadedTargetKey, setLoadedTargetKey] = useState<string | null>(null);
+  const [notFoundQuery, setNotFoundQuery] = useState<string | null>(null);
+  const [headerSearch, setHeaderSearch] = useState<string>("");
+
   const [range, setRange] = useState<string>("30D");
   const [region, setRegion] = useState<string>("All India");
   const [forecast, setForecast] = useState<boolean>(false);
@@ -26,12 +53,54 @@ function TrendsContent() {
   const [totalSlides, setTotalSlides] = useState<number>(7);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  // Sync URL to topicId
+  // Fetch list of all real tracked trends for sidebar + default selection
   useEffect(() => {
-    if (rawTopic && rawTopic !== topicId && TOPICS.some((t) => t.id === rawTopic)) {
+    let active = true;
+    fetchLiveTrends().then(({ trends }) => {
+      if (!active || trends.length === 0) return;
+      setAllTopics(trends);
+      if (!rawTopic) {
+        setTopicId(trends[0].id);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync URL query param -> topicId
+  useEffect(() => {
+    if (rawTopic && rawTopic !== topicId) {
       setTopicId(rawTopic);
     }
-  }, [rawTopic]);
+  }, [rawTopic]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Fetch full detail from /api/trends/[id] whenever topicId / range / region changes
+  useEffect(() => {
+    const target = topicId || rawTopic;
+    if (!target) return;
+
+    let active = true;
+    setLoadingDetail(true);
+    setNotFoundQuery(null);
+
+    fetchLiveTrendDetail(target, range, region).then(({ source, trend }) => {
+      if (!active) return;
+      if (trend) {
+        setActiveTopic(trend);
+        setLoadedTargetKey(target);
+        setNotFoundQuery(null);
+      } else if (source === "postgres") {
+        setLoadedTargetKey(target);
+        setNotFoundQuery(target);
+      }
+      setLoadingDetail(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [topicId, rawTopic, range, region]);
 
   // Keep URL in sync with presentation state and slide index
   useEffect(() => {
@@ -116,7 +185,6 @@ function TrendsContent() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isPresentation) return;
 
-      // Do not intercept if user is typing in an input or textarea
       const target = e.target as HTMLElement;
       if (target && ["INPUT", "TEXTAREA"].includes(target.tagName)) {
         if (e.key === "Escape") {
@@ -125,19 +193,16 @@ function TrendsContent() {
         return;
       }
 
-      // If a modal or dialog is open, freeze slide transitions underneath completely
       if (document.querySelector("[role='dialog']")) {
         return;
       }
 
-      // Handle Escape: exit presentation mode
       if (e.key === "Escape") {
         e.preventDefault();
         exitPresentation();
         return;
       }
 
-      // Presenter controls
       if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
         e.preventDefault();
         setCurSlide((prev) => Math.min(totalSlides - 1, prev + 1));
@@ -176,13 +241,10 @@ function TrendsContent() {
       const diffX = touchStartX - touchEndX;
       const diffY = touchStartY - touchEndY;
 
-      // Minimum swipe distance of 50px and predominantly horizontal
       if (Math.abs(diffX) > 50 && Math.abs(diffX) > Math.abs(diffY)) {
         if (diffX > 0) {
-          // Swipe left -> advance slide
           setCurSlide((prev) => Math.min(totalSlides - 1, prev + 1));
         } else {
-          // Swipe right -> previous slide
           setCurSlide((prev) => Math.max(0, prev - 1));
         }
       }
@@ -202,13 +264,27 @@ function TrendsContent() {
   const setTopicWithUrl = (id: string) => {
     setTopicId(id);
     setSelectedState(null);
-    router.replace(`/trends?topic=${id}`);
+    router.replace(`/trends?topic=${encodeURIComponent(id)}`);
   };
 
-  const topic = TOPICS.find((t) => t.id === topicId) || TOPICS[0];
+  const handleHeaderSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const val = headerSearch.trim();
+    if (!val) return;
+    setTopicWithUrl(val);
+  };
+
+  const topic = activeTopic;
+  const activeTarget = topicId || rawTopic || "";
+  const matchedKnownLabel =
+    allTopics.find((t) => t.id === activeTarget || t.label.toLowerCase() === activeTarget.toLowerCase())?.name ||
+    (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(activeTarget) ? null : activeTarget || null);
+  const showFullSkeleton = Boolean(
+    !notFoundQuery && (loadingDetail && (!loadedTargetKey || loadedTargetKey !== activeTarget))
+  );
 
   return (
-    <>
+    <div className="research-desk-bg">
       {/* Presentation Mode Elements */}
       <div id="presentProgress">
         <div
@@ -282,8 +358,46 @@ function TrendsContent() {
 
       <NavBar
         activeTab="Trends"
+        variant="research"
+        showScrollProgress={!isPresentation}
         rightSlot={
           <>
+            <form onSubmit={handleHeaderSearchSubmit} className="hidden md:flex items-center bg-[#F4F5F7] focus-within:bg-white border border-gray-200/90 focus-within:border-[#1a73e8] rounded-xl px-3 py-1.5 transition-colors duration-200">
+              <label htmlFor="trends-nav-search" className="sr-only">Search trend or keyword</label>
+              <input
+                id="trends-nav-search"
+                type="text"
+                value={headerSearch}
+                onChange={(e) => setHeaderSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                    return;
+                  }
+                }}
+                placeholder="Search any trend..."
+                className="bg-transparent text-xs text-gray-800 placeholder:text-gray-500 outline-none w-36 focus:outline-none!"
+              />
+              <button
+                type="submit"
+                disabled={loadingDetail}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1a73e8] hover:text-blue-700 disabled:opacity-60 ml-1.5 cursor-pointer"
+              >
+                {loadingDetail ? (
+                  <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                    <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                  </svg>
+                ) : (
+                  "Go"
+                )}
+              </button>
+            </form>
+            <ReportPrinter
+              topic={topic}
+              range={range}
+              region={region}
+              selectedState={selectedState}
+            />
             <button
               id="presentBtn"
               onClick={() => {
@@ -293,9 +407,9 @@ function TrendsContent() {
                   document.documentElement.requestFullscreen().catch(() => {});
                 }
               }}
-              className="flex items-center gap-1.5 text-[13px] font-medium text-gray-500 hover:text-gray-900 bg-gray-50 hover:bg-gray-100 px-3 py-1.5 rounded-lg transition-all duration-300 border border-gray-200/60 cursor-pointer"
+              className="flex items-center gap-1.5 text-[12.5px] font-medium text-gray-700 hover:text-gray-950 bg-[#F4F5F7] hover:bg-white px-3 py-1.5 rounded-xl transition-all duration-200 border border-gray-200/80 hover:border-gray-300 shadow-2xs active:scale-[0.98] cursor-pointer"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                 <polyline points="17 8 12 3 7 8" />
                 <line x1="12" y1="3" x2="12" y2="15" />
@@ -309,7 +423,7 @@ function TrendsContent() {
                 setRegion(e.target.value);
                 setSelectedState(null);
               }}
-              className="bg-white border border-gray-200 text-sm rounded-md px-3 py-1.5 text-gray-600 focus:border-blue-500 cursor-pointer transition-all duration-300 hover:border-gray-300"
+              className="bg-[#F4F5F7] hover:bg-white border border-gray-200/80 text-xs font-medium rounded-xl px-3 py-1.5 text-gray-700 focus:border-[#1a73e8] cursor-pointer transition-all duration-200"
             >
               {REGIONS.map((r) => (
                 <option key={r} value={r}>
@@ -317,12 +431,12 @@ function TrendsContent() {
                 </option>
               ))}
             </select>
-            <div className="flex items-center bg-gray-50 border border-gray-100 rounded-lg p-1 text-sm font-medium text-gray-600">
+            <div className="flex items-center bg-[#F4F5F7] border border-gray-200/80 rounded-xl p-0.5 text-xs font-medium text-gray-600">
               {RANGES.map((r) => (
                 <button
                   key={r.id}
-                  className={`px-3 py-1.5 rounded-md transition-all ease-in-out duration-300 ${
-                    range === r.id ? "bg-white shadow-sm font-bold text-gray-900" : "hover:bg-gray-100"
+                  className={`px-2.5 py-1 rounded-[9px] transition-all duration-200 cursor-pointer ${
+                    range === r.id ? "bg-white shadow-2xs font-bold text-gray-900" : "hover:text-gray-900"
                   }`}
                   onClick={() => setRange(r.id)}
                 >
@@ -334,51 +448,83 @@ function TrendsContent() {
         }
       />
 
-      <main className="max-w-[1180px] mx-auto w-full px-6 py-12 transition-all duration-500" id="mainLayout">
-        <header className="max-w-[720px] reveal in">
-          <button onClick={() => router.push("/")} className="explore-link text-xs font-medium text-gray-400 hover:text-blue-600 transition-colors duration-300 flex items-center gap-1 w-fit mb-2">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M19 12H5M12 19l-7-7 7-7" />
-            </svg>
-            Explore
-          </button>
-          <div className="header-meta flex items-center mt-4 mb-3">
-            <p className="text-[11px] font-bold text-[#98a1a9] uppercase tracking-[0.1em] leading-none">
-              <span>{topic.cat}</span> <span className="mx-1.5 text-[#e8eaed]">|</span> <span>SYNC 2S AGO</span>
+      <main className="relative z-10 max-w-[1180px] mx-auto w-full px-6 py-12 transition-all duration-500" id="mainLayout">
+        {notFoundQuery ? (
+          <div className="bg-white border border-gray-100 rounded-2xl p-8 shadow-sm max-w-2xl">
+            <p className="text-xs font-bold uppercase tracking-widest text-amber-600 mb-2">No exact database match</p>
+            <h1 className="text-2xl font-bold text-gray-900 mb-2">
+              No tracked trends or posts matched &ldquo;{notFoundQuery}&rdquo;
+            </h1>
+            <p className="text-sm text-gray-500 mb-6">
+              Select one of your active trends stored in PostgreSQL below:
             </p>
+            <div className="flex flex-wrap gap-2">
+              {allTopics.slice(0, 12).map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTopicWithUrl(t.id)}
+                  className="px-3 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 text-[#1a73e8] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  {t.name} ({t.vol})
+                </button>
+              ))}
+            </div>
           </div>
-          <h1 className="text-[2.8rem] leading-tight font-bold text-gray-900 mb-4 tracking-tight">
-            {topic.name}
-          </h1>
-          <p className="text-lg text-gray-600 leading-relaxed">{topic.desc}</p>
-        </header>
-
-        <div className="flex flex-col lg:flex-row gap-16 mt-14" id="splitLayout">
-          <TrendSidebar
-            topic={topic}
-            range={range}
-            region={region}
-            selectedState={selectedState}
+        ) : showFullSkeleton ? (
+          <TrendSkeleton
+            queryLabel={matchedKnownLabel}
+            allTopics={allTopics}
+            onExploreBack={() => router.push("/")}
             onSelectTopic={setTopicWithUrl}
           />
-          <TrendArticle
-            topic={topic}
-            range={range}
-            region={region}
-            forecast={forecast}
-            setForecast={setForecast}
-            selectedState={selectedState}
-            setSelectedState={setSelectedState}
-          />
-        </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gray-200/80 reveal in no-print">
+              <button
+                onClick={() => router.push("/")}
+                className="explore-link text-xs font-medium text-gray-600 hover:text-[#1a73e8] transition-colors duration-200 flex items-center gap-1.5 w-fit cursor-pointer"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M19 12H5M12 19l-7-7 7-7" />
+                </svg>
+                Explore All Trends
+              </button>
+              <span className="text-xs font-medium text-gray-500 tnum">
+                {range} · {region}
+              </span>
+            </div>
+
+            <div className="flex flex-col lg:flex-row gap-8 lg:gap-9 mt-7" id="splitLayout">
+              <TrendSidebar
+                topic={topic}
+                allTopics={allTopics}
+                range={range}
+                region={region}
+                selectedState={selectedState}
+                onSelectTopic={setTopicWithUrl}
+              />
+              <TrendArticle
+                topic={topic}
+                range={range}
+                region={region}
+                forecast={forecast}
+                setForecast={setForecast}
+                selectedState={selectedState}
+                setSelectedState={setSelectedState}
+                loadingDetail={loadingDetail}
+                syncLabel={formatSyncLabel((topic as LiveTrendSummary).lastSeenAt, (topic as LiveTrendSummary).isRealData)}
+              />
+            </div>
+          </>
+        )}
       </main>
-    </>
+    </div>
   );
 }
 
 export default function TrendsPage() {
   return (
-    <Suspense fallback={<div>Loading trends...</div>}>
+    <Suspense fallback={<div className="p-10 text-sm text-gray-500">Loading trends...</div>}>
       <TrendsContent />
     </Suspense>
   );

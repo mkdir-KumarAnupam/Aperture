@@ -19,17 +19,19 @@
  */
 
 const HISTORY_MAX_LENGTH = 100;   // Keep last 100 score snapshots per trend
+const HOURLY_RETENTION_HOURS = 72; // Retain 72h of 1/hr downsampled forecasting snapshots
 const LEADERBOARD_SIZE   = 50;    // Top 50 trends in the leaderboard
 
 // Redis key prefixes
 const KEY = {
-    scores:      "trend:scores",
-    velocity24h: "trend:velocity:24h",
-    velocity7d:  "trend:velocity:7d",
-    velocity30d: "trend:velocity:30d",
-    meta:        (id) => `trend:meta:${id}`,
-    history:     (id) => `trend:history:${id}`,
-    updatedAt:   "trend:leaderboard:updated_at",
+    scores:        "trend:scores",
+    velocity24h:   "trend:velocity:24h",
+    velocity7d:    "trend:velocity:7d",
+    velocity30d:   "trend:velocity:30d",
+    meta:          (id) => `trend:meta:${id}`,
+    history:       (id) => `trend:history:${id}`,
+    hourlyHistory: (id) => `trend:hourly:${id}`,
+    updatedAt:     "trend:leaderboard:updated_at",
 };
 
 // ---------------------------------------------------------------------------
@@ -82,33 +84,42 @@ async function recordTrendStats(redis, trendResult) {
     pipe.lpush(KEY.history(id), snapshot);
     pipe.ltrim(KEY.history(id), 0, HISTORY_MAX_LENGTH - 1);
 
+    // 4b. Hourly downsampled feature snapshots (1 per UTC hour, 72h retention)
+    const hourBucket = Math.floor(now / 3600_000);
+    const totalEngagement = Array.isArray(trendResult.posts)
+        ? trendResult.posts.reduce((sum, p) => sum + (p.interactions || 0), 0)
+        : Number(trendResult.totalEngagement || 0);
+    const hourlyFeature = JSON.stringify({
+        score: trendScore,
+        tier: influence?.viralityTier ?? "dormant",
+        velocity: _windows?.["24h"]?.velocity ?? 0,
+        acceleration: (_windows?.["24h"]?.velocity ?? 0) - (_windows?.["7d"]?.velocity ?? 0),
+        burstScore: trendResult._overall?.burstScore ?? 0,
+        totalEngagement,
+        viralityScore: influence?.viralityScore ?? 0,
+        platformCount: trendResult.platformActivity ? Object.keys(trendResult.platformActivity).length : 1,
+        timestamp: now,
+        hourBucket,
+    });
+    pipe.hset(KEY.hourlyHistory(id), String(hourBucket), hourlyFeature);
+    pipe.expire(KEY.hourlyHistory(id), HOURLY_RETENTION_HOURS * 3600 + 3600);
+
     // 5. Leaderboard timestamp
     pipe.set(KEY.updatedAt, String(now));
 
     await pipe.exec();
 }
 
-// ---------------------------------------------------------------------------
-// Query — enrich a trend result with global ranking
-// ---------------------------------------------------------------------------
-
-/**
- * Queries Redis to compute the trend's percentile rank among all tracked trends.
- * Adds `globalRanking` fields to the result.
- *
- * @param {import('ioredis').Redis} redis
- * @param {object} trendResult — the output of analyzeTrend()
- * @returns {object} trendResult enriched with globalRanking
- */
 async function enrichWithGlobalRanking(redis, trendResult) {
     const { id, trendScore } = trendResult;
 
-    // Use pipeline to fetch rank + total in one round-trip
+    // Use pipeline to fetch rank + total + raw & hourly history in one round-trip
     const pipe = redis.pipeline();
     pipe.zrank(KEY.scores, id);           // 0-based rank (ascending)
     pipe.zcard(KEY.scores);               // total trend count
     pipe.zrevrank(KEY.scores, id);        // 0-based rank (descending — for leaderboard position)
     pipe.lrange(KEY.history(id), 0, 19);  // last 20 score snapshots
+    pipe.hgetall(KEY.hourlyHistory(id));  // 72h hourly feature snapshots
 
     const results = await pipe.exec();
 
@@ -116,6 +127,24 @@ async function enrichWithGlobalRanking(redis, trendResult) {
     const totalCount = results[1][1];  // total trends tracked
     const revRank    = results[2][1];  // descending rank
     const rawHistory = results[3][1];  // history array
+    const rawHourly  = results[4]?.[1] || {};
+
+    // Prune expired (>72h) hourly buckets opportunistically
+    const cutoffBucket = Math.floor(Date.now() / 3600_000) - HOURLY_RETENTION_HOURS;
+    const staleFields = [];
+    const hourlyHistory = Object.entries(rawHourly)
+        .map(([k, entry]) => {
+            if (Number(k) < cutoffBucket) staleFields.push(k);
+            try { return JSON.parse(entry); }
+            catch { return null; }
+        })
+        .filter((e) => e && Number(e.hourBucket ?? Math.floor(e.timestamp / 3600_000)) >= cutoffBucket)
+        .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))
+        .slice(0, HOURLY_RETENTION_HOURS);
+
+    if (staleFields.length > 0) {
+        redis.hdel(KEY.hourlyHistory(id), ...staleFields).catch(() => {});
+    }
 
     // Percentile: what fraction of trends score BELOW this one
     let percentile = null;
@@ -158,6 +187,7 @@ async function enrichWithGlobalRanking(redis, trendResult) {
         scoreDelta,                      // change since last analysis
         tierMovement,                    // "rising" | "falling" | "stable"
         scoreHistory: scoreHistory.slice(0, 10), // last 10 snapshots for sparkline
+        hourlyHistory,                   // up to 72h of 1/hr downsampled feature snapshots
     };
 
     return trendResult;

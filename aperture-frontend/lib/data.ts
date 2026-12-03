@@ -720,9 +720,12 @@ export function seriesFor(t: any, range: string, region: string, seedMod: string
 }
 
 export function stateScore(t: any, name: string){
+  if (t?.isRealData || (t?.stateScores && Object.keys(t.stateScores).length > 0)) {
+    return Math.round(Math.min(100, Math.max(0, Number(t?.stateScores?.[name] ?? 0))));
+  }
   const h=hash(t.id+name)/4294967296;
   let v=22+h*58;
-  if(t.hubs.includes(name)) v=76+h*24;
+  if(t.hubs?.includes(name)) v=76+h*24;
   return Math.round(Math.min(100,v));
 }
 

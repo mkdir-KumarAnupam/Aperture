@@ -1,0 +1,6 @@
+ALTER TABLE trends
+  ADD COLUMN IF NOT EXISTS description TEXT,
+  ADD COLUMN IF NOT EXISTS category TEXT;
+
+ALTER TABLE trend_snapshots
+  ADD COLUMN IF NOT EXISTS analytics JSONB;

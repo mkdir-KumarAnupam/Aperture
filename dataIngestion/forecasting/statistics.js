@@ -1,35 +1,49 @@
 function predictScores(history, forecastScore, currentScore) {
-    if (history.length < 2) {
+    const baseScore = Number(currentScore?.score || 0);
+    const velocity = Number(currentScore?.velocity || 0);
+    const momentumDrift = ((Number(forecastScore || 50) - 50) / 50) * 1.4; // bounded -1.4..+1.4 pts/hr
+
+    if (!Array.isArray(history) || history.length < 2) {
+        // Fallback when only 1 snapshot exists: gentle damped projection from velocity + forecastScore
+        const drift = Math.max(-4, Math.min(4, momentumDrift + Math.min(2.5, velocity * 0.15)));
+        const p = (hours) => Math.round(Math.min(100, Math.max(4, baseScore + drift * Math.sqrt(hours))));
         return {
-            predictedScore6h: null,
-            predictedScore12h: null,
-            predictedScore24h: null,
-            timeToPeakHours: null
+            predictedScore6h: p(6),
+            predictedScore12h: p(12),
+            predictedScore24h: p(24),
+            timeToPeakHours: drift > 0.25 && baseScore < 98 ? Math.min(72, Math.max(1, Math.round((100 - baseScore) / drift))) : null
         };
     }
 
-    let alpha = 0.3;
-    let smoothedValue = history[history.length - 1].score;
-    
+    // Exponential smoothing across available history (oldest -> newest)
+    const alpha = 0.35;
+    let smoothedValue = Number(history[history.length - 1]?.score ?? baseScore);
     for (let i = history.length - 2; i >= 0; i--) {
-        smoothedValue = alpha * history[i].score + (1 - alpha) * smoothedValue;
+        const s = Number(history[i]?.score ?? smoothedValue);
+        smoothedValue = alpha * s + (1 - alpha) * smoothedValue;
     }
-    
-    const recent = history.slice(0, 3);
-    const scoreDiff = recent.length > 1 ? recent[0].score - recent[recent.length - 1].score : 0;
-    const hoursDiff = recent.length > 1 ? (recent[0].timestamp - recent[recent.length - 1].timestamp) / 3600000 : 1;
-    const hourlyRate = hoursDiff > 0 ? scoreDiff / hoursDiff : 0;
+
+    // Use full available span floored at 2 hours so 1-5 min polling jitter doesn't amplify into ±50 pts/hr
+    const newest = history[0];
+    const oldest = history[history.length - 1];
+    const rawHours = Math.abs((Number(newest?.timestamp || 0) - Number(oldest?.timestamp || 0))) / 3600000;
+    const effectiveHours = Math.max(2, rawHours || 2);
+    const rawHourlyRate = (Number(newest?.score ?? baseScore) - Number(oldest?.score ?? baseScore)) / effectiveHours;
+
+    // Blend observed trend slope with smoothed level offset & forecastScore momentum, damped to [-5, +5] pts/hr
+    const levelDelta = (baseScore - smoothedValue) * 0.25;
+    const blendedHourlyRate = Math.max(-5, Math.min(5, (rawHourlyRate * 0.6) + (momentumDrift * 0.8) + levelDelta));
 
     const predict = (hours) => {
-        const adjustedRate = hourlyRate * (forecastScore / 50);
-        let predicted = currentScore.score + (adjustedRate * hours);
-        return Math.round(Math.min(100, Math.max(0, predicted)));
+        // Sub-linear horizon damping avoids pinning at 0 or 100 over 12-24h
+        const predicted = smoothedValue + (blendedHourlyRate * Math.sqrt(hours) * 1.6);
+        return Math.round(Math.min(100, Math.max(4, predicted)));
     };
 
     let timeToPeakHours = null;
-    if (hourlyRate > 0) {
-        timeToPeakHours = Math.round((100 - currentScore.score) / hourlyRate);
-        if (timeToPeakHours > 72) timeToPeakHours = null;
+    if (blendedHourlyRate > 0.25 && baseScore < 98) {
+        const est = Math.round((100 - baseScore) / blendedHourlyRate);
+        if (est >= 1 && est <= 72) timeToPeakHours = est;
     }
 
     return {

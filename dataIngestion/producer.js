@@ -72,11 +72,11 @@ const CONFIG = Object.freeze({
 
   schemaVersion: "1.0.0",
 
-  // Poll Redis every 60 seconds.
-  pollIntervalMs: 60_000,
+  // Poll Redis every 30 seconds.
+  pollIntervalMs: 30_000,
 
   // Maximum number of messages fetched per read.
-  batchLimit: 5,
+  batchLimit: 15,
 
   supportedPlatforms: [
     "x",

@@ -203,28 +203,43 @@ const localSharedRedis =
 // POSTGRESQL
 // ============================================================================
 
-const pgClient = new Client({
-  connectionString:
-    process.env.DATABASE_URL,
+function createPgClient() {
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL,
 
-  /*
-   * Keep the connection from hanging indefinitely.
-   */
-  connectionTimeoutMillis: 10_000,
+    /*
+     * Keep the connection from hanging indefinitely.
+     */
+    connectionTimeoutMillis: 10_000,
 
-  /*
-   * TCP keepalive helps detect dead connections.
-   */
-  keepAlive: true,
+    /*
+     * TCP keepalive helps detect dead connections.
+     */
+    keepAlive: true,
 
-  keepAliveInitialDelayMillis: 10_000,
-});
+    keepAliveInitialDelayMillis: 10_000,
+  });
 
-pgClient.on('error', (err) => {
-  console.error('Unexpected error on idle PostgreSQL client', err);
-});
+  client.on('error', (err) => {
+    postgresReady = false;
+    console.error('Unexpected error on idle PostgreSQL client', err);
+  });
+
+  return client;
+}
 
 let postgresReady = false;
+let activePgClient = createPgClient();
+
+const pgClient = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      const value = activePgClient[prop];
+      return typeof value === 'function' ? value.bind(activePgClient) : value;
+    },
+  }
+);
 
 
 /**
@@ -239,7 +254,15 @@ async function connectPostgres() {
   }
 
   try {
-    await pgClient.connect();
+    // node-postgres Clients cannot be reconnected once used/errored;
+    // replace with a fresh Client instance before connecting.
+    if (activePgClient._connected || activePgClient._ending || activePgClient._ended) {
+      const oldClient = activePgClient;
+      oldClient.end().catch(() => {});
+      activePgClient = createPgClient();
+    }
+
+    await activePgClient.connect();
 
     postgresReady = true;
 

@@ -2,6 +2,72 @@
 
 Welcome to the Social Media Analytics Framework. This guide will walk you through launching the entire stack locally from the bottom up. 
 
+## Kickstart the Whole App (One Command, No `.sh` Needed)
+
+Run everything at once (Local Redis + Scraper API + Daemon + Producer + Worker + Dashboard) with color-tagged logs and interactive hotkeys (`s` status, `o` open browser, `q` quit):
+
+```bash
+pnpm dev        # or: npm start / ./aperture / make dev
+pnpm dev:open   # auto-opens http://localhost:3000 once ready
+```
+
+Useful unified CLI commands:
+```bash
+./aperture doctor   # or: pnpm doctor  — check Python, Node, Redis, deps & .env
+./aperture status   # or: pnpm status  — live status table for all services
+./aperture stop     # or: pnpm stop    — cleanly stop everything
+./aperture backend  # or: pnpm backend — run Scraper + Producer + Worker (no frontend)
+./aperture setup    # or: pnpm setup   — first-time setup (venv, deps, .env templates)
+```
+
+> Tip: Run `npm link` once at the repo root if you want to type `aperture` directly from anywhere.
+
+---
+
+## Instant Start (Scraper API + Daemon)
+
+Teammates can launch **both** the Scraper API and Daemon in a single command (auto-creates `scraper/venv`, installs dependencies, repairs moved venvs, waits for `/health`, and stops cleanly on `Ctrl+C`):
+
+```bash
+# Foreground (live output, Ctrl+C stops both)
+./run-scraper.sh        # or: pnpm scraper / make scraper
+
+# Background mode (writes logs to scraper/logs/)
+./run-scraper.sh --bg   # or: pnpm scraper:bg / make scraper-bg
+./run-scraper.sh status # check API /health, daemon PID, and Redis
+./run-scraper.sh logs   # tail api.log & daemon.log
+./run-scraper.sh stop   # stop both services
+```
+
+First-time teammates only need to copy/fill `scraper/.env` (created automatically from `scraper/.env.example` if missing) with `UPSTASH_REDIS_URL` and platform credentials before running `./run-scraper.sh`.
+
+## Instant Start (Node Pipeline + Webapp)
+
+To run all Node services needed for the dashboard (`Local Redis :6379`, `dataIngestion/producer.js`, `dataIngestion/worker.js`, and `aperture-frontend` on `:3000`):
+
+```bash
+# Foreground (live output, Ctrl+C stops all)
+./run-node.sh           # or: pnpm node / make node
+
+# Backend-only (Redis + producer.js + worker.js, skip frontend)
+./run-node.sh backend   # or: pnpm node:backend / make node-backend
+
+# Background mode (writes logs to dataIngestion/logs/)
+./run-node.sh --bg      # or: pnpm node:bg / make node-bg
+./run-node.sh status    # check Redis, producer, worker, and frontend
+./run-node.sh logs      # tail producer.log, worker.log & web.log
+./run-node.sh stop      # stop all Node services cleanly
+```
+
+On first run, `./run-node.sh` installs `node_modules`, starts local Redis on `:6379` (via `redis-server` or Docker Compose), syncs `DATABASE_URL` to `aperture-frontend/.env.local`, and validates `dataIngestion/.env`. Pass `--with-blockchain` if you also want `dataIngestion/blockchain/api.js` on `:5050`.
+
+For the full 5-service pipeline (Redis + Scraper + Ingestion + Frontend), run:
+```bash
+./start.sh                 # or: pnpm stack / make stack
+```
+
+---
+
 The architecture consists of three core components that must run concurrently:
 1. **The Scraper API** (Python/FastAPI)
 2. **The Ingestion Daemon** (Python)

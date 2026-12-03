@@ -44,6 +44,7 @@ import path from 'node:path';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config();
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 import { randomUUID } from 'node:crypto';
 import { Worker, Queue } from 'bullmq';
 import { TypeSafeClient, choice, noul } from '@typesafe-ai/sdk';
@@ -51,6 +52,10 @@ import { z } from 'zod';
 import Redis from 'ioredis';
 import pg from 'pg';
 import { TAXONOMY } from './taxonomy.js';
+import {
+  evaluateBatchWithHybridRouter,
+  refinePostsWithGeminiDecisions,
+} from './decisionClient.js';
 
 const { Pool } = pg;
 
@@ -68,7 +73,7 @@ const DATABASE_URL = process.env.DATABASE_URL;
 const JEV_TIMEOUT_MS = parseInt(process.env.JEV_TIMEOUT_MS || '30000', 10);
 
 /** Maximum retry attempts for transient API and network failures */
-const MAX_RETRIES = parseInt(process.env.MAX_RETRIES || '4', 10);
+const MAX_RETRIES = parseInt(process.env.MAX_RETRIES || '3', 10);
 
 /** Exponential backoff retry delays in milliseconds for network requests */
 const RETRY_DELAYS_MS = (process.env.RETRY_DELAYS_MS || '1000,2000,4000').split(',').map(Number);
@@ -82,8 +87,32 @@ const LLM_KEY_WAIT_MS = parseInt(process.env.LLM_KEY_WAIT_MS || '5000', 10);
 /** Default cooldown duration in seconds when a Gemini key hits an HTTP 429 rate limit */
 const LLM_DEFAULT_COOLING_S = parseInt(process.env.LLM_DEFAULT_COOLING_S || '60', 10);
 
-/** Confidence threshold (0.0 to 1.0) above which JEV's narrative choice is accepted without LLM fallback */
-const NARRATIVE_ACCEPTANCE_THRESHOLD = parseFloat(process.env.NARRATIVE_ACCEPTANCE_THRESHOLD || '0.7');
+/** Confidence threshold above which JEV's narrative choice is accepted without fallback */
+const NARRATIVE_MATCH_THRESHOLD = parseFloat(
+  process.env.NARRATIVE_MATCH_THRESHOLD || process.env.NARRATIVE_ACCEPTANCE_THRESHOLD || '0.72'
+);
+
+/** Minimum relevance threshold for a batch match to be considered meaningful */
+const NARRATIVE_RELEVANCE_THRESHOLD = parseFloat(process.env.NARRATIVE_RELEVANCE_THRESHOLD || '0.40');
+
+/** Configurable internal classification batch size (25 splits 50 posts cleanly into 2 balanced calls) */
+const NARRATIVE_BATCH_SIZE = Math.max(5, parseInt(process.env.NARRATIVE_BATCH_SIZE || '25', 10));
+
+/** Max highest-relevance candidate narratives passed per JEV call */
+const NARRATIVE_MAX_CANDIDATES = Math.max(6, parseInt(process.env.NARRATIVE_MAX_CANDIDATES || '12', 10));
+
+/** Top candidates per batch that receive narrative-conditioned stance questions */
+const STANCE_TOP_K = Math.max(1, parseInt(process.env.STANCE_TOP_K || '4', 10));
+
+/** TTL and post-overlap ratio for skipping unchanged collections on scraper ticks */
+const SENTIMENT_CACHE_TTL_S = Math.max(60, parseInt(process.env.SENTIMENT_CACHE_TTL_S || '1200', 10));
+const SENTIMENT_OVERLAP_THRESHOLD = parseFloat(process.env.SENTIMENT_OVERLAP_THRESHOLD || '0.90');
+
+/** Minimum distinct sub-narratives to discover before skipping proactive multi-angle decomposition */
+const MIN_TREND_NARRATIVES = Math.max(2, parseInt(process.env.MIN_TREND_NARRATIVES || '3', 10));
+
+/** Enable LLM fallback narrative formation */
+const NARRATIVE_FALLBACK_ENABLED = String(process.env.NARRATIVE_FALLBACK_ENABLED || 'true').toLowerCase() !== 'false';
 
 /** Maximum number of active narratives maintained in one trend's narrative pool */
 const NARRATIVE_CAP = parseInt(process.env.NARRATIVE_CAP || '50', 10);
@@ -95,10 +124,13 @@ const REDIS_NARRATIVE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY || '2', 10);
 
 /** Gemini model endpoint utilized for fallback narrative classification */
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-/** Maximum number of posts included in the JEV batch evaluation context */
-const BATCH_POST_LIMIT = parseInt(process.env.BATCH_POST_LIMIT || '30', 10);
+/** Maximum number of posts included per batch evaluation context */
+const BATCH_POST_LIMIT = parseInt(process.env.BATCH_POST_LIMIT || '50', 10);
+
+/** Enable 1-call per-post Gemini Decisions spam filtering & semantic narrative linking */
+const DECISION_POST_LINKING = String(process.env.DECISION_POST_LINKING || 'true').toLowerCase() !== 'false';
 
 /** Maximum character length permitted for the stringified batch state payload */
 const BATCH_CHAR_LIMIT = parseInt(process.env.BATCH_CHAR_LIMIT || '112000', 10);
@@ -156,42 +188,129 @@ function getJevClient() {
 // SCHEMAS & VALIDATION
 // ============================================================================
 
+const NarrativeClusterSchema = z.object({
+  narrativeId: z.string().nullable().optional(),
+  title: z.string().min(3).max(140).nullable().optional(),
+  newNarrative: z.string().min(10).nullable().optional(),
+  narrative: z.string().min(10).nullable().optional(),
+  keywords: z.array(z.string()).nullable().optional(),
+  sentiment: z.enum(['positive', 'negative', 'neutral', 'mixed']).nullable().optional(),
+  stance: z.enum(['support', 'oppose', 'neutral', 'discussing']).nullable().optional(),
+  eventIds: z.array(z.string()).nullable().optional(),
+});
+
 /**
- * Zod schema enforcing strict output structure from Gemini LLM Fallback.
- * Ensures the model returns either:
- *   - {"decision": "existing", "narrativeId": "<valid_id>"}
- *   - {"decision": "new", "newNarrative": "<summary_string>"}
+ * Zod schema enforcing strict output structure from LLM Fallback.
+ * Supports single existing match, single new proposal, or multi-narrative decomposition.
  */
 const LLMFallbackSchema = z.object({
-  decision: z.enum(['existing', 'new']),
-  narrativeId: z.string().optional(),
-  newNarrative: z.string().optional()
-}).refine(data => 
-  (data.decision === 'existing' && !!data.narrativeId) || 
-  (data.decision === 'new' && !!data.newNarrative),
-  { message: "Invalid fallback decision payload: missing narrativeId or newNarrative" }
+  decision: z.enum(['existing', 'new', 'multi', 'mixed']),
+  narrativeId: z.string().nullable().optional(),
+  newNarrative: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
+  keywords: z.array(z.string()).nullable().optional(),
+  stance: z.enum(['support', 'oppose', 'neutral', 'discussing']).nullable().optional(),
+  clusters: z.array(NarrativeClusterSchema).nullable().optional(),
+}).refine(
+  data =>
+    (data.decision === 'existing' && !!data.narrativeId) ||
+    (data.decision === 'new' &&
+      typeof data.newNarrative === 'string' &&
+      data.newNarrative.trim().length >= 12) ||
+    (data.decision === 'multi' && Array.isArray(data.clusters) && data.clusters.length > 0) ||
+    data.decision === 'mixed',
+  { message: "Invalid or incomplete fallback decision payload" }
 );
 
 // ============================================================================
 // HELPER FUNCTIONS
 // ============================================================================
 
+export function normalizeNarrativeKey(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function narrativeTokens(text) {
+  const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'over', 'into', 'about', 'users', 'social', 'media', 'posts', 'discussing', 'react', 'reactions']);
+  return new Set(
+    normalizeNarrativeKey(text)
+      .split(' ')
+      .filter((t) => t.length >= 3 && !STOP.has(t))
+  );
+}
+
+function isNearDuplicateNarrative(candidateText, existingPool) {
+  const norm = normalizeNarrativeKey(candidateText);
+  const candToks = narrativeTokens(candidateText);
+  for (const existing of existingPool) {
+    const existingText = existing.narrative_text || existing.description || '';
+    if (normalizeNarrativeKey(existingText) === norm) return existing;
+    const exToks = narrativeTokens(existingText);
+    if (candToks.size >= 3 && exToks.size >= 3) {
+      let overlap = 0;
+      for (const tok of candToks) if (exToks.has(tok)) overlap++;
+      const jaccard = overlap / Math.max(1, candToks.size + exToks.size - overlap);
+      if (jaccard >= 0.68) return existing;
+    }
+  }
+  return null;
+}
+
+function deriveNarrativeTitle(text, explicitTitle) {
+  if (explicitTitle && explicitTitle.trim().length >= 4) {
+    return explicitTitle.trim().slice(0, 96);
+  }
+  const clean = String(text || '').trim();
+  const clause = clean.split(/[:.—-]/)[0]?.trim() || clean;
+  return clause.slice(0, 88) || 'Emerging Narrative';
+}
+
+function orderPostsBalanced(posts) {
+  const byPlatform = new Map();
+  for (const post of posts) {
+    const plat = String(post.platform || 'unknown').toLowerCase();
+    if (!byPlatform.has(plat)) byPlatform.set(plat, []);
+    byPlatform.get(plat).push(post);
+  }
+  for (const list of byPlatform.values()) {
+    list.sort((a, b) => (b.interactions || 0) - (a.interactions || 0));
+  }
+
+  const ordered = [];
+  const buckets = [...byPlatform.values()];
+  while (buckets.some((b) => b.length > 0)) {
+    for (const bucket of buckets) {
+      if (bucket.length > 0) ordered.push(bucket.shift());
+    }
+  }
+  return ordered;
+}
+
+export function splitPostsIntoBatches(posts, batchSize = NARRATIVE_BATCH_SIZE) {
+  const balanced = orderPostsBalanced(posts).slice(0, Math.max(batchSize, BATCH_POST_LIMIT));
+  const batches = [];
+  for (let i = 0; i < balanced.length; i += batchSize) {
+    batches.push(balanced.slice(i, i + batchSize));
+  }
+  return batches.length > 0 ? batches : [balanced];
+}
+
 /**
- * Constructs a bounded, interaction-weighted batch state JSON string.
- *
- * Algorithm:
- *  1. Sorts posts by total interaction count descending (high-signal posts first).
- *  2. Slices to BATCH_POST_LIMIT (default: 30 posts).
- *  3. Serializes to JSON and truncates to BATCH_CHAR_LIMIT (default: 112k chars).
- *
- * @param {string} trendLabel - Human-readable trend query or hashtag
- * @param {Array<{ text: string, interactions: number }>} posts - Filtered post entries
- * @returns {string} Truncated JSON string representing current batch state
+ * Constructs a bounded, platform-balanced & interaction-weighted batch state JSON string.
  */
 export function buildBatchState(trendLabel, posts) {
-  const sorted = [...posts].sort((a, b) => (b.interactions || 0) - (a.interactions || 0));
-  const stateObj = { trend: trendLabel, posts: sorted.slice(0, BATCH_POST_LIMIT) }; 
-  return JSON.stringify(stateObj).slice(0, BATCH_CHAR_LIMIT); 
+  const selected = orderPostsBalanced(posts).slice(0, BATCH_POST_LIMIT).map((p, idx) => ({
+    postId: p.postId || `p-${idx}`,
+    platform: p.platform || 'unknown',
+    text: String(p.text || '').slice(0, 420),
+    interactions: p.interactions || 0,
+  }));
+  const stateObj = { trend: trendLabel, posts: selected };
+  return JSON.stringify(stateObj).slice(0, BATCH_CHAR_LIMIT);
 }
 
 /**
@@ -241,22 +360,73 @@ async function withRetry(fn) {
  * @param {string} state - Bounded batch state JSON string
  * @returns {Promise<string>} Raw JSON response string from Gemini
  */
-async function mockLLMCall(activeKey, pool, state) {
-  // 1. Format existing narrative pool for prompt context
-  const poolContext = pool.length > 0 
+function buildLLMFallbackPrompts(pool, state, { forceMultiAngle = false } = {}) {
+  const poolContext = pool.length > 0
     ? pool.map(p => `ID: ${p.id} | Narrative: ${p.narrative_text}`).join('\n')
     : "No existing narratives available.";
 
-  // 2. Strict system instruction defining output contract
-  const systemPrompt = `You are a sentiment and narrative classification engine analyzing social media posts.
-Your job is to read a batch of posts and compare them against a pool of existing narratives.
-- If the dominant discussion strongly aligns with an existing narrative, return its ID.
-- If the discussion is about something else entirely, propose a new, concise narrative (max 1 sentence).
-You MUST respond in strict JSON format.
-If matching existing: {"decision": "existing", "narrativeId": "<the_id>"}
-If proposing new: {"decision": "new", "newNarrative": "<your_1_sentence_summary>"}`;
+  const systemPrompt = forceMultiAngle
+    ? `You are a narrative intelligence engine decomposing social media discussions under a broader trend into 2 to 4 DISTINCT, single-angle sub-narratives.
+A trend is an overarching umbrella topic; underneath it, audiences hold separate focused conversations (for example: one celebrating excellence/legacy, one expressing grief/remorse, one criticizing corruption/politics/controversy).
+NEVER merge distinct angles into one broad umbrella narrative, and NEVER refuse with a single match.
+Even if EXISTING NARRATIVES has an umbrella summary, propose 2 to 4 focused, single-angle narratives capturing each genuine line of discussion in the batch (max 22 words each, ending with a period), along with a concise 3-6 word title and matching postIds.
+
+Respond ONLY in strict JSON:
+{"decision": "multi", "clusters": [{"title": "<3-6 word title>", "newNarrative": "<focused 1-sentence single-angle narrative ending with period>", "keywords": ["kw1", "kw2"], "sentiment": "positive|negative|neutral|mixed", "stance": "support|oppose|neutral|discussing", "eventIds": ["postId1", "postId2"]}]}`
+    : `You are a narrative intelligence engine classifying a batch of social media posts against existing sub-narratives.
+- If existing narratives already cover the dominant line of discussion clearly, match the existing narrativeId.
+- Otherwise propose 1 to 3 distinct, single-angle sub-narratives (max 25 words each, ending with a period), each with a concise 3-6 word title and the postIds that belong to it.
+
+Respond in strict JSON format using ONE of:
+1) {"decision": "multi", "clusters": [{"narrativeId": "<optional existing id if matched>", "title": "<3-6 word title>", "newNarrative": "<complete 1-sentence angle ending with period>", "keywords": ["kw1", "kw2"], "sentiment": "positive|negative|neutral|mixed", "stance": "support|oppose|neutral|discussing", "eventIds": ["postId1", "postId2"]}]}
+2) {"decision": "existing", "narrativeId": "<existing_id>"}
+3) {"decision": "new", "title": "<3-6 word title>", "newNarrative": "<complete 1-sentence angle ending with period>", "keywords": ["kw1", "kw2"], "stance": "support|oppose|neutral|discussing"}`;
 
   const userPrompt = `EXISTING NARRATIVES:\n${poolContext}\n\nPOSTS BATCH:\n${state}`;
+  return { systemPrompt, userPrompt };
+}
+
+async function groqLLMFallback(pool, state, options = {}) {
+  const groqKey = process.env.GROQ_API_KEY;
+  if (!groqKey) {
+    throw new Error("no_groq_key");
+  }
+  const groqUrl = process.env.GROQ_URL || "https://api.groq.com/openai/v1/chat/completions";
+  const groqModel = process.env.GROQ_MODEL || "qwen/qwen3.8-27b";
+  const { systemPrompt, userPrompt } = buildLLMFallbackPrompts(pool, state, options);
+
+  const response = await fetch(groqUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${groqKey}`,
+    },
+    body: JSON.stringify({
+      model: groqModel,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      temperature: 0.15,
+      max_tokens: 2048,
+      response_format: { type: "json_object" },
+    }),
+  });
+
+  if (!response.ok) {
+    const errorData = await response.text();
+    const error = new Error(`Groq Fallback Error: ${response.status} - ${errorData}`);
+    error.status = response.status;
+    throw error;
+  }
+
+  const data = await response.json();
+  const raw = data?.choices?.[0]?.message?.content?.trim() || "";
+  return raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
+
+async function mockLLMCall(activeKey, pool, state, options = {}) {
+  const { systemPrompt, userPrompt } = buildLLMFallbackPrompts(pool, state, options);
 
   // 3. Dispatch POST request to Gemini API endpoint
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${activeKey}`;
@@ -315,13 +485,21 @@ If proposing new: {"decision": "new", "newNarrative": "<your_1_sentence_summary>
  * @param {Redis} cacheRedis - Redis client for tracking key cooldown state
  * @returns {Promise<string>} Valid JSON string from Gemini
  */
-export async function executeLLMWithRotation(pool, state, cacheRedis) {
+export async function executeLLMWithRotation(pool, state, cacheRedis, options = {}) {
   const keys = (process.env.LLM_API_KEYS || '').split(',').map(k => k.trim()).filter(Boolean);
+
+  if (keys.length === 0) {
+    if (process.env.GROQ_API_KEY) {
+      return await withRetry(() => groqLLMFallback(pool, state, options));
+    }
+    throw new Error("no_llm_keys_configured");
+  }
+
   let attempt = 0;
-  
+
   while (attempt < MAX_RETRIES) {
     let activeKey = null;
-    
+
     // Locate the first key that is not currently in cooldown
     for (const key of keys) {
       const isCooling = await cacheRedis.get(`cooling_key:${key}`);
@@ -333,21 +511,26 @@ export async function executeLLMWithRotation(pool, state, cacheRedis) {
 
     // If all keys are cooling, pause briefly before retrying
     if (!activeKey) {
+      attempt++;
       await new Promise(res => setTimeout(res, LLM_KEY_WAIT_MS));
-      continue; 
+      continue;
     }
 
     try {
-      return await withRetry(() => mockLLMCall(activeKey, pool, state)); 
+      return await withRetry(() => mockLLMCall(activeKey, pool, state, options));
     } catch (error) {
       if (error.status === 429) {
         const retryAfter = error.headers?.['retry-after'] ? parseInt(error.headers['retry-after'], 10) : LLM_DEFAULT_COOLING_S;
         // Mark key as cooling in Redis
-        await cacheRedis.set(`cooling_key:${activeKey}`, '1', 'EX', retryAfter); 
-        continue; 
+        await cacheRedis.set(`cooling_key:${activeKey}`, '1', 'EX', retryAfter);
+        attempt++;
+        continue;
       }
       attempt++;
     }
+  }
+  if (process.env.GROQ_API_KEY) {
+    return await withRetry(() => groqLLMFallback(pool, state, options));
   }
   throw new Error("llm_failed");
 }
@@ -415,15 +598,64 @@ export async function getNarrativePool(trend_label, cacheRedis, db) {
  * @param {pg.Pool|pg.Client} db - PostgreSQL client or pool
  * @returns {Promise<{ id: string, narrative_text: string, created_at: string, updated_at: string }>}
  */
-export async function persistNewNarrative(trend_label, narrativeText, cacheRedis, db) {
+export async function persistNewNarrative(trend_label, narrativeText, cacheRedis, db, meta = {}) {
+  const cleanText = String(narrativeText || '').trim();
+  const title = deriveNarrativeTitle(cleanText, meta.title);
+  const normKey = normalizeNarrativeKey(cleanText);
+  const keywords = Array.isArray(meta.keywords) ? meta.keywords.slice(0, 8) : [];
+
+  // Check Postgres trend_narratives pool first to avoid duplicate near-identical narratives
+  let existingRow = null;
+  try {
+    const { rows } = await db.query(
+      `SELECT narratives FROM trend_narratives WHERE trend_label = $1`,
+      [trend_label]
+    );
+    const currentPool = Array.isArray(rows[0]?.narratives) ? rows[0].narratives : [];
+    existingRow = isNearDuplicateNarrative(cleanText, currentPool);
+  } catch (err) {
+    console.warn(`[SentimentWorker] Pool duplicate check failed for ${trend_label}:`, err.message);
+  }
+
+  if (existingRow) {
+    return existingRow;
+  }
+
+  let narrativeId = randomUUID();
+  const nowIso = new Date().toISOString();
+
+  // Upsert into global `narratives` table if migration 005 is present
+  try {
+    const up = await db.query(
+      `
+        INSERT INTO narratives (id, title, description, normalized_key, keywords, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5::jsonb, NOW(), NOW())
+        ON CONFLICT (normalized_key)
+        DO UPDATE SET
+          title = COALESCE(EXCLUDED.title, narratives.title),
+          updated_at = NOW()
+        RETURNING id
+      `,
+      [narrativeId, title, cleanText, normKey, JSON.stringify(keywords)]
+    );
+    if (up.rows[0]?.id) narrativeId = up.rows[0].id;
+  } catch (err) {
+    // Non-fatal if table does not exist in isolated unit tests
+    if (err.code !== '42P01') {
+      console.warn(`[SentimentWorker] Global narratives upsert warning:`, err.message);
+    }
+  }
+
   const newNarrative = {
-    id: randomUUID(),
-    narrative_text: narrativeText,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    id: narrativeId,
+    title,
+    narrative_text: cleanText,
+    keywords,
+    created_at: nowIso,
+    updated_at: nowIso,
   };
 
-  // Atomic insert or append into single-row JSONB array
+  // Atomic insert or append into trend_narratives JSONB array (preserved contract)
   const insertQuery = `
     INSERT INTO trend_narratives (trend_label, narratives, updated_at)
     VALUES ($1, jsonb_build_array($2::jsonb), NOW())
@@ -439,7 +671,7 @@ export async function persistNewNarrative(trend_label, narrativeText, cacheRedis
   try {
     const cached = await cacheRedis.get(cacheKey);
     let pool = cached ? JSON.parse(cached) : [];
-    if (!pool.some(p => p.id === newNarrative.id || p.narrative_text === newNarrative.narrative_text)) {
+    if (!pool.some(p => p.id === newNarrative.id || normalizeNarrativeKey(p.narrative_text) === normKey)) {
       pool.push(newNarrative);
     }
     await cacheRedis.set(cacheKey, JSON.stringify(pool), 'EX', REDIS_NARRATIVE_TTL_SECONDS);
@@ -450,79 +682,173 @@ export async function persistNewNarrative(trend_label, narrativeText, cacheRedis
   return newNarrative;
 }
 
+export function selectCandidatePoolForBatch(pool, batchPosts, limit = NARRATIVE_MAX_CANDIDATES) {
+  if (!Array.isArray(pool) || pool.length <= limit) return pool || [];
+  return [...pool]
+    .map((nar, idx) => {
+      let score = 0;
+      for (const post of batchPosts) {
+        score += scoreEventToNarrative(post, nar, null);
+      }
+      return { nar, score, idx };
+    })
+    .sort((a, b) => b.score - a.score || b.idx - a.idx)
+    .slice(0, limit)
+    .map((entry) => entry.nar);
+}
+
+export function buildJevQuestions(candidatePool) {
+  const narrativeOptions = { none_of_these: 'None of the provided narratives fit' };
+  for (const p of candidatePool) {
+    if (p?.narrative_text) {
+      narrativeOptions[p.narrative_text] = p.narrative_text;
+    }
+  }
+  const stanceTargets = candidatePool.slice(0, STANCE_TOP_K);
+  const questions = {
+    narrative: choice(
+      'Which narrative statement or topic is the dominant discussion focusing on or reacting to?',
+      narrativeOptions
+    ),
+    narrative_relevance: noul(
+      'Does the discussion meaningfully participate in the selected narrative rather than incidental mentions?'
+    ),
+    sentiment: choice('Overall tone:', TAXONOMY.sentiment),
+  };
+  for (const p of stanceTargets) {
+    questions[`stance_${p.id}`] = choice(
+      `Toward this narrative "${p.narrative_text}":`,
+      TAXONOMY.stance
+    );
+  }
+  if (candidatePool.length > stanceTargets.length || stanceTargets.length === 0) {
+    questions.stance = choice(
+      'What is the dominant stance of the discussion toward its primary narrative or subject?',
+      TAXONOMY.stance
+    );
+  }
+  for (const a of TAXONOMY.affect) {
+    questions[`affect_${a}`] = noul(`Is there a tone of ${a}?`);
+  }
+  return questions;
+}
+
+function buildCollectionSignature(posts, pool) {
+  const selectedIds = orderPostsBalanced(posts)
+    .slice(0, BATCH_POST_LIMIT)
+    .map((p) => String(p.postId || normalizeNarrativeKey(p.text).slice(0, 48)))
+    .filter(Boolean);
+  const poolSig = (pool || [])
+    .map((p) => String(p.id || ''))
+    .filter(Boolean)
+    .sort()
+    .join(',');
+  return { selectedIds, poolSig };
+}
+
+function computeIdOverlapRatio(idsA, idsB) {
+  if (!Array.isArray(idsA) || !Array.isArray(idsB) || idsA.length === 0 || idsB.length === 0) {
+    return 0;
+  }
+  const setA = new Set(idsA);
+  let hits = 0;
+  for (const id of idsB) {
+    if (setA.has(id)) hits++;
+  }
+  return hits / Math.max(setA.size, new Set(idsB).size);
+}
+
+function parseLLMFallbackDecision(rawOutput) {
+  const parsed = JSON.parse(rawOutput);
+  return LLMFallbackSchema.parse(parsed);
+}
+
+function scoreEventToNarrative(post, narrativeObj, hintedIdsSet) {
+  const postId = String(post.postId || '');
+  if (hintedIdsSet && hintedIdsSet.has(postId)) {
+    return 0.92;
+  }
+  const textLower = String(post.text || '').toLowerCase();
+  const textToks = narrativeTokens(textLower);
+  const narToks = narrativeTokens(`${narrativeObj.title || ''} ${narrativeObj.narrative_text || ''}`);
+  const kwList = Array.isArray(narrativeObj.keywords) ? narrativeObj.keywords : [];
+
+  let kwHits = 0;
+  for (const kw of kwList) {
+    const cleanKw = String(kw || '').trim().toLowerCase();
+    if (cleanKw.length >= 3 && textLower.includes(cleanKw)) kwHits++;
+  }
+
+  let tokOverlap = 0;
+  for (const tok of narToks) {
+    if (textToks.has(tok)) tokOverlap++;
+  }
+
+  const tokenScore = narToks.size > 0 ? tokOverlap / Math.max(2, Math.min(6, narToks.size)) : 0;
+  const kwScore = kwList.length > 0 ? Math.min(1, kwHits / 2) : 0;
+  return Math.min(0.95, Number((tokenScore * 0.65 + kwScore * 0.45).toFixed(3)));
+}
+
+function averageObjects(items, keys) {
+  if (!items || items.length === 0) return null;
+  const out = {};
+  for (const k of keys) {
+    const vals = items.map((it) => Number(it?.[k] || 0));
+    out[k] = Number((vals.reduce((a, b) => a + b, 0) / items.length).toFixed(3));
+  }
+  return out;
+}
+
+function dominantSentimentFromDist(dist, fallbackResult) {
+  if (!dist || typeof dist !== 'object') return fallbackResult || 'neutral';
+  const sorted = Object.entries(dist).sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0));
+  return sorted[0]?.[0] || fallbackResult || 'neutral';
+}
+
 // ============================================================================
 // CORE SENTIMENT PROCESSING LOGIC
 // ============================================================================
 
-/**
- * Core processor for sentiment jobs. Accepts canonical Aperture job data
- * (or standalone synthetic test payloads) and performs JEV SystemOne classification
- * with Gemini fallback and dual-write narrative persistence.
- *
- * @param {object} job - BullMQ Job instance or object containing .data
- * @param {object} options - Optional dependency overrides ({ cacheRedis, db, jevClient })
- * @returns {Promise<object>} Clean sentiment analytics object for DatabaseQueue
- */
 export async function processSentimentJob(job, options = {}) {
+  const startedAtMs = Date.now();
   const cacheRedis = options.cacheRedis || getDefaultRedis();
   const db = options.db || getDefaultPool();
   const jevClient = options.jevClient || getJevClient();
 
   const jobData = job?.data || {};
-
-  // --------------------------------------------------------------------------
-  // 1. Resolve Canonical Collection vs Standalone Test Payload
-  // --------------------------------------------------------------------------
-  let trend_label = "unknown";
+  let trend_label = 'unknown';
+  let collectionId = jobData.collection?.collectionId || jobData.canonical?.collection?.collectionId || null;
   let posts = [];
   let pool = null;
   let pool_is_full = false;
 
+  const mapCanonicalEvents = (eventsArr) =>
+    eventsArr
+      .filter((event) => typeof event.content?.text === 'string' && event.content.text.trim().length > 0)
+      .map((event) => {
+        const eng = event.engagement || event.metrics || {};
+        const interactions =
+          Number(eng.likes || 0) +
+          Number(eng.reposts || 0) +
+          Number(eng.replies || 0) +
+          Number(eng.quotes || 0);
+        return {
+          postId: event.eventId,
+          platform: event.platform || 'unknown',
+          text: event.content.text.trim(),
+          interactions,
+        };
+      });
+
   if (jobData.schemaVersion && Array.isArray(jobData.events)) {
-    // Production Canonical Data Format from producer.js
-    trend_label = jobData.trend?.label ?? jobData.trend?.query ?? "unknown";
-
-    posts = jobData.events
-      .filter(event => typeof event.content?.text === 'string' && event.content.text.trim().length > 0)
-      .map(event => {
-        // Aggregate interaction weight across platforms
-        const interactions =
-          Number(event.metrics?.likes || 0) +
-          Number(event.metrics?.reposts || 0) +
-          Number(event.metrics?.replies || 0) +
-          Number(event.metrics?.quotes || 0);
-
-        return {
-          postId: event.eventId,
-          platform: event.platform || 'unknown',
-          text: event.content.text.trim(),
-          interactions,
-        };
-      });
+    trend_label = jobData.trend?.label ?? jobData.trend?.query ?? 'unknown';
+    posts = mapCanonicalEvents(jobData.events);
   } else if (jobData.canonical && Array.isArray(jobData.canonical.events)) {
-    // Parent-wrapped canonical data
     const c = jobData.canonical;
-    trend_label = c.trend?.label ?? c.trend?.query ?? "unknown";
-
-    posts = c.events
-      .filter(event => typeof event.content?.text === 'string' && event.content.text.trim().length > 0)
-      .map(event => {
-        const interactions =
-          Number(event.metrics?.likes || 0) +
-          Number(event.metrics?.reposts || 0) +
-          Number(event.metrics?.replies || 0) +
-          Number(event.metrics?.quotes || 0);
-
-        return {
-          postId: event.eventId,
-          platform: event.platform || 'unknown',
-          text: event.content.text.trim(),
-          interactions,
-        };
-      });
+    trend_label = c.trend?.label ?? c.trend?.query ?? 'unknown';
+    posts = mapCanonicalEvents(c.events);
   } else if (jobData.posts && Array.isArray(jobData.posts)) {
-    // Standalone synthetic test payload format (backward compatibility)
-    trend_label = jobData.trend_label || "unknown";
+    trend_label = jobData.trend_label || 'unknown';
     posts = jobData.posts;
     if (Array.isArray(jobData.pool)) {
       pool = jobData.pool;
@@ -532,223 +858,596 @@ export async function processSentimentJob(job, options = {}) {
     throw new Error(`[SentimentWorker] Unrecognized job data payload in job ${job?.id}`);
   }
 
-  // --------------------------------------------------------------------------
-  // 2. Retrieve Narrative Pool (Redis -> PostgreSQL)
-  // --------------------------------------------------------------------------
   if (!pool) {
     const fetched = await getNarrativePool(trend_label, cacheRedis, db);
     pool = fetched.pool;
     pool_is_full = fetched.pool_is_full;
   }
 
-  // --------------------------------------------------------------------------
-  // 3. Handle Empty Event Batches Gracefully
-  // --------------------------------------------------------------------------
   if (posts.length === 0) {
     return {
-      category: "sentiment",
+      category: 'sentiment',
       trend_label,
-      result: "neutral",
+      result: 'neutral',
       score: 0,
       distribution: null,
       affect: null,
       narrative: null,
       proposedNarrative: null,
-      meta: { status: 'empty_batch', model: 'jev-1.13.0', relevanceIsEstimate: true, reprocessed: false }
+      batches: [],
+      narratives: [],
+      eventAssociations: [],
+      meta: {
+        status: 'empty_batch',
+        model: 'jev-1.13.0',
+        relevanceIsEstimate: true,
+        reprocessed: false,
+        batchCount: 0,
+        batchSize: NARRATIVE_BATCH_SIZE,
+      },
     };
   }
 
-  // --------------------------------------------------------------------------
-  // 4. Map Narrative Options & Build Interaction-Sorted Batch State
-  // --------------------------------------------------------------------------
-  const narrativeOptions = { "none_of_these": "None of the provided narratives fit" };
-  pool.forEach(p => { narrativeOptions[p.narrative_text] = p.narrative_text; });
+  const normTrendKey = normalizeNarrativeKey(trend_label);
+  const sentimentCacheKey = normTrendKey ? `sentiment_cache:${normTrendKey}` : null;
+  const { selectedIds, poolSig } = buildCollectionSignature(posts, pool);
 
-  const state = buildBatchState(trend_label, posts);
+  // Short-circuit identical/near-identical repeat collections within TTL to avoid redundant JEV calls
+  if (!options.bypassCache && sentimentCacheKey && posts.length >= 6 && typeof cacheRedis?.get === 'function') {
+    try {
+      const rawCached = await cacheRedis.get(sentimentCacheKey);
+      if (rawCached) {
+        const cached = JSON.parse(rawCached);
+        const ageMs = Date.now() - Number(cached?.savedAt || 0);
+        const overlap = computeIdOverlapRatio(selectedIds, cached?.postIds);
+        const cachedNarratives = cached?.resultPayload?.narratives || [];
+        if (
+          cached?.resultPayload &&
+          ageMs <= SENTIMENT_CACHE_TTL_S * 1000 &&
+          cached.poolSig === poolSig &&
+          pool.length >= MIN_TREND_NARRATIVES &&
+          cachedNarratives.length >= 1 &&
+          overlap >= SENTIMENT_OVERLAP_THRESHOLD
+        ) {
+          const validPostIds = new Set(posts.map((p) => String(p.postId || '')).filter(Boolean));
+          const payloadCopy = JSON.parse(JSON.stringify(cached.resultPayload));
+          const existingAssoc = Array.isArray(payloadCopy.eventAssociations)
+            ? payloadCopy.eventAssociations.filter((a) => validPostIds.has(String(a.postId)))
+            : [];
+          const coveredIds = new Set(existingAssoc.map((a) => String(a.postId)));
+          const narCandidates = pool.slice(0, NARRATIVE_MAX_CANDIDATES);
+          for (const post of posts) {
+            const pid = String(post.postId || '');
+            if (!pid || coveredIds.has(pid)) continue;
+            let bestNar = null;
+            let bestScore = 0;
+            for (const nar of narCandidates) {
+              const s = scoreEventToNarrative(post, nar, null);
+              if (s > bestScore) {
+                bestScore = s;
+                bestNar = nar;
+              }
+            }
+            if (bestNar && bestScore >= 0.35) {
+              existingAssoc.push({
+                postId: pid,
+                narrativeId: bestNar.id,
+                relevance: Number(bestScore.toFixed(3)),
+                sentimentLabel: payloadCopy.result || 'mixed',
+                stance: 'discussing',
+                isEstimate: true,
+              });
+            }
+          }
+          payloadCopy.eventAssociations = existingAssoc;
+          payloadCopy.meta = {
+            ...(payloadCopy.meta || {}),
+            collectionId,
+            jevCalls: 0,
+            geminiDecisionCalls: 0,
+            llmCalls: 0,
+            cacheHit: true,
+            cacheOverlap: Number(overlap.toFixed(3)),
+            latencyMs: Date.now() - startedAtMs,
+          };
+          return payloadCopy;
+        }
+      }
+    } catch (cacheErr) {
+      console.warn(`[SentimentWorker] Sentiment cache read warning:`, cacheErr.message);
+    }
+  }
 
-  // Initialize standardized result template
-  let resultTemplate = {
-    category: "sentiment",
-    trend_label,
-    result: null,
-    score: null,
-    distribution: null,
-    affect: null,
-    narrative: null,
-    proposedNarrative: null,
-    meta: { status: 'ok', model: 'jev-1.13.0', relevanceIsEstimate: true, reprocessed: false }
-  };
+  let jevCalls = 0;
+  let geminiDecisionCalls = 0;
+  let llmCalls = 0;
+  let proposedCount = 0;
+  let spamFilteredCount = 0;
+  let postRefined = false;
+  const clusterHintMap = new Map(); // narrativeId -> Set<postId>
+  let firstProposedText = null;
 
   try {
-    // ------------------------------------------------------------------------
-    // PHASE 1: Construct Question Structs & Call JEV SystemOne
-    // ------------------------------------------------------------------------
-    const questions = {
-      narrative: choice("Which narrative statement or topic is the dominant discussion focusing on or reacting to?", narrativeOptions),
-      sentiment: choice("Overall tone:", TAXONOMY.sentiment)
-    };
-
-    // Construct individual stance and relevance questions for every pool narrative
-    pool.forEach(p => {
-      questions[`relevance_${p.id}`] = noul(`Does the discussion meaningfully participate in this narrative: "${p.narrative_text}"?`);
-      questions[`stance_${p.id}`] = choice(`Toward this narrative "${p.narrative_text}":`, TAXONOMY.stance);
-    });
-
-    // Construct individual continuous tone questions for all 8 affect emotions
-    TAXONOMY.affect.forEach(a => {
-      questions[`affect_${a}`] = noul(`Is there a tone of ${a}?`);
-    }); 
-
-    // Fire initial JEV SystemOne API request
-    const jevResponse = await withRetry(() => jevClient.systemOne({ state, questions }));
-    
-    // Extract discrete sentiment tone, confidence score, and calibrated probabilities
-    resultTemplate.result = jevResponse.answers.sentiment?.choice || null;
-    resultTemplate.score = jevResponse.answers.sentiment?.confidence || null;
-    resultTemplate.distribution = jevResponse.answers.sentiment?.probabilities || null;
-    
-    // Extract continuous 0.0 - 1.0 affect emotion scores
-    resultTemplate.affect = TAXONOMY.affect.reduce((acc, a) => ({
-      ...acc, [a]: jevResponse.answers[`affect_${a}`]?.noul || 0
-    }), {});
-
-    const topText = jevResponse.answers.narrative?.choice;
-    const topProb = jevResponse.answers.narrative?.confidence ?? 0;
-
-    // ------------------------------------------------------------------------
-    // PHASE 2: Evaluate Acceptance Threshold (Default >= 0.70)
-    // ------------------------------------------------------------------------
-    if (topProb >= NARRATIVE_ACCEPTANCE_THRESHOLD && topText !== "none_of_these") {
-      const selected = pool.find(p => p.narrative_text === topText);
-      
-      if (selected) {
-        resultTemplate.narrative = {
-          id: selected.id,
-          text: topText,
-          confidence: topProb,
-          source: 'jev',
-          relevance: jevResponse.answers[`relevance_${selected.id}`]?.noul ?? null, 
-          stance: { 
-            label: jevResponse.answers[`stance_${selected.id}`]?.choice ?? null, 
-            probability: jevResponse.answers[`stance_${selected.id}`]?.confidence ?? null 
-          }
-        };
-        // High confidence match accepted: skip LLM fallback entirely!
-        return resultTemplate;
-      }
-    }
-
-    // ------------------------------------------------------------------------
-    // PHASE 3: Fallback to Gemini LLM (Rotated Keys)
-    // ------------------------------------------------------------------------
-    let llmOutput, llmDecision;
-    try {
-      llmOutput = await executeLLMWithRotation(pool, state, cacheRedis);
-    } catch (e) {
-      console.error("🚨 LLM ERROR:", e.message || e);
-      resultTemplate.meta.status = 'llm_failed';
-      return resultTemplate;
-    }
-
-    // Validate LLM output against Zod schema with 1 auto-retry on malformed JSON
-    for (let i = 0; i < 2; i++) {
+    // ----------------------------------------------------------------------
+    // PROACTIVE MULTI-ANGLE DISCOVERY (avoids freezing at 1 umbrella narrative)
+    // ----------------------------------------------------------------------
+    if (
+      NARRATIVE_FALLBACK_ENABLED &&
+      !pool_is_full &&
+      pool.length < MIN_TREND_NARRATIVES &&
+      posts.length >= 6
+    ) {
       try {
-        const rawJson = JSON.parse(llmOutput);
-        llmDecision = LLMFallbackSchema.parse(rawJson);
-        break; 
-      } catch (e) {
-        if (i === 1) {
-          resultTemplate.meta.status = 'invalid_output';
-          return resultTemplate;
+        const balancedAll = orderPostsBalanced(posts);
+        const diverseSample =
+          balancedAll.length <= 28
+            ? balancedAll
+            : [
+                ...balancedAll.slice(0, 14),
+                ...balancedAll.slice(Math.floor(balancedAll.length / 2) - 5, Math.floor(balancedAll.length / 2) + 2),
+                ...balancedAll.slice(-7),
+              ];
+        const discoveryState = buildBatchState(trend_label, diverseSample);
+        llmCalls++;
+        const rawDiscovery = await executeLLMWithRotation(pool, discoveryState, cacheRedis, {
+          forceMultiAngle: true,
+        });
+        const decision = parseLLMFallbackDecision(rawDiscovery);
+        const rawClusters =
+          decision.decision === 'multi' && Array.isArray(decision.clusters)
+            ? decision.clusters
+            : decision.decision === 'new' && decision.newNarrative
+              ? [{ title: decision.title, newNarrative: decision.newNarrative, keywords: decision.keywords }]
+              : [];
+
+        for (const cluster of rawClusters.slice(0, 4)) {
+          const candText = (cluster.newNarrative || cluster.narrative || '').trim();
+          if (candText.length < 12) continue;
+          let targetNar = cluster.narrativeId
+            ? pool.find((p) => String(p.id) === String(cluster.narrativeId))
+            : null;
+          if (!targetNar && !pool_is_full) {
+            targetNar = await persistNewNarrative(trend_label, candText, cacheRedis, db, {
+              title: cluster.title,
+              keywords: cluster.keywords,
+            });
+            if (!pool.some((p) => p.id === targetNar.id)) {
+              pool.push(targetNar);
+              proposedCount++;
+              if (!firstProposedText) firstProposedText = targetNar.narrative_text;
+            }
+          }
+          if (targetNar && Array.isArray(cluster.eventIds)) {
+            if (!clusterHintMap.has(targetNar.id)) clusterHintMap.set(targetNar.id, new Set());
+            const set = clusterHintMap.get(targetNar.id);
+            for (const eid of cluster.eventIds) set.add(String(eid));
+          }
         }
-        llmOutput = await executeLLMWithRotation(pool, state, cacheRedis); 
+        pool_is_full = pool.length >= NARRATIVE_CAP;
+      } catch (discErr) {
+        console.warn(`[SentimentWorker] Multi-angle discovery fallback warning:`, discErr.message);
       }
     }
 
-    // ------------------------------------------------------------------------
-    // PHASE 4: Handle LLM Decision & Dual-Write Persistence
-    // ------------------------------------------------------------------------
-    
-    // Condition A: LLM recognizes an existing narrative that JEV had low confidence on
-    if (llmDecision.decision === 'existing') {
-      const existing = pool.find(p => String(p.id) === String(llmDecision.narrativeId));
-      
-      if (!existing) {
-        resultTemplate.meta.status = 'invalid_output';
-        return resultTemplate; 
-      }
-      
-      resultTemplate.narrative = {
-        id: existing.id,
-        text: existing.narrative_text,
-        confidence: 0.99,
-        source: 'llm',
-        relevance: jevResponse.answers[`relevance_${existing.id}`]?.noul ?? null, 
-        stance: {
-          label: jevResponse.answers[`stance_${existing.id}`]?.choice ?? null, 
-          probability: jevResponse.answers[`stance_${existing.id}`]?.confidence ?? null 
-        }
-      };
-      return resultTemplate;
-    }
+    // ----------------------------------------------------------------------
+    // CONFIGURABLE BATCH SPLITTING & PER-BATCH JEV CLASSIFICATION
+    // ----------------------------------------------------------------------
+    const batches = splitPostsIntoBatches(posts, NARRATIVE_BATCH_SIZE);
+    const batchResults = [];
+    const hasInjectedJevClient = Boolean(options.jevClient);
 
-    // Condition B: LLM proposes a brand-new narrative statement
-    if (llmDecision.decision === 'new') {
-      if (pool_is_full) {
-        resultTemplate.meta.status = 'pool_full'; 
-        return resultTemplate; 
+    for (let batchIdx = 0; batchIdx < batches.length; batchIdx++) {
+      const batchPosts = batches[batchIdx];
+      const batchState = buildBatchState(trend_label, batchPosts);
+      const activePool = selectCandidatePoolForBatch(pool, batchPosts, NARRATIVE_MAX_CANDIDATES);
+
+      const jevResponse = await evaluateBatchWithHybridRouter({
+        batchState,
+        candidatePool: activePool,
+        taxonomy: TAXONOMY,
+        stanceTopK: STANCE_TOP_K,
+        buildJevQuestions,
+        jevClient,
+        withRetry,
+        cacheRedis,
+        hasInjectedJevClient,
+        forceGeminiDecision: Boolean(options.useGeminiDecision),
+      });
+
+      if (jevResponse.usedProvider === 'gemini-decision-1') {
+        geminiDecisionCalls++;
+      } else {
+        jevCalls++;
       }
 
-      // Dual-write: insert into PostgreSQL `trend_narratives` & refresh Redis (7-day TTL)
-      const newNarrative = await persistNewNarrative(
-        trend_label, 
-        llmDecision.newNarrative, 
-        cacheRedis, 
-        db
+      const sentimentResult = jevResponse.answers.sentiment?.choice || null;
+      const sentimentScore = jevResponse.answers.sentiment?.confidence ?? null;
+      const distribution = jevResponse.answers.sentiment?.probabilities || null;
+      const affect = TAXONOMY.affect.reduce(
+        (acc, a) => ({ ...acc, [a]: jevResponse.answers[`affect_${a}`]?.noul || 0 }),
+        {}
       );
 
-      // Construct follow-up questions to score relevance & stance for the new narrative
-      const newQuestions = {
-        relevance_new: noul(`Does the discussion meaningfully participate in this narrative: "${llmDecision.newNarrative}"?`),
-        stance_new: choice(`Toward this narrative "${llmDecision.newNarrative}":`, TAXONOMY.stance)
-      };
+      const topText = jevResponse.answers.narrative?.choice;
+      const topProb = jevResponse.answers.narrative?.confidence ?? 0;
+      const batchStanceChoice = jevResponse.answers.stance?.choice ?? null;
+      const batchStanceProb = jevResponse.answers.stance?.confidence ?? null;
+      const batchNarrativeRel = jevResponse.answers.narrative_relevance?.noul;
 
-      // Second JEV Call evaluating the newly proposed narrative
-      const followUp = await withRetry(() => jevClient.systemOne({ state, questions: newQuestions }));
-      
-      resultTemplate.proposedNarrative = llmDecision.newNarrative; 
-      
-      resultTemplate.narrative = {
-        id: newNarrative.id, // Real PostgreSQL UUID!
-        text: newNarrative.narrative_text,
-        confidence: 0.99,
-        source: 'llm',
-        relevance: followUp.answers.relevance_new?.noul ?? null,
-        stance: {
-          label: followUp.answers.stance_new?.choice ?? null,
-          probability: followUp.answers.stance_new?.confidence ?? null
+      let chosenNarrative = null;
+      let chosenRelevance = null;
+      let chosenStance = { label: null, probability: null };
+      let batchStatus = 'mixed';
+      let matchSource = jevResponse.usedProvider === 'gemini-decision-1' ? 'gemini_decision' : 'jev';
+
+      const candidate =
+        topText && topText !== 'none_of_these'
+          ? activePool.find((p) => p.narrative_text === topText)
+          : null;
+      const candidateRel = candidate
+        ? (batchNarrativeRel ?? jevResponse.answers[`relevance_${candidate.id}`]?.noul ?? 0.65)
+        : 0;
+
+      if (candidate && topProb >= NARRATIVE_MATCH_THRESHOLD && candidateRel >= NARRATIVE_RELEVANCE_THRESHOLD) {
+        chosenNarrative = candidate;
+        chosenRelevance = candidateRel;
+        chosenStance = {
+          label: jevResponse.answers[`stance_${candidate.id}`]?.choice ?? batchStanceChoice,
+          probability: jevResponse.answers[`stance_${candidate.id}`]?.confidence ?? batchStanceProb,
+        };
+        batchStatus = 'matched';
+      } else if (NARRATIVE_FALLBACK_ENABLED && !pool_is_full) {
+        // Unmatched or ambiguous batch: consult LLM fallback (handles existing, single new, or multi clusters)
+        let llmDecision = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            llmCalls++;
+            const rawLlm = await executeLLMWithRotation(pool, batchState, cacheRedis);
+            llmDecision = parseLLMFallbackDecision(rawLlm);
+            break;
+          } catch {
+            // retry once
+          }
         }
-      };
-      return resultTemplate;
+
+        if (llmDecision?.decision === 'existing') {
+          const existing = pool.find((p) => String(p.id) === String(llmDecision.narrativeId));
+          if (existing) {
+            chosenNarrative = existing;
+            chosenRelevance = jevResponse.answers[`relevance_${existing.id}`]?.noul ?? batchNarrativeRel ?? 0.72;
+            chosenStance = {
+              label: jevResponse.answers[`stance_${existing.id}`]?.choice ?? batchStanceChoice,
+              probability: jevResponse.answers[`stance_${existing.id}`]?.confidence ?? batchStanceProb,
+            };
+            batchStatus = 'matched';
+            matchSource = 'llm';
+          }
+        } else if (llmDecision?.decision === 'new' && llmDecision.newNarrative) {
+          const newNar = await persistNewNarrative(trend_label, llmDecision.newNarrative, cacheRedis, db, {
+            title: llmDecision.title,
+            keywords: llmDecision.keywords,
+          });
+          if (!pool.some((p) => p.id === newNar.id)) {
+            pool.push(newNar);
+            proposedCount++;
+          }
+          if (!firstProposedText) firstProposedText = newNar.narrative_text;
+          chosenNarrative = newNar;
+          chosenRelevance = 0.78;
+          chosenStance = {
+            label: llmDecision.stance || batchStanceChoice || 'discussing',
+            probability: batchStanceProb ?? 0.78,
+          };
+          batchStatus = 'proposed';
+          matchSource = 'llm';
+        } else if (llmDecision?.decision === 'multi' && Array.isArray(llmDecision.clusters)) {
+          for (const cluster of llmDecision.clusters.slice(0, 3)) {
+            const cText = (cluster.newNarrative || cluster.narrative || '').trim();
+            if (cText.length < 12) continue;
+            let targetNar = cluster.narrativeId
+              ? pool.find((p) => String(p.id) === String(cluster.narrativeId))
+              : null;
+            if (!targetNar && !pool_is_full) {
+              targetNar = await persistNewNarrative(trend_label, cText, cacheRedis, db, {
+                title: cluster.title,
+                keywords: cluster.keywords,
+              });
+              if (!pool.some((p) => p.id === targetNar.id)) {
+                pool.push(targetNar);
+                proposedCount++;
+              }
+              if (!firstProposedText) firstProposedText = targetNar.narrative_text;
+            }
+            if (targetNar) {
+              if (!chosenNarrative) chosenNarrative = targetNar;
+              if (Array.isArray(cluster.eventIds)) {
+                if (!clusterHintMap.has(targetNar.id)) clusterHintMap.set(targetNar.id, new Set());
+                const set = clusterHintMap.get(targetNar.id);
+                for (const eid of cluster.eventIds) set.add(String(eid));
+              }
+            }
+          }
+          if (chosenNarrative) {
+            chosenRelevance = 0.7;
+            chosenStance = { label: llmDecision.clusters[0]?.stance || 'discussing', probability: 0.75 };
+            batchStatus = 'proposed';
+            matchSource = 'llm';
+          }
+        } else if (candidate) {
+          // Low-confidence top candidate preserved as mixed fallback reference without forcing matched status
+          batchStatus = topText === 'none_of_these' ? 'unmatched' : 'mixed';
+        }
+      }
+
+      batchResults.push({
+        batchIndex: batchIdx,
+        status: batchStatus,
+        source: matchSource,
+        primaryNarrativeId: chosenNarrative?.id || null,
+        primaryNarrativeText: chosenNarrative?.narrative_text || null,
+        confidence: chosenNarrative ? (matchSource === 'llm' ? 0.95 : topProb) : topProb,
+        relevance: chosenRelevance,
+        stance: chosenStance,
+        result: sentimentResult,
+        score: sentimentScore,
+        distribution,
+        affect,
+        eventIds: batchPosts.map((p) => p.postId).filter(Boolean),
+      });
     }
 
-  } catch (error) {
-    // ------------------------------------------------------------------------
-    // FATAL ERROR HANDLING
-    // ------------------------------------------------------------------------
-    console.error("🚨 JEV API ERROR:", error.response?.data || error.message || error);
-    resultTemplate = {
-      category: "sentiment",
+    // ----------------------------------------------------------------------
+    // EVIDENCE-AWARE EVENT-TO-NARRATIVE ASSOCIATIONS & PER-NARRATIVE METRICS
+    // ----------------------------------------------------------------------
+    const batchForEvent = new Map();
+    for (const br of batchResults) {
+      for (const eid of br.eventIds) batchForEvent.set(String(eid), br);
+    }
+
+    const eventAssociations = [];
+    const activeNarratives = pool.slice(0, NARRATIVE_MAX_CANDIDATES);
+
+    let deepPostDecisions = null;
+    if (
+      DECISION_POST_LINKING &&
+      (!hasInjectedJevClient || options.useGeminiDecision) &&
+      activeNarratives.length >= 2 &&
+      posts.length >= 4
+    ) {
+      try {
+        const deepRes = await refinePostsWithGeminiDecisions({
+          trendLabel: trend_label,
+          posts: orderPostsBalanced(posts).slice(0, BATCH_POST_LIMIT),
+          candidatePool: activeNarratives,
+          taxonomy: TAXONOMY,
+          cacheRedis,
+        });
+        if (deepRes?.byPostId) {
+          deepPostDecisions = deepRes.byPostId;
+          spamFilteredCount = deepRes.spamFilteredCount || 0;
+          postRefined = true;
+          geminiDecisionCalls++;
+        }
+      } catch (deepErr) {
+        console.warn(`[SentimentWorker] Deep per-post Gemini Decision skipped (${deepErr.message}); using heuristic linker.`);
+      }
+    }
+
+    for (const post of posts) {
+      if (!post.postId) continue;
+      const pid = String(post.postId);
+      const batchInfo = batchForEvent.get(pid);
+      const deep = deepPostDecisions?.get(pid);
+
+      // Filter off-topic / spam / hashtag-hijacked posts when deep decision verified they don't belong
+      if (deep && !deep.isOnTopic) {
+        continue;
+      }
+
+      let bestNar = null;
+      let bestScore = 0;
+      let usedDeepNar = false;
+
+      if (deep?.narrativeId) {
+        const deepMatchedNar = activeNarratives.find((n) => String(n.id) === String(deep.narrativeId));
+        if (deepMatchedNar && deep.narrativeConfidence >= 0.35) {
+          bestNar = deepMatchedNar;
+          bestScore = Math.max(deep.onTopicProb || 0.5, deep.narrativeConfidence);
+          usedDeepNar = true;
+        }
+      }
+
+      if (!bestNar) {
+        for (const nar of activeNarratives) {
+          const hintSet = clusterHintMap.get(nar.id);
+          let relScore = scoreEventToNarrative(post, nar, hintSet);
+          if (batchInfo?.primaryNarrativeId === nar.id) {
+            relScore = Math.max(relScore, 0.56);
+          }
+          if (relScore > bestScore) {
+            bestScore = relScore;
+            bestNar = nar;
+          }
+        }
+      }
+
+      // Preserve incidental/noisy events at trend level only; associate when meaningfully linked
+      if (bestNar && bestScore >= 0.35) {
+        eventAssociations.push({
+          postId: pid,
+          narrativeId: bestNar.id,
+          relevance: Number(bestScore.toFixed(3)),
+          sentimentLabel: batchInfo?.result || 'mixed',
+          stance: deep?.stance || batchInfo?.stance?.label || 'discussing',
+          isEstimate: !usedDeepNar,
+        });
+      }
+    }
+
+    // Build per-narrative sentiment & affect rollups from their assigned batches + events
+    const narrativeSummaries = [];
+    for (const nar of activeNarratives) {
+      const assignedBatches = batchResults.filter((b) => b.primaryNarrativeId === nar.id);
+      const linkedEvents = eventAssociations.filter((a) => a.narrativeId === nar.id);
+      if (assignedBatches.length === 0 && linkedEvents.length === 0 && activeNarratives.length > 1) {
+        continue;
+      }
+
+      const relevantBatches =
+        assignedBatches.length > 0
+          ? assignedBatches
+          : batchResults.filter((b) =>
+              b.eventIds.some((eid) => linkedEvents.some((le) => le.postId === eid))
+            );
+      const sourceBatches = relevantBatches.length > 0 ? relevantBatches : batchResults;
+
+      const narAffect = averageObjects(
+        sourceBatches.map((b) => b.affect).filter(Boolean),
+        TAXONOMY.affect
+      );
+      const narDist = averageObjects(
+        sourceBatches.map((b) => b.distribution).filter(Boolean),
+        Object.keys(TAXONOMY.sentiment)
+      );
+      const narResult = dominantSentimentFromDist(narDist, sourceBatches[0]?.result);
+      const leadBatch = assignedBatches[0] || sourceBatches[0];
+
+      narrativeSummaries.push({
+        id: nar.id,
+        title: deriveNarrativeTitle(nar.narrative_text, nar.title),
+        description: nar.narrative_text,
+        keywords: Array.isArray(nar.keywords) ? nar.keywords : [],
+        batchVolume: assignedBatches.reduce((s, b) => s + b.eventIds.length, 0),
+        relevantEventCount: linkedEvents.length,
+        eventIds: linkedEvents.map((le) => le.postId),
+        sentimentResult: narResult,
+        stance: leadBatch?.stance?.label || 'discussing',
+        affect: narAffect,
+        distribution: narDist,
+      });
+    }
+
+    // Aggregate collection-level affect, distribution, and primary narrative
+    const aggAffect = averageObjects(batchResults.map((b) => b.affect).filter(Boolean), TAXONOMY.affect);
+    const aggDist = averageObjects(batchResults.map((b) => b.distribution).filter(Boolean), Object.keys(TAXONOMY.sentiment));
+    const scoreVals = batchResults.map((b) => b.score).filter((s) => typeof s === 'number');
+    const avgScore =
+      scoreVals.length > 0
+        ? Number((scoreVals.reduce((a, b) => a + b, 0) / scoreVals.length).toFixed(3))
+        : null;
+    const primaryBatch =
+      batchResults.find((b) => b.primaryNarrativeId) || batchResults[0] || null;
+    const primarySummary =
+      narrativeSummaries.sort((a, b) => b.relevantEventCount - a.relevantEventCount)[0] || null;
+
+    const leadNarrative = primaryBatch?.primaryNarrativeId
+      ? {
+          id: primaryBatch.primaryNarrativeId,
+          text: primaryBatch.primaryNarrativeText,
+          confidence: primaryBatch.confidence,
+          source: primaryBatch.source,
+          relevance: primaryBatch.relevance,
+          stance: primaryBatch.stance,
+        }
+      : primarySummary
+        ? {
+            id: primarySummary.id,
+            text: primarySummary.description,
+            confidence: avgScore ?? 0.75,
+            source: 'jev',
+            relevance: 0.7,
+            stance: { label: primarySummary.stance, probability: avgScore ?? 0.75 },
+          }
+        : null;
+
+    const resultPayload = {
+      category: 'sentiment',
       trend_label,
-      result: null, 
-      score: null, 
-      distribution: null, 
-      affect: null,
-      narrative: null, 
-      proposedNarrative: null,
-      meta: { status: 'jev_failed', model: 'jev-1.13.0', relevanceIsEstimate: true, reprocessed: false }
+      result: dominantSentimentFromDist(aggDist, primaryBatch?.result),
+      score: avgScore,
+      distribution: aggDist,
+      affect: aggAffect,
+      narrative: leadNarrative,
+      proposedNarrative: firstProposedText,
+      batches: batchResults,
+      narratives: narrativeSummaries,
+      eventAssociations,
+      meta: {
+        status: 'ok',
+        model:
+          geminiDecisionCalls > 0 && jevCalls === 0
+            ? 'gemini-decision-1'
+            : geminiDecisionCalls > 0 && jevCalls > 0
+              ? 'hybrid(gemini-decision-1+jev-1.13.0)'
+              : 'jev-1.13.0',
+        relevanceIsEstimate: !postRefined,
+        postRefined,
+        spamFiltered: spamFilteredCount,
+        reprocessed: false,
+        cacheHit: false,
+        collectionId,
+        batchCount: batchResults.length,
+        batchSize: NARRATIVE_BATCH_SIZE,
+        jevCalls,
+        geminiDecisionCalls,
+        llmCalls,
+        matchedBatches: batchResults.filter((b) => b.status === 'matched').length,
+        mixedBatches: batchResults.filter((b) => b.status === 'mixed' || b.status === 'unmatched').length,
+        proposedNarratives: proposedCount,
+        latencyMs: Date.now() - startedAtMs,
+      },
     };
-    return resultTemplate;
+
+    if (sentimentCacheKey && posts.length >= 6 && narrativeSummaries.length > 0 && typeof cacheRedis?.set === 'function') {
+      try {
+        const finalPoolSig = (pool || [])
+          .map((p) => String(p.id || ''))
+          .filter(Boolean)
+          .sort()
+          .join(',');
+        await cacheRedis.set(
+          sentimentCacheKey,
+          JSON.stringify({
+            savedAt: Date.now(),
+            poolSig: finalPoolSig,
+            postIds: selectedIds,
+            resultPayload,
+          }),
+          'EX',
+          SENTIMENT_CACHE_TTL_S
+        );
+      } catch (cacheWriteErr) {
+        console.warn(`[SentimentWorker] Sentiment cache write warning:`, cacheWriteErr.message);
+      }
+    }
+
+    return resultPayload;
+  } catch (error) {
+    console.error('🚨 JEV API ERROR:', error.response?.data || error.message || error);
+    return {
+      category: 'sentiment',
+      trend_label,
+      result: null,
+      score: null,
+      distribution: null,
+      affect: null,
+      narrative: null,
+      proposedNarrative: null,
+      batches: [],
+      narratives: [],
+      eventAssociations: [],
+      meta: {
+        status: 'jev_failed',
+        model: 'jev-1.13.0',
+        relevanceIsEstimate: true,
+        reprocessed: false,
+        collectionId,
+        jevCalls,
+        geminiDecisionCalls,
+        llmCalls,
+        latencyMs: Date.now() - startedAtMs,
+      },
+    };
   }
 }
 

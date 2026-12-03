@@ -3,18 +3,27 @@
 import { useEffect, useRef, useState } from "react";
 import { seriesFor, RANGES, C, volOf, fmt } from "@/lib/data";
 
-export function TrendChart({ topic, range, region, forecast }: { topic: any; range: string; region: string; forecast: boolean }) {
+export function TrendChart({
+  topic,
+  range,
+  region,
+  forecast,
+}: {
+  topic: any;
+  range: string;
+  region: string;
+  forecast: boolean;
+}) {
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ x: number; y: number; html: string } | null>(null);
   const [animKey, setAnimKey] = useState(0);
+  const [focusedPlatform, setFocusedPlatform] = useState<string | null>(null);
 
-  // Trigger animation on topic, range, region, or forecast changes
   useEffect(() => {
     setAnimKey((k) => k + 1);
-  }, [topic?.id, range, region, forecast]);
+  }, [topic?.id, range, region, forecast, focusedPlatform]);
 
-  // Trigger animation when entering viewport or when slide becomes active in presentation mode
   useEffect(() => {
     const obs = new IntersectionObserver(
       ([e]) => {
@@ -49,35 +58,41 @@ export function TrendChart({ topic, range, region, forecast }: { topic: any; ran
     svg.innerHTML = "";
 
     const R = RANGES.find((r) => r.id === range)!;
-    const n = R.n,
-      fc = 6,
-      total = forecast ? n + fc : n;
-    const d = seriesFor(topic, range, region);
-    const L = 36,
-      T = 10,
-      W = 1000 - L - 10,
-      H = 270 - T - 20;
+    const realSeries = topic?.seriesByPlatform;
+    const hasRealSeries = realSeries && Array.isArray(realSeries.labels) && realSeries.labels.length >= 2;
+    const n = hasRealSeries ? realSeries.labels.length : R.n;
+    const fc = 6;
+    const total = forecast ? n + fc : n;
 
-    const out = [];
-    for (let i = 0; i < R.n; i++) {
-      if (range === "6H")
-        out.push(
-          `${String(10 + Math.floor(i / 4)).padStart(2, "0")}:${String(
-            (i % 4) * 15
-          ).padStart(2, "0")}`
-        );
-      else if (range === "1D") out.push(`${String(i).padStart(2, "0")}:00`);
-      else if (range === "7D") out.push(`Sep ${9 + Math.floor(i / 4)}`);
-      else
-        out.push(
-          `Aug ${18 + i}`.replace(
-            /Aug (3[2-9]|4[0-7])/,
-            (m, d) => "Sep " + (Number(d) - 31)
-          )
-        );
+    // Generous vertical space so diamond markers (y=245) and date axis labels (y=282) sit cleanly clear of zero line (y=230)
+    const L = 40;
+    const T = 16;
+    const W = 1000 - L - 16;
+    const H = 214;
+    const ZERO_Y = T + H; // 230
+
+    const out: string[] = [];
+    if (hasRealSeries) {
+      out.push(...realSeries.labels);
+    } else {
+      for (let i = 0; i < R.n; i++) {
+        if (range === "6H") {
+          out.push(
+            `${String(10 + Math.floor(i / 4)).padStart(2, "0")}:${String((i % 4) * 15).padStart(2, "0")}`
+          );
+        } else if (range === "1D") {
+          out.push(`${String(i).padStart(2, "0")}:00`);
+        } else if (range === "7D") {
+          out.push(`Sep ${9 + Math.floor(i / 4)}`);
+        } else {
+          out.push(
+            `Aug ${18 + i}`.replace(/Aug (3[2-9]|4[0-7])/, (m, d) => "Sep " + (Number(d) - 31))
+          );
+        }
+      }
     }
     const labels = out;
-    const x = (i: number) => L + (i / (total - 1)) * W;
+    const x = (i: number) => L + (i / Math.max(1, total - 1)) * W;
     const y = (v: number) => T + H - (v / 100) * H;
 
     const el = (t: string, a: any = {}) => {
@@ -86,11 +101,9 @@ export function TrendChart({ topic, range, region, forecast }: { topic: any; ran
       return e;
     };
 
-    // Defs for gradients
     const defs = el("defs");
     svg.appendChild(defs);
 
-    // Area Gradient for main curve
     const areaGrad = el("linearGradient", {
       id: "area-grad-main",
       x1: "0",
@@ -98,21 +111,80 @@ export function TrendChart({ topic, range, region, forecast }: { topic: any; ran
       x2: "0",
       y2: "1",
     });
-    const stop1 = el("stop", {
-      offset: "0%",
-      "stop-color": "#1a73e8",
-      "stop-opacity": "0.14",
-    });
-    const stop2 = el("stop", {
-      offset: "100%",
-      "stop-color": "#1a73e8",
-      "stop-opacity": "0.0",
-    });
-    areaGrad.appendChild(stop1);
-    areaGrad.appendChild(stop2);
+    areaGrad.appendChild(el("stop", { offset: "0%", "stop-color": "#1a73e8", "stop-opacity": "0.13" }));
+    areaGrad.appendChild(el("stop", { offset: "100%", "stop-color": "#1a73e8", "stop-opacity": "0.0" }));
     defs.appendChild(areaGrad);
 
-    // Horizontal Grids
+    const platforms: Array<{ id: string; c: string; slug: string }> = [
+      { id: "X (Twitter)", c: "#0f1419", slug: "X" },
+      { id: "Reddit", c: "#FF4500", slug: "Reddit" },
+      { id: "Telegram", c: "#24A1DE", slug: "Telegram" },
+    ];
+
+    const seriesData: Array<Array<number | null>> = platforms.map((p) => {
+      if (hasRealSeries && Array.isArray(realSeries[p.slug])) {
+        const hist: Array<number | null> = realSeries[p.slug];
+        const lastNonNull = [...hist].reverse().find((v): v is number => v !== null) ?? 0;
+        const tail: number[] = Array.isArray(realSeries.forecastTail?.[p.slug])
+          ? realSeries.forecastTail[p.slug]
+          : new Array(6).fill(lastNonNull);
+        return [...hist, ...tail];
+      }
+      return seriesFor(topic, range, region, p.slug);
+    });
+
+    const totalHist: Array<number | null> = hasRealSeries && Array.isArray(realSeries.total)
+      ? realSeries.total
+      : seriesData[0].slice(0, n);
+
+    // Highlight missing / un-collected ranges (consecutive null buckets) clearly instead of plotting 0
+    let missingRunStart: number | null = null;
+    for (let i = 0; i <= n; i++) {
+      const isMissing = i < n && totalHist[i] === null;
+      if (isMissing && missingRunStart === null) {
+        missingRunStart = i;
+      } else if (!isMissing && missingRunStart !== null) {
+        const runEnd = Math.min(n - 1, i);
+        const rx = x(missingRunStart);
+        const rw = Math.max(8, x(runEnd) - rx);
+        svg.appendChild(
+          el("rect", {
+            x: String(rx),
+            y: String(T),
+            width: String(rw),
+            height: String(H),
+            fill: "#f8fafc",
+            opacity: "0.9",
+          })
+        );
+        svg.appendChild(
+          el("line", {
+            x1: String(rx),
+            x2: String(rx + rw),
+            y1: String(ZERO_Y),
+            y2: String(ZERO_Y),
+            stroke: "#cbd5e1",
+            "stroke-width": "1.5",
+            "stroke-dasharray": "4 4",
+          })
+        );
+        if (rw >= 72) {
+          const missTxt = el("text", {
+            x: String(rx + rw / 2),
+            y: String(T + H / 2),
+            "text-anchor": "middle",
+            "font-size": "10.5",
+            fill: "#64748b",
+            "font-weight": "600",
+          });
+          missTxt.textContent = "No sample collected";
+          svg.appendChild(missTxt);
+        }
+        missingRunStart = null;
+      }
+    }
+
+    // Horizontal gridlines
     [0, 50, 100].forEach((g) => {
       svg.appendChild(
         el("line", {
@@ -120,8 +192,8 @@ export function TrendChart({ topic, range, region, forecast }: { topic: any; ran
           x2: L + W,
           y1: y(g),
           y2: y(g),
-          stroke: "#f1f3f4",
-          "stroke-width": 1.5,
+          stroke: g === 0 ? "#e2e8f0" : "#f1f5f9",
+          "stroke-width": g === 0 ? 1.5 : 1.25,
         })
       );
       const tx = el("text", {
@@ -129,32 +201,32 @@ export function TrendChart({ topic, range, region, forecast }: { topic: any; ran
         y: y(g) + 4,
         "text-anchor": "end",
         "font-size": 11,
-        fill: "#98a1a9",
-        "font-family": "Google Sans",
+        fill: "#64748b",
+        "font-weight": "500",
       });
       tx.textContent = String(g);
       svg.appendChild(tx);
     });
 
-    // Vertical Grids
-    const step = Math.ceil(n / 7);
+    // Vertical grids + axis labels placed cleanly clear below ZERO_Y and markers
+    const step = Math.max(1, Math.ceil(n / 7));
     for (let i = 0; i < n; i += step) {
       svg.appendChild(
         el("line", {
           x1: x(i),
           x2: x(i),
           y1: T,
-          y2: T + H,
-          stroke: "#f1f3f4",
-          "stroke-width": 1.5,
+          y2: ZERO_Y,
+          stroke: "#f1f5f9",
+          "stroke-width": 1.25,
         })
       );
       const tx = el("text", {
         x: x(i),
-        y: 270 - 12,
+        y: 282,
         "text-anchor": "middle",
         "font-size": 11,
-        fill: "#98a1a9",
+        fill: "#64748b",
         "font-weight": "500",
       });
       tx.textContent = labels[i];
@@ -166,107 +238,117 @@ export function TrendChart({ topic, range, region, forecast }: { topic: any; ran
         el("rect", {
           x: x(n - 1),
           y: T,
-          width: W - (x(n - 1) - L),
+          width: L + W - x(n - 1),
           height: H,
-          fill: "#f8f9fa",
+          fill: "#f8fafc",
           rx: 4,
         })
       );
       const ft = el("text", {
         x: x(n - 1) + 10,
-        y: T + 14,
+        y: T + 15,
         "font-size": 10,
-        fill: "#98a1a9",
-        "font-weight": "bold",
-        "text-transform": "uppercase",
-        "letter-spacing": "1px",
+        fill: "#64748b",
+        "font-weight": "700",
+        "letter-spacing": "0.08em",
       });
-      ft.textContent = "forecast model";
+      ft.textContent = "FORECAST MODEL";
       svg.appendChild(ft);
     }
 
-    const platforms = [
-      { id: "X (Twitter)", c: "#0f1419", slug: "X" },
-      { id: "Reddit", c: "#FF4500", slug: "Reddit" },
-      { id: "Telegram", c: "#24A1DE", slug: "Telegram" },
-    ];
-    const seriesData = platforms.map((p) =>
-      seriesFor(topic, range, region, p.slug)
-    );
+    // Primary area gradient fill across contiguous non-null points
+    const pPrimary = focusedPlatform
+      ? seriesData[platforms.findIndex((pl) => pl.slug === focusedPlatform)] || totalHist
+      : seriesData[0];
 
-    // Area path under primary curve (seriesData[0])
-    const p0Data = seriesData[0];
-    const areaD =
-      `M ${x(0)} ${T + H} ` +
-      p0Data
-        .slice(0, n)
-        .map((v, i) => `L ${x(i)} ${y(v)}`)
-        .join(" ") +
-      ` L ${x(n - 1)} ${T + H} Z`;
-    const areaEl = el("path", {
-      d: areaD,
-      fill: "url(#area-grad-main)",
-      opacity: "0",
-      style: "transition: opacity 1.2s ease 0.3s; pointer-events: none;",
-    });
-    svg.appendChild(areaEl);
+    const areaEls: SVGPathElement[] = [];
+    let areaRun: Array<{ i: number; v: number }> = [];
+    const flushArea = () => {
+      if (areaRun.length >= 2) {
+        const dStr =
+          `M ${x(areaRun[0].i)} ${ZERO_Y} ` +
+          areaRun.map((pt) => `L ${x(pt.i)} ${y(pt.v)}`).join(" ") +
+          ` L ${x(areaRun[areaRun.length - 1].i)} ${ZERO_Y} Z`;
+        const aEl = el("path", {
+          d: dStr,
+          fill: "url(#area-grad-main)",
+          opacity: "0",
+          style: "transition: opacity 1s ease 0.25s; pointer-events: none;",
+        }) as SVGPathElement;
+        svg.appendChild(aEl);
+        areaEls.push(aEl);
+      }
+      areaRun = [];
+    };
+    for (let i = 0; i < n; i++) {
+      const val = pPrimary[i];
+      if (val !== null && val !== undefined) {
+        areaRun.push({ i, v: val });
+      } else {
+        flushArea();
+      }
+    }
+    flushArea();
 
-    // Render platform curves with draw-in animation
+    // Render platform curves with clean breaks over null gaps
     platforms.forEach((p, pIdx) => {
       const pData = seriesData[pIdx];
+      const isDimmed = focusedPlatform !== null && focusedPlatform !== p.slug;
+      const strokeW = focusedPlatform === p.slug ? 3.5 : 2.75;
 
-      // Historical Path using <path> for reliable getTotalLength & SVG draw animation
-      const histD = pData
-        .slice(0, n)
-        .map((v, i) => `${i === 0 ? "M" : "L"} ${x(i)} ${y(v)}`)
-        .join(" ");
-      const pathEl = el("path", {
-        d: histD,
-        fill: "none",
-        stroke: p.c,
-        "stroke-width": 3,
-        "stroke-linejoin": "round",
-        "stroke-linecap": "round",
-      }) as SVGPathElement;
-      svg.appendChild(pathEl);
+      let dParts: string[] = [];
+      let inSegment = false;
+      for (let i = 0; i < n; i++) {
+        const val = pData[i];
+        if (val !== null && val !== undefined) {
+          dParts.push(`${inSegment ? "L" : "M"} ${x(i)} ${y(val)}`);
+          inSegment = true;
+        } else {
+          inSegment = false;
+        }
+      }
+      if (dParts.length > 0) {
+        const pathEl = el("path", {
+          d: dParts.join(" "),
+          fill: "none",
+          stroke: p.c,
+          "stroke-width": strokeW,
+          "stroke-linejoin": "round",
+          "stroke-linecap": "round",
+          opacity: isDimmed ? "0.22" : "1",
+          style: "transition: opacity 0.2s ease;",
+        }) as SVGPathElement;
+        svg.appendChild(pathEl);
 
-      const pathLength = pathEl.getTotalLength
-        ? Math.ceil(pathEl.getTotalLength()) + 50
-        : 1400;
-      pathEl.style.strokeDasharray = `${pathLength}`;
-      pathEl.style.strokeDashoffset = `${pathLength}`;
+        const pathLength = pathEl.getTotalLength ? Math.ceil(pathEl.getTotalLength()) + 50 : 1400;
+        pathEl.style.strokeDasharray = `${pathLength}`;
+        pathEl.style.strokeDashoffset = `${pathLength}`;
+        requestAnimationFrame(() => {
+          pathEl.style.transition = `stroke-dashoffset 1.2s cubic-bezier(0.16, 1, 0.3, 1) ${pIdx * 0.14}s, opacity 0.2s ease`;
+          pathEl.style.strokeDashoffset = "0";
+        });
+      }
 
-      // Staggered line draw transition
-      requestAnimationFrame(() => {
-        pathEl.style.transition = `stroke-dashoffset 1.4s cubic-bezier(0.16, 1, 0.3, 1) ${
-          pIdx * 0.16
-        }s`;
-        pathEl.style.strokeDashoffset = "0";
-      });
-
-      // Forecast section
       if (forecast) {
-        const fD = pData
-          .slice(n - 1, n + fc)
-          .map((v, i) => `${i === 0 ? "M" : "L"} ${x(n - 1 + i)} ${y(v)}`)
-          .join(" ");
+        const lastHistVal = pData[n - 1] ?? 0;
+        const tailSlice = [lastHistVal, ...pData.slice(n, n + fc).map((v) => v ?? lastHistVal)];
+        const fD = tailSlice.map((v, i) => `${i === 0 ? "M" : "L"} ${x(n - 1 + i)} ${y(v)}`).join(" ");
         const forecastPath = el("path", {
           d: fD,
           fill: "none",
           stroke: p.c,
-          "stroke-width": 2.5,
-          "stroke-dasharray": "6 6",
+          "stroke-width": 2.25,
+          "stroke-dasharray": "5 5",
           opacity: "0",
           "stroke-linecap": "round",
-          style: `transition: opacity 0.8s ease ${1.0 + pIdx * 0.12}s;`,
+          style: `transition: opacity 0.7s ease ${0.9 + pIdx * 0.1}s;`,
         });
         svg.appendChild(forecastPath);
 
-        const band = pData.slice(n - 1, n + fc);
-        const up = band
+        const up = tailSlice
           .map((v, i) => `${i === 0 ? "M" : "L"} ${x(n - 1 + i)} ${y(Math.min(100, v + i * 1.8))}`)
           .join(" ");
-        const dn = band
+        const dn = tailSlice
           .map((v, i) => `L ${x(n - 1 + i)} ${y(Math.max(0, v - i * 1.8))}`)
           .reverse()
           .join(" ");
@@ -274,91 +356,96 @@ export function TrendChart({ topic, range, region, forecast }: { topic: any; ran
           d: `${up} ${dn} Z`,
           fill: p.c,
           opacity: "0",
-          style: `transition: opacity 0.8s ease ${1.0 + pIdx * 0.12}s;`,
+          style: `transition: opacity 0.7s ease ${0.9 + pIdx * 0.1}s;`,
         });
         svg.appendChild(forecastPolygon);
 
         requestAnimationFrame(() => {
-          forecastPath.style.opacity = "0.65";
-          forecastPolygon.style.opacity = "0.06";
+          forecastPath.style.opacity = isDimmed ? "0.18" : "0.65";
+          forecastPolygon.style.opacity = isDimmed ? "0.02" : "0.06";
         });
       }
     });
 
-    // Fade in area gradient
     requestAnimationFrame(() => {
-      areaEl.style.opacity = "1";
+      areaEls.forEach((a) => {
+        a.style.opacity = "1";
+      });
     });
 
-    // Real-time leading edge pulse beacon on primary trend
-    const lastX = x(n - 1);
-    const lastY = y(p0Data[n - 1]);
-    const beaconRing = el("circle", {
-      cx: String(lastX),
-      cy: String(lastY),
-      r: "9",
-      fill: "none",
-      stroke: "#1a73e8",
-      "stroke-width": "1.5",
-      opacity: "0",
-      class: "pulse-beacon",
-      style: "transition: opacity 0.5s ease 1.1s; pointer-events: none;",
-    });
-    const beaconDot = el("circle", {
-      cx: String(lastX),
-      cy: String(lastY),
-      r: "4.5",
-      fill: "#1a73e8",
-      stroke: "#ffffff",
-      "stroke-width": "1.5",
-      opacity: "0",
-      style: "transition: opacity 0.5s ease 1.1s; pointer-events: none;",
-    });
-    svg.appendChild(beaconRing);
-    svg.appendChild(beaconDot);
+    // Pulse beacon on the latest valid primary point
+    let lastValidIdx = n - 1;
+    while (lastValidIdx >= 0 && (pPrimary[lastValidIdx] === null || pPrimary[lastValidIdx] === undefined)) {
+      lastValidIdx--;
+    }
+    if (lastValidIdx >= 0) {
+      const lastX = x(lastValidIdx);
+      const lastY = y(pPrimary[lastValidIdx] as number);
+      const beaconRing = el("circle", {
+        cx: String(lastX),
+        cy: String(lastY),
+        r: "8.5",
+        fill: "none",
+        stroke: "#1a73e8",
+        "stroke-width": "1.5",
+        opacity: "0",
+        class: "pulse-beacon",
+        style: "transition: opacity 0.5s ease 1s; pointer-events: none;",
+      });
+      const beaconDot = el("circle", {
+        cx: String(lastX),
+        cy: String(lastY),
+        r: "4.2",
+        fill: "#1a73e8",
+        stroke: "#ffffff",
+        "stroke-width": "1.5",
+        opacity: "0",
+        style: "transition: opacity 0.5s ease 1s; pointer-events: none;",
+      });
+      svg.appendChild(beaconRing);
+      svg.appendChild(beaconDot);
+      requestAnimationFrame(() => {
+        beaconRing.style.opacity = "0.6";
+        beaconDot.style.opacity = "1";
+      });
+    }
 
-    requestAnimationFrame(() => {
-      beaconRing.style.opacity = "0.6";
-      beaconDot.style.opacity = "1";
-    });
-
-    // Timeline Event Spikes (diamonds) with elastic pop-in animation
-    topic.events.forEach((e: any, eIdx: number) => {
-      const i = Math.round(e.at * (n - 1));
+    // Timeline Spike Markers cleanly tucked between baseline (230) and axis labels (282)
+    (topic.events || []).forEach((e: any, eIdx: number) => {
+      const i = Math.max(0, Math.min(n - 1, Math.round(e.at * (n - 1))));
       const mX = x(i);
-      const mY = T + H + 14;
+      const mY = ZERO_Y + 17; // 247 (well above y=282 labels)
       const m = el("polygon", {
-        points: `${mX},${T + H + 6} ${mX + 6},${mY} ${mX},${T + H + 22} ${mX - 6},${mY}`,
+        points: `${mX},${ZERO_Y + 10} ${mX + 6},${mY} ${mX},${ZERO_Y + 24} ${mX - 6},${mY}`,
         fill: C.blue,
         opacity: "0",
         class: "node cursor-pointer",
         style: `transform-origin: ${mX}px ${mY}px; transform: scale(0); transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) ${
-          0.8 + eIdx * 0.15
-        }s, opacity 0.3s ease ${0.8 + eIdx * 0.15}s;`,
+          0.7 + eIdx * 0.14
+        }s, opacity 0.3s ease ${0.7 + eIdx * 0.14}s;`,
       });
       m.addEventListener("mouseenter", (ev: any) => {
         const host = svg.parentElement!.getBoundingClientRect();
         setTip({
           x: ev.clientX - host.left,
           y: ev.clientY - host.top,
-          html: `<p class="font-bold text-gray-900 mb-1">${e.t}</p><p class="text-gray-500">${labels[i]} · <span class="text-blue-600 font-medium">${e.v}</span></p>`,
+          html: `<p class="font-bold text-gray-900 mb-1">${e.t}</p><p class="text-gray-600">${labels[i]} · <span class="text-[#1a73e8] font-semibold">${e.v}</span></p>`,
         });
       });
       m.addEventListener("mouseleave", () => setTip(null));
       svg.appendChild(m);
-
       requestAnimationFrame(() => {
-        m.style.opacity = "0.9";
+        m.style.opacity = "0.95";
         m.style.transform = "scale(1)";
       });
     });
 
-    // Crosshair and Hover elements
+    // Crosshair + hover readout
     const hv = el("line", {
       x1: "0",
       x2: "0",
       y1: String(T),
-      y2: String(T + H),
+      y2: String(ZERO_Y),
       stroke: "#cbd5e1",
       "stroke-width": "1.5",
       "stroke-dasharray": "4 4",
@@ -401,21 +488,32 @@ export function TrendChart({ topic, range, region, forecast }: { topic: any; ran
       hv.setAttribute("opacity", "1");
 
       let tooltipRows = "";
-      platforms.forEach((p, pIdx) => {
-        const val = seriesData[pIdx][i];
-        dots[pIdx].setAttribute("cx", String(x(i)));
-        dots[pIdx].setAttribute("cy", String(y(val)));
-        dots[pIdx].setAttribute("opacity", "1");
-        tooltipRows += `<div class="flex justify-between items-center gap-4 mt-1.5 text-[11px]"><span class="flex items-center gap-1.5 text-gray-600"><span class="w-1.5 h-1.5 rounded-full" style="background:${p.c}"></span> ${p.id}</span><span class="font-bold text-gray-900">${Math.round(val)}</span></div>`;
-      });
+      const isBucketMissing = i < n && totalHist[i] === null;
+
+      if (isBucketMissing) {
+        dots.forEach((d) => d.setAttribute("opacity", "0"));
+        tooltipRows = `<p class="text-[11px] text-gray-500 mt-1">No data collected in this window</p>`;
+      } else {
+        platforms.forEach((p, pIdx) => {
+          const val = seriesData[pIdx][i];
+          if (val !== null && val !== undefined) {
+            dots[pIdx].setAttribute("cx", String(x(i)));
+            dots[pIdx].setAttribute("cy", String(y(val)));
+            dots[pIdx].setAttribute("opacity", "1");
+          } else {
+            dots[pIdx].setAttribute("opacity", "0");
+          }
+          tooltipRows += `<div class="flex justify-between items-center gap-4 mt-1.5 text-[11px]"><span class="flex items-center gap-1.5 text-gray-600"><span class="w-1.5 h-1.5 rounded-full" style="background:${p.c}"></span> ${p.id}</span><span class="font-bold text-gray-900 tnum">${val !== null && val !== undefined ? Math.round(val) : "—"}</span></div>`;
+        });
+      }
 
       const lbl = i < n ? labels[i] : `+${i - n + 1} ${R.step} ahead`;
       const host = svg.parentElement!.getBoundingClientRect();
       setTip({
         x: ev.clientX - host.left,
         y: ev.clientY - host.top,
-        html: `<p class="font-bold text-gray-500 mb-2 border-b border-gray-100 pb-1.5">${lbl}${
-          i >= n ? ' <span class="text-blue-600 font-normal ml-1">· Predicted</span>' : ""
+        html: `<p class="font-bold text-gray-700 mb-1.5 border-b border-gray-100 pb-1.5">${lbl}${
+          i >= n ? ' <span class="text-[#1a73e8] font-medium ml-1">· Predicted</span>' : ""
         }</p>${tooltipRows}`,
       });
     });
@@ -425,58 +523,156 @@ export function TrendChart({ topic, range, region, forecast }: { topic: any; ran
       dots.forEach((d) => d.setAttribute("opacity", "0"));
       setTip(null);
     });
-  }, [topic, range, region, forecast, animKey]);
+  }, [topic, range, region, forecast, animKey, focusedPlatform]);
 
+  const realSeries = topic?.seriesByPlatform;
+  const hasRealSeries = realSeries && Array.isArray(realSeries.total) && realSeries.total.length >= 2;
+  const R = RANGES.find((r) => r.id === range)!;
+  const realN = hasRealSeries ? realSeries.total.length : R.n;
+  const rawHist = hasRealSeries ? realSeries.total : seriesFor(topic, range, region);
+  const cleanHist = rawHist.filter((v: number | null): v is number => v !== null);
+  const d = hasRealSeries
+    ? [
+        ...cleanHist,
+        ...(realSeries.forecastTail?.total ||
+          new Array(6).fill(cleanHist[cleanHist.length - 1] ?? 0)),
+      ]
+    : seriesFor(topic, range, region);
 
-  const d = seriesFor(topic, range, region);
-  const R = RANGES.find(r => r.id === range)!;
-  
-  const peakSpark = d.slice(R.n-6, R.n+6).map((v, i, arr) => {
-    const min = Math.min(...arr), max = Math.max(...arr), h = 11;
-    return `${(i / (arr.length - 1) * 18).toFixed(1)},${(h - ((v - min) / (max - min || 1)) * h).toFixed(1)}`;
-  }).join(' ');
+  const peakSlice = d.slice(Math.max(0, cleanHist.length - 6), cleanHist.length + 6);
+  const peakSpark = peakSlice
+    .map((v: number, i: number, arr: number[]) => {
+      const min = Math.min(...arr),
+        max = Math.max(...arr),
+        h = 11;
+      return `${((i / Math.max(1, arr.length - 1)) * 18).toFixed(1)},${(h - ((v - min) / (max - min || 1)) * h).toFixed(1)}`;
+    })
+    .join(" ");
 
-  const volSpark = d.slice(0, R.n).map((v, i, arr) => {
-    const min = Math.min(...arr), max = Math.max(...arr), h = 11;
-    return `${(i / (arr.length - 1) * 18).toFixed(1)},${(h - ((v - min) / (max - min || 1)) * h).toFixed(1)}`;
-  }).join(' ');
+  const volSlice = cleanHist.length >= 2 ? cleanHist : [0, 0];
+  const volSpark = volSlice
+    .map((v: number, i: number, arr: number[]) => {
+      const min = Math.min(...arr),
+        max = Math.max(...arr),
+        h = 11;
+      return `${((i / Math.max(1, arr.length - 1)) * 18).toFixed(1)},${(h - ((v - min) / (max - min || 1)) * h).toFixed(1)}`;
+    })
+    .join(" ");
 
-  const forecastPeakIndex = Math.round(Math.max(...d.slice(R.n - 1, R.n + 6)));
+  const forecastPeakIndex =
+    topic?.forecastData?.projectedPeakIndex ??
+    Math.round(Math.max(...d.slice(Math.max(0, realN - 1), realN + 6), 0));
+
+  const fallbackDaily = Math.max(
+    1,
+    Math.round(
+      (volOf(topic, null, region) /
+        (range === "6H" ? 1 : range === "1D" ? 1 : range === "7D" ? 7 : 30)) *
+        1.08
+    )
+  );
+  const projectedDailyMentions = topic?.forecastData?.projectedDailyMentions ?? fallbackDaily;
+
+  const legendItems = [
+    { slug: "X", label: "X (Twitter)", color: "#0f1419" },
+    { slug: "Reddit", label: "Reddit", color: "#FF4500" },
+    { slug: "Telegram", label: "Telegram", color: "#24A1DE" },
+  ];
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 mb-5">
-        <div className="bg-white border border-[#d2e3fc] px-3 py-1.5 rounded-xl flex items-center gap-2.5 shadow-none">
-          <span className="flex items-center h-full">
-            <svg width="18" height="11" className="overflow-visible"><polyline points={peakSpark} fill="none" stroke="#1a73e8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
-          </span>
-          <span className="text-[#1a73e8] font-bold text-[10.5px] uppercase tracking-[0.06em]">Projected Peak:</span>
-          <span className="text-gray-900 font-bold text-[12px] tnum">{forecastPeakIndex} / 100 INDEX</span>
+      {forecast && (
+        <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 mb-4">
+          <div className="bg-[#F4F5F7] border border-gray-200 px-3 py-1.5 rounded-xl flex items-center gap-2.5">
+            <span className="flex items-center h-full">
+              <svg width="18" height="11" className="overflow-visible">
+                <polyline points={peakSpark} fill="none" stroke="#1a73e8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+            <span className="text-[#1a73e8] font-bold text-[10.5px] uppercase tracking-[0.06em]">
+              Projected Peak:
+            </span>
+            <span className="text-gray-900 font-bold text-[12px] tnum">
+              {forecastPeakIndex} / 100 INDEX
+            </span>
+          </div>
+          <div className="bg-[#F4F5F7] border border-gray-200 px-3 py-1.5 rounded-xl flex items-center gap-2.5">
+            <span className="flex items-center h-full">
+              <svg width="18" height="11" className="overflow-visible">
+                <polyline points={volSpark} fill="none" stroke="#1a73e8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+            <span className="text-[#1a73e8] font-bold text-[10.5px] uppercase tracking-[0.06em]">
+              Projected:
+            </span>
+            <span className="text-gray-900 font-bold text-[12px] tnum">
+              {fmt(projectedDailyMentions)} MENTIONS/DAY
+            </span>
+          </div>
         </div>
-        <div className="bg-white border border-[#d2e3fc] px-3 py-1.5 rounded-xl flex items-center gap-2.5 shadow-none">
-          <span className="flex items-center h-full">
-            <svg width="18" height="11" className="overflow-visible"><polyline points={volSpark} fill="none" stroke="#1a73e8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
-          </span>
-          <span className="text-[#1a73e8] font-bold text-[10.5px] uppercase tracking-[0.06em]">Projected:</span>
-          <span className="text-gray-900 font-bold text-[12px] tnum">{fmt(volOf(topic, null, region) * 1.12)} MENTIONS/DAY</span>
+      )}
+
+      <div
+        ref={containerRef}
+        className="relative bg-white rounded-xl border border-gray-200/80 px-2 sm:px-4 pt-3.5 pb-3 shadow-xs interactive-card"
+      >
+        {/* Interactive Platform Legend & Missing-Data Coverage Note */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2 mb-1 border-b border-gray-100">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Highlight platform curve">
+            {legendItems.map((item) => {
+              const active = focusedPlatform === item.slug;
+              return (
+                <button
+                  key={item.slug}
+                  type="button"
+                  onClick={() => setFocusedPlatform(active ? null : item.slug)}
+                  aria-pressed={active}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer border ${
+                    active
+                      ? "bg-[#F4F5F7] border-gray-300 text-gray-950 shadow-2xs"
+                      : focusedPlatform
+                        ? "border-transparent text-gray-400 hover:text-gray-700"
+                        : "border-transparent text-gray-600 hover:bg-[#F4F5F7]"
+                  }`}
+                >
+                  <span className="w-2.5 h-0.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {realSeries?.coverageStartLabel && (
+            <span className="text-[11px] font-medium text-gray-500">
+              {realSeries.coverageStartLabel}
+            </span>
+          )}
         </div>
-      </div>
-      <div ref={containerRef} className="relative bg-white rounded-xl border border-gray-100 px-2 sm:px-4 pt-4 pb-2 shadow-sm interactive-card">
-        <svg ref={svgRef} viewBox="0 0 1000 270" style={{ width: '100%', height: 'auto', aspectRatio: '1000/270', overflow: 'visible' }}></svg>
-        
-        <div className="flex items-center justify-center lg:justify-start mt-2 pt-2.5 border-t border-gray-50/80 px-2">
-          <p className="text-[11.5px] text-gray-400 font-medium flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#1a73e8] inline-block shadow-sm"></span>
-            Markers flag spikes the timeline builder caught — hover one for the trigger post.
+
+        <svg
+          ref={svgRef}
+          viewBox="0 0 1000 300"
+          style={{ width: "100%", height: "auto", aspectRatio: "1000/300", overflow: "visible" }}
+        />
+
+        <div className="flex items-center justify-between flex-wrap gap-2 mt-2 pt-2.5 border-t border-gray-100 px-2">
+          <p className="text-[11.5px] text-gray-500 font-medium flex items-center gap-2">
+            <span className="w-2 h-2 rotate-45 bg-[#1a73e8] inline-block shrink-0" aria-hidden="true" />
+            Markers sit at detected activity peaks — hover one for the trigger post.
           </p>
+          {realSeries?.total?.some((v: number | null) => v === null) && (
+            <span className="text-[11px] text-gray-500 font-medium flex items-center gap-1.5">
+              <span className="w-4 border-t border-dashed border-slate-400 inline-block" aria-hidden="true" />
+              Shaded gaps indicate uncollected periods
+            </span>
+          )}
         </div>
 
         {tip && (
           <div
-            className="absolute z-20 pointer-events-none bg-white border border-gray-200 shadow-lg rounded-lg px-3 py-2 text-xs min-w-[130px] transition-all duration-100 ease-out"
-            style={{ left: Math.min(tip.x + 16, 600), top: tip.y - 20 }}
+            className="absolute z-20 pointer-events-none bg-white border border-gray-200 shadow-lg rounded-lg px-3 py-2 text-xs min-w-[145px] transition-all duration-100 ease-out"
+            style={{ left: Math.min(tip.x + 16, 600), top: Math.max(8, tip.y - 24) }}
             dangerouslySetInnerHTML={{ __html: tip.html }}
-          ></div>
+          />
         )}
       </div>
     </>

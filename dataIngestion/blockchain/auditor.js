@@ -79,10 +79,27 @@ class CronAuditor {
       for (const anchor of anchorsRes.rows) {
         totalChecked++;
 
-        // Fetch corresponding active database record
+        // Fetch corresponding active database record from canonical snapshot tables
         const analyticsRes = await client.query(
-          `SELECT * FROM trend_analytics WHERE trend_label = $1 OR id = $2 LIMIT 1`,
-          [anchor.trend_label, anchor.snapshot_id],
+          `
+          SELECT
+            ts.id,
+            ts.captured_at,
+            t.canonical_label AS trend_label,
+            jsonb_build_object(
+              'trend', ts.analytics,
+              'sentiment', tss.data,
+              'network', tns.data
+            ) AS analytics
+          FROM trend_snapshots ts
+          JOIN trends t ON t.id = ts.trend_id
+          LEFT JOIN trend_sentiment_snapshots tss ON tss.snapshot_id = ts.id
+          LEFT JOIN trend_network_snapshots tns ON tns.snapshot_id = ts.id
+          WHERE LOWER(t.canonical_label) = LOWER($1) OR ts.id::text = $2
+          ORDER BY ts.captured_at DESC
+          LIMIT 1
+          `,
+          [anchor.trend_label || "", String(anchor.snapshot_id ?? "")],
         );
 
         const dbRow = analyticsRes.rows[0];
