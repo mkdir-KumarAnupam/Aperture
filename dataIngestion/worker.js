@@ -77,12 +77,12 @@ const { generateForecast } = require("./forecasting/index");
 
 const { generateTrendDescription } = require("./groqClient");
 
-function getAnchorer() {
+function getAnchorer(opts) {
   if (process.env.BLOCKCHAIN_ENABLED !== "true") {
     return null;
   }
   try {
-    return require("./blockchain/anchorer").getAnchorer();
+    return require("./blockchain/anchorer").getAnchorer(opts);
   } catch (err) {
     console.warn(`[Blockchain] Disabled (anchorer load failed: ${err.message})`);
     return null;
@@ -4854,7 +4854,8 @@ function registerWorkerEvents(worker) {
 // ============================================================================
 
 async function blockchainAuditLogger(type, data) {
-  if (!pgClient) return;
+  const db = pgPool || pgClient;
+  if (!db) return;
   const {
     fingerprint,
     txHash,
@@ -4873,19 +4874,19 @@ async function blockchainAuditLogger(type, data) {
     snapshotRoot,
     fieldProofs,
   } = data;
-  
-  let actualFingerprint = fingerprint || configHash || behaviorHash || merkleRoot;
-  
-  await pgClient.query(`
+
+  const actualFingerprint = fingerprint || configHash || behaviorHash || merkleRoot;
+
+  await db.query(`
     INSERT INTO blockchain_anchors
       (anchor_type, fingerprint, tx_hash, block_number, snapshot_id, trend_label, platform, captured_at, batch_size, status, merkle_root, merkle_proof, leaf_index, snapshot_root, field_proofs)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
   `, [
     type,
     actualFingerprint,
-    txHash,
-    blockNumber,
-    snapshotId ?? null,
+    txHash ?? null,
+    blockNumber ?? null,
+    snapshotId != null ? String(snapshotId) : null,
     trendLabel ?? null,
     platform ?? null,
     capturedAt ?? null,
@@ -4926,29 +4927,31 @@ async function startWorkers() {
     // verifiable link from each analytical output to the exact algorithm version.
     const anchorer = getAnchorer({ onAudit: blockchainAuditLogger });
     if (anchorer) {
+      const pipelineConfig = {
+        VIRALITY_WEIGHTS: {
+          velocityNorm:     0.35,
+          burstScore:       0.20,
+          accelerationNorm: 0.15,
+          engagementNorm:   0.15,
+          influenceNorm:    0.15,
+        },
+        VIRALITY_TIERS: [
+          { max: 0.20, tier: "dormant"    },
+          { max: 0.40, tier: "emerging"   },
+          { max: 0.60, tier: "trending"   },
+          { max: 0.80, tier: "viral"      },
+          { max: 1.00, tier: "mega_viral" },
+        ],
+        PAGERANK_DAMPING:  0.85,
+        SENTIMENT_MODEL:   process.env.GROQ_MODEL ?? "qwen/qwen3-27b",
+        schema_version:    SUPPORTED_SCHEMA_VERSION,
+      };
       try {
-        CURRENT_CONFIG_HASH = await anchorer.registerConfig({
-          VIRALITY_WEIGHTS: {
-            velocityNorm:     0.35,
-            burstScore:       0.20,
-            accelerationNorm: 0.15,
-            engagementNorm:   0.15,
-            influenceNorm:    0.15,
-          },
-          VIRALITY_TIERS: [
-            { max: 0.20, tier: "dormant"    },
-            { max: 0.40, tier: "emerging"   },
-            { max: 0.60, tier: "trending"   },
-            { max: 0.80, tier: "viral"      },
-            { max: 1.00, tier: "mega_viral" },
-          ],
-          PAGERANK_DAMPING:  0.85,
-          SENTIMENT_MODEL:   process.env.GROQ_MODEL ?? "qwen/qwen3-27b",
-          schema_version:    SUPPORTED_SCHEMA_VERSION,
-        });
+        CURRENT_CONFIG_HASH = await anchorer.registerConfig(pipelineConfig);
         console.log(`[Blockchain] Config anchored: ${CURRENT_CONFIG_HASH}`);
       } catch (err) {
-        // Non-fatal — pipeline continues even if blockchain is unreachable
+        // Non-fatal — still compute hash locally so snapshot proofs continue
+        CURRENT_CONFIG_HASH = anchorer._hash(pipelineConfig);
         console.error(`[Blockchain] Config registration failed (non-fatal): ${err.message}`);
       }
     }

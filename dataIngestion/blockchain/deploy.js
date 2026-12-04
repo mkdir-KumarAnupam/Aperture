@@ -182,12 +182,12 @@ async function main() {
   console.log(`RPC     : ${primaryRpc}`);
 
   const balance = await provider.getBalance(signer.address);
-  console.log(`Balance : ${ethers.formatEther(balance)} MATIC`);
+  console.log(`Balance : ${ethers.formatEther(balance)} POL`);
 
   if (balance === 0n) {
     console.error(
-      "\nERROR: Wallet has no MATIC.\n" +
-        "Get free testnet MATIC: https://faucet.polygon.technology\n" +
+      "\nERROR: Wallet has no POL.\n" +
+        "Get free testnet POL: https://faucet.polygon.technology\n" +
         "(Select 'Polygon Amoy', enter your wallet address)\n",
     );
     process.exit(1);
@@ -197,11 +197,40 @@ async function main() {
   console.log("\nDeploying ApertureRegistry...\n");
 
   const factory  = new ethers.ContractFactory(ABI, BYTECODE, signer);
-  const deployed = await factory.deploy({
-    gasLimit: 1500000n,
-    maxPriorityFeePerGas: ethers.parseUnits("30", "gwei"),
-    maxFeePerGas: ethers.parseUnits("35", "gwei"),
-  });
+  const feeData  = await provider.getFeeData();
+  const deployTx = await factory.getDeployTransaction();
+  const estGas   = await provider.estimateGas({ ...deployTx, from: signer.address });
+  const gasLimit = (estGas * 120n) / 100n;
+
+  const txOverrides = { gasLimit };
+  if (feeData.maxFeePerGas) {
+    const minPriority = ethers.parseUnits("30", "gwei");
+    const priority =
+      feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas > minPriority
+        ? feeData.maxPriorityFeePerGas
+        : minPriority;
+    const bufferedMax = (feeData.maxFeePerGas * 120n) / 100n;
+    txOverrides.maxPriorityFeePerGas = priority;
+    txOverrides.maxFeePerGas = bufferedMax > priority ? bufferedMax : priority + ethers.parseUnits("5", "gwei");
+  } else if (feeData.gasPrice) {
+    const minGas = ethers.parseUnits("30", "gwei");
+    const bufferedGas = (feeData.gasPrice * 120n) / 100n;
+    txOverrides.gasPrice = bufferedGas > minGas ? bufferedGas : minGas;
+  }
+
+  const maxFee = txOverrides.maxFeePerGas ?? txOverrides.gasPrice ?? ethers.parseUnits("60", "gwei");
+  const requiredWei = gasLimit * maxFee;
+  if (balance < requiredWei) {
+    console.error(
+      `\nERROR: Insufficient POL for deployment.\n` +
+        `  Have     : ${ethers.formatEther(balance)} POL\n` +
+        `  Required : ~${ethers.formatEther(requiredWei)} POL (gasLimit=${gasLimit}, maxFee=${ethers.formatUnits(maxFee, "gwei")} gwei)\n` +
+        `  Faucet   : https://faucet.polygon.technology/ (Polygon Amoy -> POL)\n`,
+    );
+    process.exit(1);
+  }
+
+  const deployed = await factory.deploy(txOverrides);
 
   console.log(`Transaction: ${deployed.deploymentTransaction().hash}`);
   console.log("Waiting for confirmation...");

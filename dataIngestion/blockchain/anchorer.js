@@ -81,6 +81,7 @@ const ABI = [
 const MAX_RETRIES                = 5;
 const BASE_RETRY_DELAY_MS        = 1_000;    // 1s → 2s → 4s → 8s → 16s
 const CIRCUIT_BREAKER_THRESHOLD  = 10;       // consecutive failures to open
+const CIRCUIT_BREAKER_COOLDOWN   = 60_000;   // 60s cooldown before half-open recovery
 const DEFAULT_BATCH_FLUSH_INTERVAL_MS = 60_000;   // default auto-flush every 60s
 const DEFAULT_BATCH_MAX_SIZE          = 100;      // default flush when 100 items accumulate
 const BATCH_FLUSH_INTERVAL_MS         = DEFAULT_BATCH_FLUSH_INTERVAL_MS;
@@ -183,8 +184,19 @@ class ApertureAnchorer {
   // Keys are sorted so identical objects always produce identical hashes.
   // ===========================================================================
 
+  _canonicalize(val) {
+    if (val === null || typeof val !== "object") return val;
+    if (val instanceof Date) return val.toISOString();
+    if (Array.isArray(val)) return val.map((item) => this._canonicalize(item));
+    const sorted = {};
+    for (const key of Object.keys(val).sort()) {
+      sorted[key] = this._canonicalize(val[key]);
+    }
+    return sorted;
+  }
+
   _hash(obj) {
-    const canonical = JSON.stringify(obj, Object.keys(obj).sort());
+    const canonical = JSON.stringify(this._canonicalize(obj));
     const hex = crypto
       .createHash("sha256")
       .update(canonical, "utf8")
@@ -319,6 +331,10 @@ class ApertureAnchorer {
 
           const bufferedMax = (feeData.maxFeePerGas * GAS_BUFFER_PERCENT) / 100n;
           overrides.maxFeePerGas = bufferedMax > priority ? bufferedMax : (priority + 5_000_000_000n);
+        } else if (feeData.gasPrice) {
+          const minGasPrice = 30_000_000_000n;
+          const bufferedGas = (feeData.gasPrice * GAS_BUFFER_PERCENT) / 100n;
+          overrides.gasPrice = bufferedGas > minGasPrice ? bufferedGas : minGasPrice;
         }
 
         // ── Sequential nonce ───────────────────────────────────────────────
@@ -370,23 +386,28 @@ class ApertureAnchorer {
 
         // Already anchored → idempotent success
         if (msg.includes("already anchored")) {
+          this._resetNonce();
           this._recordSuccess();
-          return { tx: null, receipt: null, alreadyAnchored: true };
+          return { tx: null, receipt: null, alreadyAnchored: true, lowGas: false };
         }
 
         // Low wallet balance / gas allowance errors → non-fatal fallback
+        const msgLower = msg.toLowerCase();
         if (
-          msg.includes("gas required exceeds allowance") ||
-          msg.includes("insufficient funds") ||
-          msg.includes("exceeds balance")
+          err.code === "INSUFFICIENT_FUNDS" ||
+          msgLower.includes("gas required exceeds allowance") ||
+          msgLower.includes("insufficient funds") ||
+          msgLower.includes("exceeds balance") ||
+          msgLower.includes("not enough funds")
         ) {
+          this._resetNonce();
           console.warn(
-            `[Anchorer] Low wallet balance for tx (${label}). Operating in non-fatal verification mode.`,
+            `[Anchorer] Low wallet balance for tx (${label}). Skipping on-chain write in non-fatal mode.`,
           );
           return {
             tx: null,
-            receipt: { blockNumber: null },
-            alreadyAnchored: true,
+            receipt: null,
+            alreadyAnchored: false,
             lowGas: true,
           };
         }
@@ -613,7 +634,7 @@ class ApertureAnchorer {
     const result = await this._enqueueTx(
       `anchor(${fingerprint.slice(0, 10)}…)`,
       async () => {
-        const { tx, receipt, alreadyAnchored } = await this._executeWithRetry(
+        const { tx, receipt, alreadyAnchored, lowGas } = await this._executeWithRetry(
           `anchor(${fingerprint.slice(0, 10)}…)`,
           (overrides) =>
             this._contract.anchor(
@@ -623,6 +644,29 @@ class ApertureAnchorer {
               overrides,
             ),
         );
+
+        if (lowGas || (!alreadyAnchored && !tx)) {
+          await this._audit("snapshot_anchored", {
+            fingerprint,
+            snapshotRoot,
+            fieldProofs,
+            txHash: null,
+            blockNumber: null,
+            snapshotId: snapshot.id,
+            trendLabel: trend.canonical_label,
+            capturedAt: payload.captured_at,
+            status: "failed",
+          });
+          return {
+            fingerprint,
+            snapshotRoot,
+            fieldProofs,
+            txHash: null,
+            blockNumber: null,
+            payload,
+            lowGas: true,
+          };
+        }
 
         if (alreadyAnchored) {
           await this._audit("snapshot_anchored", {
@@ -780,7 +824,7 @@ class ApertureAnchorer {
   async _flushBatchInternal() {
     if (this._batchQueue.length === 0) return;
 
-    const batch = this._batchQueue.splice(0, BATCH_MAX_SIZE);
+    const batch = this._batchQueue.splice(0, this._batchMaxSize);
 
     // Snapshot fingerprints serve as the Merkle tree leaves
     const leaves = batch.map((b) => b.fingerprint);
@@ -824,7 +868,7 @@ class ApertureAnchorer {
             return { tx: null, receipt: null, merkleRoot, leaves: batch.length, alreadyAnchored: true };
           }
 
-          const { tx, receipt, alreadyAnchored } = await this._executeWithRetry(
+          const { tx, receipt, alreadyAnchored, lowGas } = await this._executeWithRetry(
             `anchorMerkleRoot(${batch.length} leaves)`,
             async (overrides) => {
               try {
@@ -854,9 +898,9 @@ class ApertureAnchorer {
 
           const txHash      = tx?.hash ?? null;
           const blockNumber = receipt?.blockNumber ?? null;
-          const status      = alreadyAnchored ? "duplicate" : "confirmed";
+          const status      = lowGas ? "failed" : alreadyAnchored ? "duplicate" : "confirmed";
 
-          if (!alreadyAnchored) {
+          if (!alreadyAnchored && !lowGas) {
             this._stats.anchored       += batch.length;
             this._stats.batchesFlushed += 1;
           }
@@ -884,10 +928,15 @@ class ApertureAnchorer {
             });
           }
 
+          const stateLabel = lowGas
+            ? "skipped on-chain (low wallet gas)"
+            : alreadyAnchored
+              ? "already on-chain"
+              : "anchored on-chain";
           console.log(
-            `[Anchorer] Merkle root ${alreadyAnchored ? "already on-chain" : "anchored on-chain"} | leaves=${batch.length} | root=${merkleRoot}${txHash ? ` | tx=${txHash}` : ""}`,
+            `[Anchorer] Merkle root ${stateLabel} | leaves=${batch.length} | root=${merkleRoot}${txHash ? ` | tx=${txHash}` : ""}`,
           );
-          return { tx, receipt, merkleRoot, leaves: batch.length, alreadyAnchored };
+          return { tx, receipt, merkleRoot, leaves: batch.length, alreadyAnchored, lowGas: Boolean(lowGas) };
         },
       );
     } catch (err) {
@@ -1164,18 +1213,31 @@ class ApertureAnchorer {
 
     if (!known) {
       await this._enqueueTx("registerConfig", async () => {
-        const { tx, receipt } = await this._executeWithRetry(
+        const { tx, receipt, lowGas } = await this._executeWithRetry(
           "registerConfig",
           (overrides) =>
             this._contract.registerConfig(configHash, overrides),
         );
+
+        if (lowGas || !tx) {
+          await this._audit("config_registered", {
+            configHash,
+            txHash:      null,
+            blockNumber: null,
+            status:      "failed",
+          });
+          console.warn(
+            `[Anchorer] Config NOT anchored on-chain (low wallet gas) | hash=${configHash}`,
+          );
+          return { tx: null, receipt: null, lowGas: true };
+        }
 
         this._stats.configsRegistered++;
 
         await this._audit("config_registered", {
           configHash,
           txHash:      tx.hash,
-          blockNumber: receipt.blockNumber,
+          blockNumber: receipt?.blockNumber ?? null,
           status:      "confirmed",
         });
 
@@ -1229,7 +1291,7 @@ class ApertureAnchorer {
     await this._enqueueTx(
       `reportCIB(${behaviorHash.slice(0, 10)}…)`,
       async () => {
-        const { tx, receipt } = await this._executeWithRetry(
+        const { tx, receipt, lowGas } = await this._executeWithRetry(
           `reportCIB(${behaviorHash.slice(0, 10)}…)`,
           (overrides) =>
             this._contract.reportCIB(
@@ -1240,12 +1302,27 @@ class ApertureAnchorer {
             ),
         );
 
+        if (lowGas || !tx) {
+          await this._audit("cib_reported", {
+            behaviorHash,
+            txHash:      null,
+            blockNumber: null,
+            trendLabel,
+            platform,
+            status:      "failed",
+          });
+          console.warn(
+            `[Anchorer] CIB NOT reported on-chain (low wallet gas) | hash=${behaviorHash}`,
+          );
+          return { tx: null, receipt: null, lowGas: true };
+        }
+
         this._stats.cibReported++;
 
         await this._audit("cib_reported", {
           behaviorHash,
           txHash:      tx.hash,
-          blockNumber: receipt.blockNumber,
+          blockNumber: receipt?.blockNumber ?? null,
           trendLabel,
           platform,
           status:      "confirmed",
@@ -1320,6 +1397,7 @@ class ApertureAnchorer {
       const balance      = await this._provider.getBalance(this._signer.address);
       result.balance     = balance.toString();
       result.balanceMatic = ethers.formatEther(balance);
+      result.lowBalance  = balance < ethers.parseEther("0.01");
 
       // Verify contract is reachable
       await this._contract.configHistoryLength();
@@ -1331,6 +1409,7 @@ class ApertureAnchorer {
           const balance       = await this._provider.getBalance(this._signer.address);
           result.balance      = balance.toString();
           result.balanceMatic = ethers.formatEther(balance);
+          result.lowBalance   = balance < ethers.parseEther("0.01");
           result.activeEndpoint = this._providerIdx + 1;
           await this._contract.configHistoryLength();
           result.healthy = true;
@@ -1408,6 +1487,8 @@ function getAnchorer(opts) {
   if (process.env.BLOCKCHAIN_ENABLED !== "true") return null;
   if (!_instance) {
     _instance = new ApertureAnchorer(opts);
+  } else if (opts?.onAudit && !_instance._auditCallback) {
+    _instance._auditCallback = opts.onAudit;
   }
   return _instance;
 }
