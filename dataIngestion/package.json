@@ -7,7 +7,12 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "forecast:backtest": "node forecasting/calibrate.js --backtest",
-    "forecast:calibrate": "node forecasting/calibrate.js"
+    "forecast:calibrate": "node forecasting/calibrate.js",
+    "pooling:migrate": "node pooling/migrate.js",
+    "pooling:worker": "node pooling/runPoolingWorker.js",
+    "pooling:once": "node pooling/runPoolingWorker.js --once",
+    "pooling:backfill": "node pooling/runPoolingWorker.js --backfill",
+    "test:pooling": "node pooling/tests/test-pooling-unit.js"
   },
   "keywords": [],
   "author": "",
