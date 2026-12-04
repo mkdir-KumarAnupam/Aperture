@@ -1,4 +1,13 @@
 import { getDbPool } from "./db";
+import {
+  acquireRedisLock,
+  getCachedJson,
+  getDirtyTimestamp,
+  getSwrJson,
+  releaseRedisLock,
+  setCachedJson,
+  setSwrJson,
+} from "./redis-cache";
 import { Narrative, NarrativePlatformShare, NarrativePost, NarrativeSentiment, Platform } from "./types";
 
 export interface LiveTrendSummary {
@@ -74,10 +83,28 @@ export interface LiveTrendDetail extends LiveTrendSummary {
     publishedAt: string | null;
     likes: number;
     reposts: number;
+    replies?: number;
+    conversationId?: string | null;
+    isReply?: boolean;
+    replyToHandle?: string | null;
     emotionKey: string;
     emotionLabel: string;
     emotionColor: string;
     url?: string | null;
+  }[];
+  sentimentTimeline?: {
+    timestamp: string;
+    label: string;
+    polarity: number;
+    postCount: number;
+    emotions: {
+      excitement: number;
+      supportive: number;
+      anxiety: number;
+      sarcasm: number;
+      against: number;
+      neutral: number;
+    };
   }[];
   networkGraph: {
     nodes: {
@@ -140,6 +167,9 @@ export interface LiveTrendDetail extends LiveTrendSummary {
       toLabel: string;
       explicitLinks: number;
       step: number;
+      fromSentiment?: "positive" | "negative" | "mixed" | "neutral";
+      toSentiment?: "positive" | "negative" | "mixed" | "neutral";
+      firstTransitionAt?: string | null;
     }[];
     relationshipBreakdown?: {
       follow: number;
@@ -216,35 +246,51 @@ interface RawTrendDetailBundle {
 }
 
 interface TrendsMemoryCache {
-  keys?: { expiresAt: number; data: LiveTrendKeySummary[] } | null;
+  keys?: { fetchedAt: number; expiresAt: number; data: LiveTrendKeySummary[] } | null;
   keysInFlight?: Promise<LiveTrendKeySummary[]> | null;
-  list?: { expiresAt: number; data: LiveTrendSummary[] } | null;
+  keysRefreshing?: boolean;
+  list?: { fetchedAt: number; expiresAt: number; data: LiveTrendSummary[] } | null;
   listInFlight?: Promise<LiveTrendSummary[]> | null;
-  detailBundles: Map<string, { expiresAt: number; data: RawTrendDetailBundle }>;
+  listRefreshing?: boolean;
+  detailBundles: Map<string, { fetchedAt: number; expiresAt: number; data: RawTrendDetailBundle }>;
+  builtDetails: Map<string, { fetchedAt: number; expiresAt: number; data: LiveTrendDetail }>;
   detailAliasToId: Map<string, { expiresAt: number; id: string }>;
   detailInFlight: Map<string, Promise<RawTrendDetailBundle | null>>;
+  refreshingDetails: Set<string>;
 }
 
-const SERVER_CACHE_TTL_MS = 90_000;
+const LIST_SOFT_TTL_MS = 3 * 60_000;
+const DETAIL_SOFT_TTL_MS = 4 * 60_000;
+const SERVER_CACHE_TTL_MS = LIST_SOFT_TTL_MS;
+const DETAIL_CACHE_TTL_MS = DETAIL_SOFT_TTL_MS;
+const REDIS_HARD_TTL_SEC = 24 * 3600;
+const REDIS_CACHE_PREFIX = "aperture:cache:v2:";
+const DIRTY_LIST_KEY = "aperture:dirty:list";
+const DIRTY_TREND_PREFIX = "aperture:dirty:trend:";
 const MAX_DETAIL_CACHE_ENTRIES = 40;
+const MAX_BUILT_DETAIL_ENTRIES = 60;
 
 const globalForTrendsCache = globalThis as typeof globalThis & {
-  __apertureTrendsCacheV4?: TrendsMemoryCache;
+  __apertureTrendsCacheV6?: TrendsMemoryCache;
 };
 
 function getTrendsCache(): TrendsMemoryCache {
-  if (!globalForTrendsCache.__apertureTrendsCacheV4) {
-    globalForTrendsCache.__apertureTrendsCacheV4 = {
+  if (!globalForTrendsCache.__apertureTrendsCacheV6) {
+    globalForTrendsCache.__apertureTrendsCacheV6 = {
       keys: null,
       keysInFlight: null,
+      keysRefreshing: false,
       list: null,
       listInFlight: null,
+      listRefreshing: false,
       detailBundles: new Map(),
+      builtDetails: new Map(),
       detailAliasToId: new Map(),
       detailInFlight: new Map(),
+      refreshingDetails: new Set(),
     };
   }
-  return globalForTrendsCache.__apertureTrendsCacheV4;
+  return globalForTrendsCache.__apertureTrendsCacheV6;
 }
 
 function resolveSourcePostUrl(ev: any): string | null {
@@ -320,12 +366,39 @@ function computeTimeWindowLabel(earliest?: string | Date | null, latest?: string
   return `${dt1.toLocaleDateString("en-IN", fmtOpts)}–${dt2.toLocaleDateString("en-IN", fmtOpts)}`;
 }
 
-function setBoundedDetailCache(cache: TrendsMemoryCache, id: string, data: RawTrendDetailBundle, expiresAt: number) {
+function setBoundedDetailCache(
+  cache: TrendsMemoryCache,
+  id: string,
+  data: RawTrendDetailBundle,
+  expiresAt: number,
+  fetchedAt: number = Date.now()
+) {
   if (cache.detailBundles.size >= MAX_DETAIL_CACHE_ENTRIES && !cache.detailBundles.has(id)) {
     const oldestKey = cache.detailBundles.keys().next().value;
     if (oldestKey) cache.detailBundles.delete(oldestKey);
   }
-  cache.detailBundles.set(id, { expiresAt, data });
+  cache.detailBundles.set(id, { fetchedAt, expiresAt, data });
+}
+
+function setBoundedBuiltCache(
+  cache: TrendsMemoryCache,
+  key: string,
+  data: LiveTrendDetail,
+  expiresAt: number,
+  fetchedAt: number
+) {
+  if (cache.builtDetails.size >= MAX_BUILT_DETAIL_ENTRIES && !cache.builtDetails.has(key)) {
+    const oldestKey = cache.builtDetails.keys().next().value;
+    if (oldestKey) cache.builtDetails.delete(oldestKey);
+  }
+  cache.builtDetails.set(key, { fetchedAt, expiresAt, data });
+}
+
+function invalidateBuiltMemoryForTrend(cache: TrendsMemoryCache, trendId: string) {
+  const prefix = `${trendId}::`;
+  for (const key of Array.from(cache.builtDetails.keys())) {
+    if (key.startsWith(prefix)) cache.builtDetails.delete(key);
+  }
 }
 
 function fmtCompact(n: number): string {
@@ -993,6 +1066,140 @@ function filterLiveTrendSummaries(summaries: LiveTrendSummary[], searchQuery?: s
   return result;
 }
 
+function summariesToKeys(summaries: LiveTrendSummary[]): LiveTrendKeySummary[] {
+  return summaries.map((s) => ({
+    id: s.id,
+    trendKey: s.trendKey,
+    name: s.name,
+    label: s.label,
+    vol: s.vol,
+    status: s.status || "active",
+    lastSeenAt: s.lastSeenAt || null,
+  }));
+}
+
+async function fetchLiveTrendKeysFromDb(
+  pool: NonNullable<ReturnType<typeof getDbPool>>
+): Promise<LiveTrendKeySummary[]> {
+  const res = await pool.query(
+    `
+    SELECT
+      t.id,
+      t.trend_key,
+      t.canonical_label,
+      t.status,
+      t.last_seen_at,
+      GREATEST(
+        COALESCE(ev_stats.event_count, 0),
+        COALESCE(snap_stats.total_snap_posts, 0)
+      )::int AS vol
+    FROM trends t
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS event_count
+      FROM trend_events te
+      WHERE te.trend_id = t.id
+    ) ev_stats ON true
+    LEFT JOIN LATERAL (
+      SELECT
+        COUNT(*)::int AS snap_count,
+        COALESCE(SUM(ts.post_count), 0)::int AS total_snap_posts,
+        MAX(ts.captured_at) AS latest_captured_at
+      FROM trend_snapshots ts
+      WHERE ts.trend_id = t.id
+    ) snap_stats ON true
+    WHERE t.trend_key LIKE 'trend:%'
+       OR COALESCE(snap_stats.snap_count, 0) > 0
+       OR COALESCE(ev_stats.event_count, 0) > 0
+    ORDER BY
+      (COALESCE(ev_stats.event_count, 0) >= 30 AND COALESCE(snap_stats.snap_count, 0) >= 2) DESC,
+      COALESCE(snap_stats.latest_captured_at, t.last_seen_at) DESC NULLS LAST,
+      COALESCE(ev_stats.event_count, 0) DESC
+    LIMIT 200
+    `
+  );
+  return res.rows.map((r) => ({
+    id: r.id,
+    trendKey: r.trend_key,
+    name: r.canonical_label,
+    label: r.canonical_label,
+    vol: Number(r.vol || 0),
+    status: r.status || "active",
+    lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
+  }));
+}
+
+function scheduleBackgroundListRefresh(
+  pool: NonNullable<ReturnType<typeof getDbPool>>,
+  cache: TrendsMemoryCache,
+  existing: { fetchedAt: number; data: LiveTrendSummary[] }
+) {
+  if (cache.listRefreshing) return;
+  cache.listRefreshing = true;
+
+  void (async () => {
+    const lockKey = `${REDIS_CACHE_PREFIX}lock:list`;
+    const locked = await acquireRedisLock(lockKey, 30);
+    if (!locked) return;
+
+    try {
+      const dirtyAt = await getDirtyTimestamp(DIRTY_LIST_KEY);
+      if (dirtyAt > 0 && dirtyAt <= existing.fetchedAt) {
+        const now = Date.now();
+        cache.list = { fetchedAt: now, expiresAt: now + LIST_SOFT_TTL_MS, data: existing.data };
+        await setSwrJson(`${REDIS_CACHE_PREFIX}list`, existing.data, REDIS_HARD_TTL_SEC, now);
+        return;
+      }
+
+      const fresh = await fetchLiveTrendSummariesFromDb(pool);
+      const now = Date.now();
+      cache.list = { fetchedAt: now, expiresAt: now + LIST_SOFT_TTL_MS, data: fresh };
+      await setSwrJson(`${REDIS_CACHE_PREFIX}list`, fresh, REDIS_HARD_TTL_SEC, now);
+    } catch (err: any) {
+      console.warn(`[trends-cache] Background list refresh kept stale data: ${err?.message || err}`);
+    } finally {
+      await releaseRedisLock(lockKey);
+    }
+  })().finally(() => {
+    cache.listRefreshing = false;
+  });
+}
+
+function scheduleBackgroundKeysRefresh(
+  pool: NonNullable<ReturnType<typeof getDbPool>>,
+  cache: TrendsMemoryCache,
+  existing: { fetchedAt: number; data: LiveTrendKeySummary[] }
+) {
+  if (cache.keysRefreshing) return;
+  cache.keysRefreshing = true;
+
+  void (async () => {
+    const lockKey = `${REDIS_CACHE_PREFIX}lock:keys`;
+    const locked = await acquireRedisLock(lockKey, 30);
+    if (!locked) return;
+
+    try {
+      const dirtyAt = await getDirtyTimestamp(DIRTY_LIST_KEY);
+      if (dirtyAt > 0 && dirtyAt <= existing.fetchedAt) {
+        const now = Date.now();
+        cache.keys = { fetchedAt: now, expiresAt: now + LIST_SOFT_TTL_MS, data: existing.data };
+        await setSwrJson(`${REDIS_CACHE_PREFIX}keys`, existing.data, REDIS_HARD_TTL_SEC, now);
+        return;
+      }
+
+      const fresh = await fetchLiveTrendKeysFromDb(pool);
+      const now = Date.now();
+      cache.keys = { fetchedAt: now, expiresAt: now + LIST_SOFT_TTL_MS, data: fresh };
+      await setSwrJson(`${REDIS_CACHE_PREFIX}keys`, fresh, REDIS_HARD_TTL_SEC, now);
+    } catch (err: any) {
+      console.warn(`[trends-cache] Background keys refresh kept stale data: ${err?.message || err}`);
+    } finally {
+      await releaseRedisLock(lockKey);
+    }
+  })().finally(() => {
+    cache.keysRefreshing = false;
+  });
+}
+
 export async function listLiveTrendKeys(limit: number = 100): Promise<LiveTrendKeySummary[]> {
   const pool = getDbPool();
   if (!pool) return [];
@@ -1000,58 +1207,56 @@ export async function listLiveTrendKeys(limit: number = 100): Promise<LiveTrendK
   const safeLimit = Math.max(1, Math.min(200, Math.floor(limit || 100)));
   const cache = getTrendsCache();
   const now = Date.now();
-  if (cache.keys && cache.keys.expiresAt > now) {
+
+  if (cache.keys) {
+    if (cache.keys.expiresAt <= now) {
+      scheduleBackgroundKeysRefresh(pool, cache, cache.keys);
+    }
     return cache.keys.data.slice(0, safeLimit);
+  }
+
+  // Reuse already-loaded trend summaries when safeLimit fits inside list cache (saves duplicate LATERAL query)
+  if (safeLimit <= 100) {
+    if (cache.list && cache.list.data.length > 0) {
+      if (cache.list.expiresAt <= now) {
+        scheduleBackgroundListRefresh(pool, cache, cache.list);
+      }
+      return summariesToKeys(cache.list.data).slice(0, safeLimit);
+    }
+    const redisList = await getSwrJson<LiveTrendSummary[]>(`${REDIS_CACHE_PREFIX}list`);
+    if (redisList && Array.isArray(redisList.data) && redisList.data.length > 0) {
+      cache.list = {
+        fetchedAt: redisList.fetchedAt,
+        expiresAt: Math.min(redisList.fetchedAt + LIST_SOFT_TTL_MS, now + LIST_SOFT_TTL_MS),
+        data: redisList.data,
+      };
+      if (now - redisList.fetchedAt >= LIST_SOFT_TTL_MS) {
+        scheduleBackgroundListRefresh(pool, cache, cache.list);
+      }
+      return summariesToKeys(redisList.data).slice(0, safeLimit);
+    }
   }
 
   if (!cache.keysInFlight) {
     cache.keysInFlight = (async () => {
-      const res = await pool.query(
-        `
-        SELECT
-          t.id,
-          t.trend_key,
-          t.canonical_label,
-          t.status,
-          t.last_seen_at,
-          GREATEST(
-            COALESCE(ev_stats.event_count, 0),
-            COALESCE(snap_stats.total_snap_posts, 0)
-          )::int AS vol
-        FROM trends t
-        LEFT JOIN LATERAL (
-          SELECT COUNT(*)::int AS event_count
-          FROM trend_events te
-          WHERE te.trend_id = t.id
-        ) ev_stats ON true
-        LEFT JOIN LATERAL (
-          SELECT
-            COUNT(*)::int AS snap_count,
-            COALESCE(SUM(ts.post_count), 0)::int AS total_snap_posts,
-            MAX(ts.captured_at) AS latest_captured_at
-          FROM trend_snapshots ts
-          WHERE ts.trend_id = t.id
-        ) snap_stats ON true
-        WHERE t.trend_key LIKE 'trend:%'
-           OR COALESCE(snap_stats.snap_count, 0) > 0
-           OR COALESCE(ev_stats.event_count, 0) > 0
-        ORDER BY
-          (COALESCE(ev_stats.event_count, 0) >= 30 AND COALESCE(snap_stats.snap_count, 0) >= 2) DESC,
-          COALESCE(snap_stats.latest_captured_at, t.last_seen_at) DESC NULLS LAST,
-          COALESCE(ev_stats.event_count, 0) DESC
-        LIMIT 200
-        `
-      );
-      const keys: LiveTrendKeySummary[] = res.rows.map((r) => ({
-        id: r.id,
-        trendKey: r.trend_key,
-        name: r.canonical_label,
-        label: r.canonical_label,
-        vol: Number(r.vol || 0),
-        status: r.status || "active",
-        lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
-      }));
-      cache.keys = { expiresAt: Date.now() + SERVER_CACHE_TTL_MS, data: keys };
+      const redisHit = await getSwrJson<LiveTrendKeySummary[]>(`${REDIS_CACHE_PREFIX}keys`);
+      if (redisHit && Array.isArray(redisHit.data) && redisHit.data.length > 0) {
+        const hitNow = Date.now();
+        cache.keys = {
+          fetchedAt: redisHit.fetchedAt,
+          expiresAt: Math.max(hitNow + 15_000, redisHit.fetchedAt + LIST_SOFT_TTL_MS),
+          data: redisHit.data,
+        };
+        if (hitNow - redisHit.fetchedAt >= LIST_SOFT_TTL_MS) {
+          scheduleBackgroundKeysRefresh(pool, cache, cache.keys);
+        }
+        return redisHit.data;
+      }
+
+      const keys = await fetchLiveTrendKeysFromDb(pool);
+      const fetchedAt = Date.now();
+      cache.keys = { fetchedAt, expiresAt: fetchedAt + LIST_SOFT_TTL_MS, data: keys };
+      void setSwrJson(`${REDIS_CACHE_PREFIX}keys`, keys, REDIS_HARD_TTL_SEC, fetchedAt);
       return keys;
     })().finally(() => {
       cache.keysInFlight = null;
@@ -1068,19 +1273,37 @@ export async function listLiveTrends(searchQuery?: string, limit?: number): Prom
 
   const cache = getTrendsCache();
   const now = Date.now();
-  if (cache.list && cache.list.expiresAt > now) {
+  if (cache.list) {
+    if (cache.list.expiresAt <= now) {
+      scheduleBackgroundListRefresh(pool, cache, cache.list);
+    }
     return filterLiveTrendSummaries(cache.list.data, searchQuery, limit);
   }
 
   if (!cache.listInFlight) {
-    cache.listInFlight = fetchLiveTrendSummariesFromDb(pool)
-      .then((allSummaries) => {
-        cache.list = { expiresAt: Date.now() + SERVER_CACHE_TTL_MS, data: allSummaries };
-        return allSummaries;
-      })
-      .finally(() => {
-        cache.listInFlight = null;
-      });
+    cache.listInFlight = (async () => {
+      const redisHit = await getSwrJson<LiveTrendSummary[]>(`${REDIS_CACHE_PREFIX}list`);
+      if (redisHit && Array.isArray(redisHit.data) && redisHit.data.length > 0) {
+        const hitNow = Date.now();
+        cache.list = {
+          fetchedAt: redisHit.fetchedAt,
+          expiresAt: Math.max(hitNow + 15_000, redisHit.fetchedAt + LIST_SOFT_TTL_MS),
+          data: redisHit.data,
+        };
+        if (hitNow - redisHit.fetchedAt >= LIST_SOFT_TTL_MS) {
+          scheduleBackgroundListRefresh(pool, cache, cache.list);
+        }
+        return redisHit.data;
+      }
+
+      const allSummaries = await fetchLiveTrendSummariesFromDb(pool);
+      const fetchedAt = Date.now();
+      cache.list = { fetchedAt, expiresAt: fetchedAt + LIST_SOFT_TTL_MS, data: allSummaries };
+      void setSwrJson(`${REDIS_CACHE_PREFIX}list`, allSummaries, REDIS_HARD_TTL_SEC, fetchedAt);
+      return allSummaries;
+    })().finally(() => {
+      cache.listInFlight = null;
+    });
   }
 
   const summaries = await cache.listInFlight;
@@ -1142,7 +1365,15 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
     ) snap_stats ON true
     LEFT JOIN LATERAL (
       SELECT
-        tss.data AS sentiment_data,
+        CASE
+          WHEN tss.data IS NOT NULL THEN jsonb_build_object(
+            'affect', tss.data->'affect',
+            'distribution', tss.data->'distribution',
+            'score', tss.data->'score',
+            'narrative', jsonb_build_object('text', tss.data->'narrative'->>'text')
+          )
+          ELSE NULL
+        END AS sentiment_data,
         tds.data->'googleTrends' AS google_trends_data
       FROM trend_snapshots ts
       LEFT JOIN trend_sentiment_snapshots tss ON tss.snapshot_id = ts.id
@@ -1192,7 +1423,6 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
         handle,
         region,
         location,
-        bio,
         follower_count
       FROM (
         SELECT
@@ -1203,8 +1433,8 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
           e.urls,
           (e.platform_data->>'permalink') AS reddit_permalink,
           (e.platform_data->>'channelUsername') AS telegram_channel,
-          e.content_text,
-          e.title,
+          LEFT(e.content_text, 400) AS content_text,
+          LEFT(e.title, 200) AS title,
           e.published_at,
           e.observed_at,
           e.likes,
@@ -1216,7 +1446,6 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
           a.handle,
           a.region,
           a.location,
-          a.bio,
           a.follower_count,
           ROW_NUMBER() OVER (
             PARTITION BY te.trend_id
@@ -1248,7 +1477,7 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
         FROM trend_snapshots ts
         WHERE ts.trend_id = ANY($1::uuid[])
       ) sub
-      WHERE rn <= 40
+      WHERE rn <= 24
       ORDER BY trend_id, captured_at ASC
       `,
       [trendIds]
@@ -1413,9 +1642,126 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
   });
 }
 
+function collectBundleAliases(bundle: RawTrendDetailBundle, extraAlias?: string): string[] {
+  return Array.from(
+    new Set([
+      ...(extraAlias ? [extraAlias] : []),
+      bundle.name.toLowerCase(),
+      bundle.name.replace(/^#/, "").toLowerCase(),
+      bundle.trendKey.toLowerCase(),
+    ])
+  ).filter(Boolean);
+}
+
+function cacheBundleAndAliasesInMemory(
+  cache: TrendsMemoryCache,
+  bundle: RawTrendDetailBundle,
+  fetchedAt: number,
+  expiresAt: number,
+  extraAlias?: string
+) {
+  setBoundedDetailCache(cache, bundle.id, bundle, expiresAt, fetchedAt);
+  for (const ak of collectBundleAliases(bundle, extraAlias)) {
+    cache.detailAliasToId.set(ak, { expiresAt, id: bundle.id });
+  }
+}
+
+async function persistBundleAndBuiltToRedis(
+  bundle: RawTrendDetailBundle,
+  built1H: LiveTrendDetail,
+  fetchedAt: number,
+  extraAlias?: string,
+  extraBuilt?: { range: string; detail: LiveTrendDetail }
+) {
+  const tasks: Promise<void>[] = [
+    setSwrJson(`${REDIS_CACHE_PREFIX}detail2:${bundle.id}`, bundle, REDIS_HARD_TTL_SEC, fetchedAt),
+    setSwrJson(`${REDIS_CACHE_PREFIX}built2:${bundle.id}:1H`, built1H, REDIS_HARD_TTL_SEC, fetchedAt),
+  ];
+  if (extraBuilt && extraBuilt.range !== "1H") {
+    tasks.push(
+      setSwrJson(
+        `${REDIS_CACHE_PREFIX}built2:${bundle.id}:${extraBuilt.range}`,
+        extraBuilt.detail,
+        REDIS_HARD_TTL_SEC,
+        fetchedAt
+      )
+    );
+  }
+  for (const ak of collectBundleAliases(bundle, extraAlias)) {
+    tasks.push(setCachedJson(`${REDIS_CACHE_PREFIX}alias:${ak}`, bundle.id, REDIS_HARD_TTL_SEC));
+  }
+  await Promise.all(tasks);
+}
+
+function scheduleBackgroundDetailRefresh(
+  pool: NonNullable<ReturnType<typeof getDbPool>>,
+  cache: TrendsMemoryCache,
+  trendId: string,
+  activeRange: string,
+  cachedFetchedAt: number,
+  existingBundle?: RawTrendDetailBundle,
+  existingBuilt?: LiveTrendDetail
+) {
+  if (!trendId || trendId.startsWith("search-") || cache.refreshingDetails.has(trendId)) return;
+  cache.refreshingDetails.add(trendId);
+
+  void (async () => {
+    const lockKey = `${REDIS_CACHE_PREFIX}lock:detail:${trendId}`;
+    const locked = await acquireRedisLock(lockKey, 30);
+    if (!locked) return;
+
+    try {
+      const dirtyAt = await getDirtyTimestamp(`${DIRTY_TREND_PREFIX}${trendId}`);
+      if (dirtyAt > 0 && dirtyAt <= cachedFetchedAt && existingBundle) {
+        const now = Date.now();
+        const expiresAt = now + DETAIL_SOFT_TTL_MS;
+        cacheBundleAndAliasesInMemory(cache, existingBundle, now, expiresAt);
+        const built1H =
+          activeRange === "1H" && existingBuilt
+            ? existingBuilt
+            : buildTrendDetailFromEvents({ ...existingBundle, range: "1H" });
+        setBoundedBuiltCache(cache, `${trendId}::1H`, built1H, expiresAt, now);
+        if (existingBuilt && activeRange !== "1H") {
+          setBoundedBuiltCache(cache, `${trendId}::${activeRange}`, existingBuilt, expiresAt, now);
+        }
+        await persistBundleAndBuiltToRedis(
+          existingBundle,
+          built1H,
+          now,
+          undefined,
+          existingBuilt && activeRange !== "1H" ? { range: activeRange, detail: existingBuilt } : undefined
+        );
+        return;
+      }
+
+      const fresh = await fetchDetailBundleFromDb(pool, trendId, trendId.toLowerCase(), trendId.toLowerCase());
+      if (!fresh) return;
+      const now = Date.now();
+      const expiresAt = now + DETAIL_SOFT_TTL_MS;
+      invalidateBuiltMemoryForTrend(cache, trendId);
+      cacheBundleAndAliasesInMemory(cache, fresh, now, expiresAt);
+      const built1H = buildTrendDetailFromEvents({ ...fresh, range: "1H" });
+      setBoundedBuiltCache(cache, `${fresh.id}::1H`, built1H, expiresAt, now);
+      let extraBuilt: { range: string; detail: LiveTrendDetail } | undefined;
+      if (activeRange !== "1H") {
+        const builtActive = buildTrendDetailFromEvents({ ...fresh, range: activeRange });
+        setBoundedBuiltCache(cache, `${fresh.id}::${activeRange}`, builtActive, expiresAt, now);
+        extraBuilt = { range: activeRange, detail: builtActive };
+      }
+      await persistBundleAndBuiltToRedis(fresh, built1H, now, undefined, extraBuilt);
+    } catch (err: any) {
+      console.warn(`[trends-cache] Background detail refresh kept stale data for ${trendId}: ${err?.message || err}`);
+    } finally {
+      await releaseRedisLock(lockKey);
+    }
+  })().finally(() => {
+    cache.refreshingDetails.delete(trendId);
+  });
+}
+
 export async function getLiveTrendDetail(
   idOrQuery: string,
-  range: string = "30D",
+  range: string = "1H",
   _region: string = "All India"
 ): Promise<LiveTrendDetail | null> {
   const pool = getDbPool();
@@ -1430,19 +1776,81 @@ export async function getLiveTrendDetail(
   const now = Date.now();
 
   const aliasHit = cache.detailAliasToId.get(aliasKey);
-  const candidateId = UUID_REGEX.test(raw)
-    ? raw
-    : aliasHit && aliasHit.expiresAt > now
-      ? aliasHit.id
-      : undefined;
+  const candidateId =
+    (UUID_REGEX.test(raw) ? raw : aliasHit?.id) ||
+    (UUID_REGEX.test(raw) ? undefined : await getCachedJson<string>(`${REDIS_CACHE_PREFIX}alias:${aliasKey}`)) ||
+    undefined;
 
   if (candidateId) {
-    const bundleHit = cache.detailBundles.get(candidateId);
-    if (bundleHit && bundleHit.expiresAt > now) {
-      return buildTrendDetailFromEvents({
-        ...bundleHit.data,
-        range,
-      });
+    const builtKey = `${candidateId}::${range}`;
+    const memBuilt = cache.builtDetails.get(builtKey);
+    if (memBuilt) {
+      if (memBuilt.expiresAt <= now) {
+        const memBundle = cache.detailBundles.get(candidateId)?.data;
+        scheduleBackgroundDetailRefresh(pool, cache, candidateId, range, memBuilt.fetchedAt, memBundle, memBuilt.data);
+      }
+      return memBuilt.data;
+    }
+
+    const memBundle = cache.detailBundles.get(candidateId);
+    if (memBundle) {
+      const built = buildTrendDetailFromEvents({ ...memBundle.data, range });
+      setBoundedBuiltCache(cache, builtKey, built, memBundle.expiresAt, memBundle.fetchedAt);
+      if (memBundle.expiresAt <= now) {
+        scheduleBackgroundDetailRefresh(pool, cache, candidateId, range, memBundle.fetchedAt, memBundle.data, built);
+      }
+      return built;
+    }
+
+    const redisBuilt = await getSwrJson<LiveTrendDetail>(`${REDIS_CACHE_PREFIX}built2:${candidateId}:${range}`);
+    if (redisBuilt?.data) {
+      // Only reuse pre-built cache if its timestamp matches latest cached raw bundle
+      const redisBundleCheck = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail2:${candidateId}`);
+      if (!redisBundleCheck || redisBundleCheck.fetchedAt <= redisBuilt.fetchedAt) {
+        const expiresAt = Math.max(now + 15_000, redisBuilt.fetchedAt + DETAIL_SOFT_TTL_MS);
+        setBoundedBuiltCache(cache, builtKey, redisBuilt.data, expiresAt, redisBuilt.fetchedAt);
+        if (redisBundleCheck?.data) {
+          cacheBundleAndAliasesInMemory(cache, redisBundleCheck.data, redisBundleCheck.fetchedAt, expiresAt, aliasKey);
+        }
+        if (now - redisBuilt.fetchedAt >= DETAIL_SOFT_TTL_MS) {
+          scheduleBackgroundDetailRefresh(
+            pool,
+            cache,
+            candidateId,
+            range,
+            redisBuilt.fetchedAt,
+            redisBundleCheck?.data,
+            redisBuilt.data
+          );
+        }
+        return redisBuilt.data;
+      }
+    }
+
+    const redisBundle = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail2:${candidateId}`);
+    if (redisBundle?.data && redisBundle.data.id) {
+      const expiresAt = Math.max(now + 15_000, redisBundle.fetchedAt + DETAIL_SOFT_TTL_MS);
+      cacheBundleAndAliasesInMemory(cache, redisBundle.data, redisBundle.fetchedAt, expiresAt, aliasKey);
+      const built = buildTrendDetailFromEvents({ ...redisBundle.data, range });
+      setBoundedBuiltCache(cache, builtKey, built, expiresAt, redisBundle.fetchedAt);
+      void setSwrJson(
+        `${REDIS_CACHE_PREFIX}built2:${candidateId}:${range}`,
+        built,
+        REDIS_HARD_TTL_SEC,
+        redisBundle.fetchedAt
+      );
+      if (now - redisBundle.fetchedAt >= DETAIL_SOFT_TTL_MS) {
+        scheduleBackgroundDetailRefresh(
+          pool,
+          cache,
+          candidateId,
+          range,
+          redisBundle.fetchedAt,
+          redisBundle.data,
+          built
+        );
+      }
+      return built;
     }
   }
 
@@ -1450,7 +1858,51 @@ export async function getLiveTrendDetail(
   let inFlightPromise = cache.detailInFlight.get(inFlightKey);
   if (!inFlightPromise) {
     inFlightPromise = (async (): Promise<RawTrendDetailBundle | null> => {
-      let trendRow: any = null;
+      const bundle = await fetchDetailBundleFromDb(pool, raw, stripped, aliasKey);
+      if (!bundle) return null;
+
+      const fetchedAt = Date.now();
+      const expiresAt = fetchedAt + DETAIL_SOFT_TTL_MS;
+      cacheBundleAndAliasesInMemory(cache, bundle, fetchedAt, expiresAt, aliasKey);
+      if (!bundle.id.startsWith("search-")) {
+        const built1H = buildTrendDetailFromEvents({ ...bundle, range: "1H" });
+        setBoundedBuiltCache(cache, `${bundle.id}::1H`, built1H, expiresAt, fetchedAt);
+        let extraBuilt: { range: string; detail: LiveTrendDetail } | undefined;
+        if (range !== "1H") {
+          const builtReq = buildTrendDetailFromEvents({ ...bundle, range });
+          setBoundedBuiltCache(cache, `${bundle.id}::${range}`, builtReq, expiresAt, fetchedAt);
+          extraBuilt = { range, detail: builtReq };
+        }
+        void persistBundleAndBuiltToRedis(bundle, built1H, fetchedAt, aliasKey, extraBuilt);
+      }
+      return bundle;
+    })().finally(() => {
+      cache.detailInFlight.delete(inFlightKey);
+    });
+
+    cache.detailInFlight.set(inFlightKey, inFlightPromise);
+  }
+
+  const bundle = await inFlightPromise;
+  if (!bundle) return null;
+
+  const builtKey = `${bundle.id}::${range}`;
+  const cachedBuilt = cache.builtDetails.get(builtKey);
+  if (cachedBuilt) return cachedBuilt.data;
+
+  const built = buildTrendDetailFromEvents({ ...bundle, range });
+  setBoundedBuiltCache(cache, builtKey, built, Date.now() + DETAIL_SOFT_TTL_MS, Date.now());
+  return built;
+}
+
+async function fetchDetailBundleFromDb(
+  pool: NonNullable<ReturnType<typeof getDbPool>>,
+  raw: string,
+  stripped: string,
+  aliasKey: string
+): Promise<RawTrendDetailBundle | null> {
+  const cache = getTrendsCache();
+  let trendRow: any = null;
 
       if (UUID_REGEX.test(raw)) {
         const res = await pool.query(
@@ -1631,7 +2083,7 @@ export async function getLiveTrendDetail(
             FROM trend_snapshots ts
             WHERE ts.trend_id = $1
             ORDER BY ts.captured_at DESC
-            LIMIT 60
+            LIMIT 48
           )
           SELECT
             ls.id,
@@ -1642,7 +2094,7 @@ export async function getLiveTrendDetail(
             ls.reach,
             ls.score,
             ls.tier,
-            CASE WHEN ls.snap_rn <= 3 THEN ls.analytics ELSE NULL END AS analytics,
+            CASE WHEN ls.snap_rn <= 2 THEN ls.analytics ELSE NULL END AS analytics,
             tss.data AS sentiment_data,
             tds.data AS demo_data,
             tds.age_distribution AS demo_age,
@@ -1656,11 +2108,11 @@ export async function getLiveTrendDetail(
             tns.data AS net_data
           FROM latest_snaps ls
           LEFT JOIN trend_sentiment_snapshots tss
-            ON tss.snapshot_id = ls.id AND ls.snap_rn <= 5
+            ON tss.snapshot_id = ls.id
           LEFT JOIN trend_demographic_snapshots tds
-            ON tds.snapshot_id = ls.id AND ls.snap_rn <= 3
+            ON tds.snapshot_id = ls.id AND ls.snap_rn <= 2
           LEFT JOIN trend_network_snapshots tns
-            ON tns.snapshot_id = ls.id AND ls.snap_rn <= 3
+            ON tns.snapshot_id = ls.id AND ls.snap_rn = 1
           ORDER BY ls.captured_at ASC
           `,
           [trendRow.id]
@@ -1709,8 +2161,8 @@ export async function getLiveTrendDetail(
               e.urls,
               (e.platform_data->>'permalink') AS reddit_permalink,
               (e.platform_data->>'channelUsername') AS telegram_channel,
-              e.content_text,
-              e.title,
+              LEFT(e.content_text, 600) AS content_text,
+              LEFT(e.title, 220) AS title,
               e.published_at,
               e.observed_at,
               e.likes,
@@ -1730,7 +2182,7 @@ export async function getLiveTrendDetail(
               a.display_name,
               a.region,
               a.location,
-              a.bio,
+              LEFT(a.bio, 220) AS bio,
               a.follower_count,
               a.profile_image_url,
               a.verified,
@@ -1743,7 +2195,7 @@ export async function getLiveTrendDetail(
             LEFT JOIN authors a ON a.id = e.author_id
             WHERE te.trend_id = $1
           ) sub
-          WHERE rn <= 60
+          WHERE rn <= 50
           ORDER BY COALESCE(published_at, observed_at) DESC
           LIMIT 150
           `,
@@ -1764,7 +2216,6 @@ export async function getLiveTrendDetail(
             nr.relationship_type,
             nr.platform,
             nr.occurred_at,
-            nr.metadata,
             nr.source_external_id,
             nr.target_external_id,
             sa.handle AS source_handle,
@@ -1772,20 +2223,20 @@ export async function getLiveTrendDetail(
             sa.follower_count AS source_followers,
             sa.profile_image_url AS source_avatar,
             sa.verified AS source_verified,
-            sa.bio AS source_bio,
+            LEFT(sa.bio, 180) AS source_bio,
             ta.handle AS target_handle,
             ta.display_name AS target_name,
             ta.follower_count AS target_followers,
             ta.profile_image_url AS target_avatar,
             ta.verified AS target_verified,
-            ta.bio AS target_bio
+            LEFT(ta.bio, 180) AS target_bio
           FROM network_relationships nr
           JOIN collections c ON c.id = nr.collection_id
           LEFT JOIN authors sa ON sa.id = nr.source_author_id
           LEFT JOIN authors ta ON ta.id = nr.target_author_id
           WHERE c.trend_id = $1
           ORDER BY nr.occurred_at ASC NULLS LAST
-          LIMIT 250
+          LIMIT 150
           `,
           [trendRow.id]
         ),
@@ -1860,7 +2311,7 @@ export async function getLiveTrendDetail(
         if (!mergedPoolMap.has(key)) mergedPoolMap.set(key, item);
       }
 
-      const bundle: RawTrendDetailBundle = {
+      return {
         id: trendRow.id,
         trendKey: trendRow.trend_key,
         name: trendRow.canonical_label,
@@ -1884,29 +2335,6 @@ export async function getLiveTrendDetail(
           Telegram: Number(trendRow.telegram_count || 0),
         },
       };
-
-      const expiresAt = Date.now() + SERVER_CACHE_TTL_MS;
-      setBoundedDetailCache(cache, bundle.id, bundle, expiresAt);
-      cache.detailAliasToId.set(aliasKey, { expiresAt, id: bundle.id });
-      cache.detailAliasToId.set(bundle.name.toLowerCase(), { expiresAt, id: bundle.id });
-      cache.detailAliasToId.set(bundle.name.replace(/^#/, "").toLowerCase(), { expiresAt, id: bundle.id });
-      cache.detailAliasToId.set(bundle.trendKey.toLowerCase(), { expiresAt, id: bundle.id });
-
-      return bundle;
-    })().finally(() => {
-      cache.detailInFlight.delete(inFlightKey);
-    });
-
-    cache.detailInFlight.set(inFlightKey, inFlightPromise);
-  }
-
-  const bundle = await inFlightPromise;
-  if (!bundle) return null;
-
-  return buildTrendDetailFromEvents({
-    ...bundle,
-    range,
-  });
 }
 
 function buildTrendDetailFromEvents(params: {
@@ -2133,6 +2561,53 @@ function buildTrendDetailFromEvents(params: {
         projectedDailyMentions,
       };
 
+  // Emotions over time from chronological trend_sentiment_snapshots history
+  const sentimentSnapshots = snapshots.filter(
+    (s) => s.sentiment_data && (s.sentiment_data.affect || s.sentiment_data.distribution)
+  );
+  const firstSentTs = sentimentSnapshots[0]?.captured_at
+    ? new Date(sentimentSnapshots[0].captured_at).getTime()
+    : 0;
+  const lastSentTs = sentimentSnapshots[sentimentSnapshots.length - 1]?.captured_at
+    ? new Date(sentimentSnapshots[sentimentSnapshots.length - 1].captured_at).getTime()
+    : 0;
+  const sentSpanHours = Math.max(0, (lastSentTs - firstSentTs) / 3_600_000);
+
+  const sentimentTimeline = sentimentSnapshots.map((s) => {
+    const d = new Date(s.captured_at || s.created_at || Date.now());
+    const rawEmo = mapSentimentDataToEmo(s.sentiment_data);
+    const emotions = {
+      excitement: rawEmo.excitement || 0,
+      supportive: rawEmo.supportive || 0,
+      anxiety: rawEmo.anxiety || 0,
+      sarcasm: rawEmo.sarcasm || 0,
+      against: rawEmo.against || 0,
+      neutral: rawEmo.neutral || 0,
+    };
+    const exc = emotions.excitement;
+    const sup = emotions.supportive;
+    const neu = emotions.neutral;
+    const agn = emotions.against;
+    const anx = emotions.anxiety;
+    const polarity = Number(
+      Math.max(1, Math.min(5, ((exc + sup + neu * 0.5) / 100) * 5 + ((agn + anx) / 100) * -1.1 + 1.4)).toFixed(2)
+    );
+    const label = Number.isNaN(d.getTime())
+      ? "—"
+      : sentSpanHours > 24
+        ? d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" }) +
+          " " +
+          d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" })
+        : d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
+    return {
+      timestamp: Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString(),
+      label,
+      polarity,
+      postCount: Number(s.post_count || 0),
+      emotions,
+    };
+  });
+
   // Emotions & real evidence quotes
   const emo = mapSentimentDataToEmo(latestWithAffect?.sentiment_data);
   const sortedByEngagement = [...events].sort(
@@ -2237,6 +2712,16 @@ function buildTrendDetailFromEvents(params: {
     if (!addedAny) break;
   }
 
+  const authorHandleByExtId = new Map<string, string>();
+  for (const ev of events) {
+    if (ev.author_external_id && (ev.handle || ev.display_name)) {
+      authorHandleByExtId.set(
+        String(ev.author_external_id).toLowerCase(),
+        String(ev.handle || ev.display_name).replace(/^@/, "")
+      );
+    }
+  }
+
   const realFeed = stratifiedEvents.map((ev, idx) => {
     const p = normalizePlatformDisplay(ev.platform);
     const fullText = (ev.title ? `${ev.title} — ${ev.content_text || ""}` : ev.content_text || "").trim();
@@ -2251,6 +2736,9 @@ function buildTrendDetailFromEvents(params: {
         : p.name === "Reddit" && !rawAuthor.startsWith("u/")
         ? `u/${rawAuthor}`
         : rawAuthor;
+    const replyTarget = ev.reply_to_author_id
+      ? authorHandleByExtId.get(String(ev.reply_to_author_id).toLowerCase()) || null
+      : null;
     return {
       id: ev.id || `ev-${idx}`,
       platform: p.name,
@@ -2260,6 +2748,10 @@ function buildTrendDetailFromEvents(params: {
       publishedAt: ev.published_at || ev.observed_at || null,
       likes: Number(ev.likes || 0),
       reposts: Number(ev.reposts || 0),
+      replies: Number(ev.replies || 0),
+      conversationId: ev.conversation_id ? String(ev.conversation_id) : null,
+      isReply: Boolean(ev.reply_to_author_id),
+      replyToHandle: replyTarget ? (p.name === "X" ? `@${replyTarget}` : replyTarget) : null,
       emotionKey: postEmotion,
       emotionLabel: meta.label,
       emotionColor: meta.color,
@@ -2329,6 +2821,7 @@ function buildTrendDetailFromEvents(params: {
     stateScores,
     languages,
     realFeed,
+    sentimentTimeline,
     networkGraph,
     googleTrendsTimeline,
     ageDistribution,
@@ -2345,12 +2838,14 @@ function buildRealTimeSeries(
   snapshots: any[],
   googleTimeline: { date: string; value: number }[],
   bucketCount: number,
-  range: string = "30D",
+  range: string = "1H",
   rawForecastPayload: any = null,
   totalVol: number = 0
 ) {
   const allDated = events
     .map((ev) => ({
+      pubTs: new Date(ev.published_at || ev.observed_at || 0).getTime(),
+      obsTs: new Date(ev.observed_at || ev.published_at || 0).getTime(),
       ts: new Date(ev.published_at || ev.observed_at || 0).getTime(),
       platform: normalizePlatformDisplay(ev.platform).name,
       text: (ev.title || ev.content_text || "").replace(/\s+/g, " ").trim(),
@@ -2379,13 +2874,43 @@ function buildRealTimeSeries(
   let datedEvents = allDated;
   let refMaxTs = Date.now();
   if (allDated.length >= 2) {
-    refMaxTs = allDated[allDated.length - 1].ts;
-    const inRange = allDated.filter((e) => e.ts >= refMaxTs - windowMs);
-    if (inRange.length >= minEventsForRange) {
-      datedEvents = inRange;
+    refMaxTs = Math.max(
+      allDated[allDated.length - 1].pubTs,
+      ...allDated.map((e) => e.obsTs),
+      snapTimes[snapTimes.length - 1] ?? 0
+    );
+    const cutoff = refMaxTs - windowMs;
+
+    // For each platform present in the trend, keep native published_at when >= 2 posts fall
+    // inside the selected window; otherwise align that platform's recently captured posts by
+    // observed_at so live Reddit/Telegram activity isn't wiped to flat 0 on short or 30D views.
+    const platformEffective: typeof allDated = [];
+    for (const plat of ["X", "Reddit", "Telegram"] as const) {
+      const platRows = allDated.filter((e) => e.platform === plat);
+      if (platRows.length === 0) continue;
+
+      const byPubInWin = platRows.filter((e) => e.pubTs >= cutoff && e.pubTs <= refMaxTs);
+      if (byPubInWin.length >= 2) {
+        platformEffective.push(...byPubInWin.map((e) => ({ ...e, ts: e.pubTs })));
+      } else {
+        const byObsInWin = platRows.filter((e) => e.obsTs >= cutoff && e.obsTs <= refMaxTs);
+        if (byObsInWin.length >= 1) {
+          platformEffective.push(...byObsInWin.map((e) => ({ ...e, ts: e.obsTs })));
+        } else {
+          platformEffective.push(...byPubInWin.map((e) => ({ ...e, ts: e.pubTs })));
+        }
+      }
+    }
+
+    if (platformEffective.length >= minEventsForRange) {
+      datedEvents = platformEffective.sort((a, b) => a.ts - b.ts);
     } else {
-      const within30d = allDated.filter((e) => e.ts >= refMaxTs - 30 * 86400_000);
-      if (within30d.length >= 4) datedEvents = within30d;
+      const within30d = allDated.filter((e) => e.obsTs >= refMaxTs - 30 * 86400_000);
+      if (within30d.length >= 4) {
+        datedEvents = within30d
+          .map((e) => ({ ...e, ts: e.pubTs >= refMaxTs - 30 * 86400_000 ? e.pubTs : e.obsTs }))
+          .sort((a, b) => a.ts - b.ts);
+      }
     }
   } else if (snapTimes.length > 0) {
     refMaxTs = snapTimes[snapTimes.length - 1];
@@ -2484,20 +3009,20 @@ function buildRealTimeSeries(
   });
 
   const nonNullTotals = totalCounts.filter((v): v is number => v !== null);
-  const peak = Math.max(
+  const platformPeak = Math.max(
     ...xCounts.map((v) => v ?? 0),
     ...rCounts.map((v) => v ?? 0),
     ...tCounts.map((v) => v ?? 0),
-    ...nonNullTotals,
     1
   );
+  const totalPeak = Math.max(...nonNullTotals, platformPeak, 1);
 
-  const norm = (arr: (number | null)[]) =>
-    arr.map((v) => (v === null ? null : Math.round((v / peak) * 100)));
-  const xNorm = norm(xCounts);
-  const rNorm = norm(rCounts);
-  const tNorm = norm(tCounts);
-  const totNorm = norm(totalCounts);
+  const normWith = (arr: (number | null)[], denom: number) =>
+    arr.map((v) => (v === null ? null : Math.round((v / denom) * 100)));
+  const xNorm = normWith(xCounts, platformPeak);
+  const rNorm = normWith(rCounts, platformPeak);
+  const tNorm = normWith(tCounts, platformPeak);
+  const totNorm = normWith(totalCounts, totalPeak);
 
   // Align spike markers directly with real peaks / sharp upward inflections on the total curve
   const validIndices = totNorm
@@ -3838,30 +4363,98 @@ function buildRealNetworkGraph(
     }
   });
 
-  // 8. Compute Segment-to-Segment Temporal & Explicit Diffusion Flows
-  const segmentFlows: any[] = [];
-  const crossSegCounts = new Map<string, number>();
+  // 8. Compute strictly chronological directed cross-segment flows (preserving temporal direction & sentiment shifts)
+  const segIdxById = new Map<string, number>();
+  const segMetaById = new Map<string, (typeof segmentsMeta)[number]>();
+  segmentsMeta.forEach((seg, idx) => {
+    segIdxById.set(seg.id, idx);
+    segMetaById.set(seg.id, seg);
+  });
+
+  const directedFlowAgg = new Map<
+    string,
+    {
+      fromId: string;
+      fromLabel: string;
+      toId: string;
+      toLabel: string;
+      explicitLinks: number;
+      step: number;
+      earliestTs: number;
+      fromSentiment: NodeSentiment;
+      toSentiment: NodeSentiment;
+    }
+  >();
+
   for (const e of rawEdges) {
     const sA = enrichedByKey.get(e.source.toLowerCase());
     const tA = enrichedByKey.get(e.target.toLowerCase());
     if (!sA || !tA || sA.segmentId === tA.segmentId) continue;
-    const key = `${sA.segmentId}->${tA.segmentId}`;
-    crossSegCounts.set(key, (crossSegCounts.get(key) || 0) + 1);
+
+    const sSegIdx = segIdxById.get(sA.segmentId);
+    const tSegIdx = segIdxById.get(tA.segmentId);
+    if (sSegIdx === undefined || tSegIdx === undefined) continue;
+    // Orient propagation strictly chronologically along observed links (earlier actor -> later actor).
+    // When timestamps fall within the same 60s window or are absent, fall back to explicit link direction when ordered.
+    let fromActor = sA;
+    let toActor = tA;
+    if (sA.firstTs > 0 && tA.firstTs > 0 && Math.abs(sA.firstTs - tA.firstTs) > 60_000) {
+      if (sA.firstTs > tA.firstTs) {
+        fromActor = tA;
+        toActor = sA;
+      }
+    } else if (sSegIdx > tSegIdx) {
+      continue;
+    }
+
+    const fromSeg = segMetaById.get(fromActor.segmentId);
+    const toSeg = segMetaById.get(toActor.segmentId);
+    if (!fromSeg || !toSeg || fromSeg.id === toSeg.id) continue;
+
+    const key = `${fromSeg.id}->${toSeg.id}`;
+    const edgeTs =
+      e.ts > 0
+        ? e.ts
+        : toActor.firstTs > 0
+          ? toActor.firstTs
+          : Infinity;
+    const cur = directedFlowAgg.get(key);
+    if (!cur) {
+      directedFlowAgg.set(key, {
+        fromId: fromSeg.id,
+        fromLabel: fromSeg.label,
+        toId: toSeg.id,
+        toLabel: toSeg.label,
+        explicitLinks: 1,
+        step: Math.max(fromSeg.step, toSeg.step),
+        earliestTs: edgeTs,
+        fromSentiment: fromSeg.dominantSentiment,
+        toSentiment: toSeg.dominantSentiment,
+      });
+    } else {
+      cur.explicitLinks += 1;
+      cur.earliestTs = Math.min(cur.earliestTs, edgeTs);
+    }
   }
-  for (let i = 0; i < segmentsMeta.length - 1; i++) {
-    const from = segmentsMeta[i];
-    const to = segmentsMeta[i + 1];
-    const fwd = crossSegCounts.get(`${from.id}->${to.id}`) || 0;
-    const rev = crossSegCounts.get(`${to.id}->${from.id}`) || 0;
-    segmentFlows.push({
-      fromId: from.id,
-      fromLabel: from.label,
-      toId: to.id,
-      toLabel: to.label,
-      explicitLinks: fwd + rev,
-      step: to.step,
-    });
-  }
+
+  const segmentFlows = Array.from(directedFlowAgg.values())
+    .sort((a, b) => {
+      if (Number.isFinite(a.earliestTs) && Number.isFinite(b.earliestTs) && a.earliestTs !== b.earliestTs) {
+        return a.earliestTs - b.earliestTs;
+      }
+      return a.step - b.step || b.explicitLinks - a.explicitLinks;
+    })
+    .map((item) => ({
+      fromId: item.fromId,
+      fromLabel: item.fromLabel,
+      toId: item.toId,
+      toLabel: item.toLabel,
+      explicitLinks: item.explicitLinks,
+      step: item.step,
+      fromSentiment: item.fromSentiment,
+      toSentiment: item.toSentiment,
+      firstTransitionAt: Number.isFinite(item.earliestTs) ? new Date(item.earliestTs).toISOString() : null,
+    }));
 
   // Summary KPIs
   const seedNode =

@@ -1,8 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import logging
 import os
 import signal
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -86,6 +88,16 @@ TELEGRAM_MESSAGES_PER_TREND = int(
 
 AUTHOR_LOOKUP_LIMIT = int(
     os.getenv("AUTHOR_LOOKUP_LIMIT", 5)
+)
+
+TREND_CONCURRENCY = max(
+    1,
+    int(os.getenv("TREND_CONCURRENCY", 4)),
+)
+
+AUTHOR_ENRICH_CONCURRENCY = max(
+    1,
+    int(os.getenv("AUTHOR_ENRICH_CONCURRENCY", 6)),
 )
 
 STREAM_KEY = "scrape:events"
@@ -297,40 +309,38 @@ def reddit_query(
 # HTTP
 # ============================================================
 
-http = requests.Session()
+_http_local = threading.local()
 
-http.headers.update({
-    "Accept": "application/json",
-})
-
-retry_strategy = Retry(
+_retry_strategy = Retry(
     total=2,
     connect=2,
-    read=2,
-    status=2,
-    backoff_factor=1,
+    read=1,
+    status=1,
+    backoff_factor=0.5,
     status_forcelist=(429, 500, 502, 503, 504),
     allowed_methods=frozenset(["GET"]),
     respect_retry_after_header=True,
 )
 
-http.mount(
-    "http://",
-    HTTPAdapter(
-        max_retries=retry_strategy,
-        pool_connections=20,
-        pool_maxsize=20,
-    ),
-)
 
-http.mount(
-    "https://",
-    HTTPAdapter(
-        max_retries=retry_strategy,
-        pool_connections=20,
-        pool_maxsize=20,
-    ),
-)
+def _get_http_session() -> requests.Session:
+    """Return a thread-local requests.Session for safe concurrent daemon calls."""
+    session = getattr(_http_local, "session", None)
+    if session is None:
+        session = requests.Session()
+        session.headers.update({"Accept": "application/json"})
+        adapter = HTTPAdapter(
+            max_retries=_retry_strategy,
+            pool_connections=20,
+            pool_maxsize=20,
+        )
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        _http_local.session = session
+    return session
+
+
+http = _get_http_session()
 
 
 # ============================================================
@@ -340,14 +350,14 @@ http.mount(
 def get_json(
     path: str,
     params: dict,
-    timeout: int = 60,
+    timeout: int = 45,
 ):
     url = (
         SCRAPER_API_URL
         + path
     )
 
-    response = http.get(
+    response = _get_http_session().get(
         url,
         params=params,
         timeout=timeout,
@@ -778,11 +788,19 @@ def collect_platform_events(
 # AUTHOR PROFILE ENRICHMENT
 # ============================================================
 
+_author_cache_lock = threading.Lock()
+_author_profile_cache: dict[str, tuple[float, list]] = {}
+_AUTHOR_CACHE_TTL = 3600.0
+_reddit_author_cooldown_until: float = 0.0
+
+
 def collect_author_profiles(
     events: list,
 ):
     if AUTHOR_LOOKUP_LIMIT <= 0:
         return []
+
+    global _reddit_author_cooldown_until
 
     profiles = []
 
@@ -812,77 +830,68 @@ def collect_author_profiles(
             if handle not in reddit_handles:
                 reddit_handles.append(handle)
 
-    x_handles = x_handles[
-        :AUTHOR_LOOKUP_LIMIT
-    ]
+    x_handles = x_handles[:AUTHOR_LOOKUP_LIMIT]
+    reddit_handles = reddit_handles[:AUTHOR_LOOKUP_LIMIT]
 
-    reddit_handles = reddit_handles[
-        :AUTHOR_LOOKUP_LIMIT
-    ]
+    tasks: list[tuple[str, str, str]] = []
+    now = time.monotonic()
 
-    # --------------------------------------------------------
-    # X
-    # --------------------------------------------------------
+    with _author_cache_lock:
+        for handle in x_handles:
+            ckey = f"x:{handle.lower()}"
+            cached = _author_profile_cache.get(ckey)
+            if cached and cached[0] > now:
+                profiles.extend(cached[1])
+            else:
+                tasks.append(("x", "/scrape/x/author", handle))
 
-    for handle in x_handles:
+        if _reddit_author_cooldown_until <= now:
+            for handle in reddit_handles:
+                ckey = f"reddit:{handle.lower()}"
+                cached = _author_profile_cache.get(ckey)
+                if cached and cached[0] > now:
+                    profiles.extend(cached[1])
+                else:
+                    tasks.append(("reddit", "/scrape/reddit/author", handle))
+
+    if not tasks:
+        return profiles
+
+    def _fetch_one_author(plat: str, path: str, handle: str) -> tuple[str, str, list]:
+        nonlocal_err = None
         try:
-            _, body = get_json(
-                "/scrape/x/author",
-                {"handle": handle},
-                timeout=15,
-            )
-
-            require_schema(
-                body,
-                f"X author {handle}",
-            )
-
-            author_profiles = canonical_author_profiles(
-                body
-            )
-
-            validate_profiles(author_profiles)
-
-            profiles.extend(author_profiles)
-
+            _, body = get_json(path, {"handle": handle}, timeout=12)
+            require_schema(body, f"{plat} author {handle}")
+            fetched = canonical_author_profiles(body)
+            validate_profiles(fetched)
+            return plat, handle, fetched
         except Exception as exc:
+            nonlocal_err = exc
             logging.warning(
-                f"X author lookup failed "
+                f"{plat.capitalize()} author lookup failed "
                 f"for {handle}: "
                 f"{type(exc).__name__}: {exc}"
             )
+            return plat, handle, []
 
-    # --------------------------------------------------------
-    # Reddit
-    # --------------------------------------------------------
+    with ThreadPoolExecutor(max_workers=min(AUTHOR_ENRICH_CONCURRENCY, len(tasks))) as pool:
+        futures = [pool.submit(_fetch_one_author, p, path, h) for p, path, h in tasks]
+        reddit_failures = 0
+        for fut in as_completed(futures):
+            plat, handle, fetched = fut.result()
+            ckey = f"{plat}:{handle.lower()}"
+            if fetched:
+                with _author_cache_lock:
+                    if len(_author_profile_cache) >= 500:
+                        _author_profile_cache.clear()
+                    _author_profile_cache[ckey] = (time.monotonic() + _AUTHOR_CACHE_TTL, fetched)
+                profiles.extend(fetched)
+            elif plat == "reddit":
+                reddit_failures += 1
 
-    for handle in reddit_handles:
-        try:
-            _, body = get_json(
-                "/scrape/reddit/author",
-                {"handle": handle},
-                timeout=15,
-            )
-
-            require_schema(
-                body,
-                f"Reddit author {handle}",
-            )
-
-            author_profiles = canonical_author_profiles(
-                body
-            )
-
-            validate_profiles(author_profiles)
-
-            profiles.extend(author_profiles)
-
-        except Exception as exc:
-            logging.warning(
-                f"Reddit author lookup failed "
-                f"for {handle}: "
-                f"{type(exc).__name__}: {exc}"
-            )
+        if reddit_failures >= 2:
+            with _author_cache_lock:
+                _reddit_author_cooldown_until = time.monotonic() + 600.0
 
     return profiles
 
@@ -1340,72 +1349,45 @@ def collect_one_trend(
     )
 
     # --------------------------------------------------------
-    # X
+    # X + REDDIT + TELEGRAM (PARALLEL)
     # --------------------------------------------------------
 
-    (
-        x_events,
-        x_profiles,
-        x_block,
-        _,
-    ) = collect_platform_events(
-        platform="x",
-        path="/scrape/x/tweets",
-        params={
-            "keyword": x_query,
-            "limit": POSTS_PER_TREND,
-        },
-    )
+    with ThreadPoolExecutor(max_workers=3) as platform_pool:
+        fut_x = platform_pool.submit(
+            collect_platform_events,
+            platform="x",
+            path="/scrape/x/tweets",
+            params={
+                "keyword": x_query,
+                "limit": POSTS_PER_TREND,
+            },
+        )
+        fut_reddit = platform_pool.submit(
+            collect_platform_events,
+            platform="reddit",
+            path="/scrape/reddit/search",
+            params={
+                "keyword": reddit_search_query,
+                "limit": REDDIT_POSTS_PER_TREND,
+            },
+        )
+        fut_telegram = platform_pool.submit(
+            collect_platform_events,
+            platform="telegram",
+            path="/scrape/telegram/search",
+            params={
+                "keyword": telegram_query,
+                "limit": TELEGRAM_MESSAGES_PER_TREND,
+            },
+        )
+
+        x_events, x_profiles, x_block, _ = fut_x.result()
+        reddit_events, reddit_profiles, reddit_block, _ = fut_reddit.result()
+        telegram_events, telegram_profiles, telegram_block, _ = fut_telegram.result()
 
     logging.info(
         f"{target_label}: "
-        f"X events={len(x_events)}"
-    )
-
-    # --------------------------------------------------------
-    # REDDIT
-    # --------------------------------------------------------
-
-    (
-        reddit_events,
-        reddit_profiles,
-        reddit_block,
-        _,
-    ) = collect_platform_events(
-        platform="reddit",
-        path="/scrape/reddit/search",
-        params={
-            "keyword": reddit_search_query,
-            "limit": REDDIT_POSTS_PER_TREND,
-        },
-    )
-
-    logging.info(
-        f"{target_label}: "
-        f"Reddit events={len(reddit_events)}"
-    )
-
-    # --------------------------------------------------------
-    # TELEGRAM
-    # --------------------------------------------------------
-
-    (
-        telegram_events,
-        telegram_profiles,
-        telegram_block,
-        _,
-    ) = collect_platform_events(
-        platform="telegram",
-        path="/scrape/telegram/search",
-        params={
-            "keyword": telegram_query,
-            "limit": TELEGRAM_MESSAGES_PER_TREND,
-        },
-    )
-
-    logging.info(
-        f"{target_label}: "
-        f"Telegram events={len(telegram_events)}"
+        f"X={len(x_events)} Reddit={len(reddit_events)} Telegram={len(telegram_events)}"
     )
 
     # --------------------------------------------------------
@@ -1528,6 +1510,7 @@ def collect_one_trend(
 # ============================================================
 
 _local_tier_stats: dict[str, dict] = {}
+_tier_stats_lock = threading.Lock()
 
 
 def _norm_tier_key(label: str) -> str:
@@ -1536,8 +1519,9 @@ def _norm_tier_key(label: str) -> str:
 
 def _get_tier_stat(label: str) -> dict:
     key = _norm_tier_key(label)
-    if key in _local_tier_stats:
-        return dict(_local_tier_stats[key])
+    with _tier_stats_lock:
+        if key in _local_tier_stats:
+            return dict(_local_tier_stats[key])
 
     if redis_client is not None:
         try:
@@ -1551,7 +1535,8 @@ def _get_tier_stat(label: str) -> dict:
                         "collections": int(parsed.get("collections", 0)),
                         "attempts": int(parsed.get("attempts", 0)),
                     }
-                    _local_tier_stats[key] = stat
+                    with _tier_stats_lock:
+                        _local_tier_stats[key] = stat
                     return dict(stat)
         except Exception as exc:
             logging.debug(f"Tier stat Redis read failed for {label}: {exc}")
@@ -1561,15 +1546,18 @@ def _get_tier_stat(label: str) -> dict:
 
 def _record_tier_stat(label: str, event_count: int) -> dict:
     key = _norm_tier_key(label)
-    stat = _get_tier_stat(label)
-    stat["label"] = label
-    stat["attempts"] = int(stat.get("attempts", 0)) + 1
-    stat["events"] = int(stat.get("events", 0)) + max(0, int(event_count))
-    if event_count > 0:
-        stat["collections"] = int(stat.get("collections", 0)) + 1
-    stat["updatedAt"] = utc_now()
-
-    _local_tier_stats[key] = stat
+    with _tier_stats_lock:
+        if key in _local_tier_stats:
+            stat = dict(_local_tier_stats[key])
+        else:
+            stat = {"label": label, "events": 0, "collections": 0, "attempts": 0}
+        stat["label"] = label
+        stat["attempts"] = int(stat.get("attempts", 0)) + 1
+        stat["events"] = int(stat.get("events", 0)) + max(0, int(event_count))
+        if event_count > 0:
+            stat["collections"] = int(stat.get("collections", 0)) + 1
+        stat["updatedAt"] = utc_now()
+        _local_tier_stats[key] = stat
 
     if redis_client is not None:
         try:
@@ -1831,7 +1819,7 @@ def run_daemon():
                 continue
 
             # =================================================
-            # COLLECT TRENDS PROGRESSIVELY BY TIER (5 -> 10 -> 15)
+            # COLLECT TRENDS CONCURRENTLY BY TIER (OR FULL BATCH)
             # =================================================
 
             tier_slices = _build_tier_slices(unique_trends)
@@ -1839,35 +1827,37 @@ def run_daemon():
                 if _shutdown_requested:
                     break
 
+                workers = min(TREND_CONCURRENCY, len(tier_trends))
                 logging.info(
                     f"Starting Tier {tier_idx + 1} (ranks {rank_start}-{rank_end}, "
-                    f"{len(tier_trends)} trend(s))"
+                    f"{len(tier_trends)} trend(s), concurrency={workers})"
                 )
 
-                for offset, trend_obj in enumerate(tier_trends):
-                    if _shutdown_requested:
-                        break
-
-                    rank_num = rank_start + offset
+                def _run_one_trend(rank_num: int, trend_obj: dict):
                     label = trend_obj["label"]
-
                     logging.info(
                         f"Processing trend [{rank_num}/{len(unique_trends)}] {label}"
                     )
-
                     collected_count = 0
                     try:
-                        _, collected_count = collect_one_trend(
-                            trend_obj
-                        )
+                        _, collected_count = collect_one_trend(trend_obj)
                     except Exception as exc:
                         logging.exception(
-                            f"Trend collection failed "
-                            f"for {label}: {exc}"
+                            f"Trend collection failed for {label}: {exc}"
                         )
                     finally:
                         if TIERED_SCRAPING_ENABLED:
                             _record_tier_stat(label, collected_count)
+                    return label, collected_count
+
+                with ThreadPoolExecutor(max_workers=workers) as trend_pool:
+                    future_map = {
+                        trend_pool.submit(_run_one_trend, rank_start + offset, trend_obj): trend_obj["label"]
+                        for offset, trend_obj in enumerate(tier_trends)
+                        if not _shutdown_requested
+                    }
+                    for fut in as_completed(future_map):
+                        fut.result()
 
                 if TIERED_SCRAPING_ENABLED and tier_idx + 1 < len(tier_slices):
                     next_start, next_end, _ = tier_slices[tier_idx + 1]

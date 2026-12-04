@@ -16,13 +16,41 @@ export function TrendChart({
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const curveRefs = useRef<Array<{ slug: string; pathEl: SVGPathElement; forecastEls: SVGElement[]; baseStroke: number }>>([]);
+  const pinnedIdxRef = useRef<number | null>(null);
+  const activeIdxRef = useRef<number | null>(null);
+  const totalBucketsRef = useRef<number>(12);
+  const showAtIndexRef = useRef<((i: number, clientPos?: { x: number; y: number }, pinned?: boolean) => void) | null>(null);
+  const clearReadoutRef = useRef<(() => void) | null>(null);
+
   const [tip, setTip] = useState<{ x: number; y: number; html: string } | null>(null);
   const [animKey, setAnimKey] = useState(0);
   const [focusedPlatform, setFocusedPlatform] = useState<string | null>(null);
+  const [hoveredPlatform, setHoveredPlatform] = useState<string | null>(null);
+  const [pinnedBucket, setPinnedBucket] = useState<{ idx: number; label: string } | null>(null);
 
   useEffect(() => {
+    pinnedIdxRef.current = null;
+    activeIdxRef.current = null;
+    setPinnedBucket(null);
+    setTip(null);
     setAnimKey((k) => k + 1);
   }, [topic?.id, range, region, forecast, focusedPlatform]);
+
+  // Smooth curve spotlight on legend hover/focus without re-triggering SVG stroke animation
+  useEffect(() => {
+    if (focusedPlatform) return;
+    curveRefs.current.forEach(({ slug, pathEl, forecastEls, baseStroke }) => {
+      const isHighlighted = hoveredPlatform === slug;
+      const isDimmed = hoveredPlatform !== null && !isHighlighted;
+      pathEl.style.opacity = isDimmed ? "0.2" : "1";
+      pathEl.setAttribute("stroke-width", String(isHighlighted ? baseStroke + 0.7 : baseStroke));
+      forecastEls.forEach((fEl, idx) => {
+        const targetOpacity = isDimmed ? (idx === 0 ? "0.14" : "0.02") : idx === 0 ? "0.68" : "0.06";
+        fEl.style.opacity = targetOpacity;
+      });
+    });
+  }, [hoveredPlatform, focusedPlatform]);
 
   useEffect(() => {
     const obs = new IntersectionObserver(
@@ -56,8 +84,9 @@ export function TrendChart({
     if (!svgRef.current) return;
     const svg = svgRef.current;
     svg.innerHTML = "";
+    curveRefs.current = [];
 
-    const R = RANGES.find((r) => r.id === range) || RANGES[RANGES.length - 1];
+    const R = RANGES.find((r) => r.id === range) || RANGES[0];
     const realSeries = topic?.seriesByPlatform;
     const hasRealSeries = realSeries && Array.isArray(realSeries.labels) && realSeries.labels.length >= 2;
     const n = hasRealSeries ? realSeries.labels.length : R.n;
@@ -122,7 +151,7 @@ export function TrendChart({
       x2: "0",
       y2: "1",
     });
-    const areaColor = activePlatformMeta ? activePlatformMeta.c : "#1a73e8";
+    const areaColor = activePlatformMeta ? activePlatformMeta.c : "#2F65D9";
     areaGrad.appendChild(el("stop", { offset: "0%", "stop-color": areaColor, "stop-opacity": "0.14" }));
     areaGrad.appendChild(el("stop", { offset: "100%", "stop-color": areaColor, "stop-opacity": "0.0" }));
     defs.appendChild(areaGrad);
@@ -356,8 +385,11 @@ export function TrendChart({
           inSegment = false;
         }
       }
+      let pathEl: SVGPathElement | null = null;
+      const forecastEls: SVGElement[] = [];
+
       if (dParts.length > 0) {
-        const pathEl = el("path", {
+        pathEl = el("path", {
           d: dParts.join(" "),
           fill: "none",
           stroke: p.c,
@@ -365,7 +397,7 @@ export function TrendChart({
           "stroke-linejoin": "round",
           "stroke-linecap": "round",
           opacity: "1",
-          style: "transition: opacity 0.2s ease;",
+          style: "transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), stroke-width 150ms ease;",
         }) as SVGPathElement;
         svg.appendChild(pathEl);
 
@@ -373,7 +405,8 @@ export function TrendChart({
         pathEl.style.strokeDasharray = `${pathLength}`;
         pathEl.style.strokeDashoffset = `${pathLength}`;
         requestAnimationFrame(() => {
-          pathEl.style.transition = `stroke-dashoffset 1.2s cubic-bezier(0.16, 1, 0.3, 1) ${pIdx * 0.14}s, opacity 0.2s ease`;
+          if (!pathEl) return;
+          pathEl.style.transition = `stroke-dashoffset 1.15s cubic-bezier(0.16, 1, 0.3, 1) ${pIdx * 0.12}s, opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), stroke-width 150ms ease`;
           pathEl.style.strokeDashoffset = "0";
         });
       }
@@ -390,9 +423,10 @@ export function TrendChart({
           "stroke-dasharray": "5 5",
           opacity: "0",
           "stroke-linecap": "round",
-          style: `transition: opacity 0.7s ease ${0.9 + pIdx * 0.1}s;`,
+          style: `transition: opacity 0.6s ease ${0.85 + pIdx * 0.1}s;`,
         });
         svg.appendChild(forecastPath);
+        forecastEls.push(forecastPath);
 
         const up = tailSlice
           .map((v, i) => `${i === 0 ? "M" : "L"} ${x(n - 1 + i)} ${y(Math.min(100, v + i * 1.8))}`)
@@ -405,14 +439,19 @@ export function TrendChart({
           d: `${up} ${dn} Z`,
           fill: p.c,
           opacity: "0",
-          style: `transition: opacity 0.7s ease ${0.9 + pIdx * 0.1}s;`,
+          style: `transition: opacity 0.6s ease ${0.85 + pIdx * 0.1}s;`,
         });
         svg.appendChild(forecastPolygon);
+        forecastEls.push(forecastPolygon);
 
         requestAnimationFrame(() => {
           forecastPath.style.opacity = "0.68";
           forecastPolygon.style.opacity = "0.06";
         });
+      }
+
+      if (pathEl) {
+        curveRefs.current.push({ slug: p.slug, pathEl, forecastEls, baseStroke: strokeW });
       }
     });
 
@@ -459,37 +498,9 @@ export function TrendChart({
       });
     }
 
-    // Timeline Spike Markers cleanly tucked between baseline (230) and axis labels (282)
-    (topic.events || []).forEach((e: any, eIdx: number) => {
-      const i = Math.max(0, Math.min(n - 1, Math.round(e.at * (n - 1))));
-      const mX = x(i);
-      const mY = ZERO_Y + 17; // 247 (well above y=282 labels)
-      const m = el("polygon", {
-        points: `${mX},${ZERO_Y + 10} ${mX + 6},${mY} ${mX},${ZERO_Y + 24} ${mX - 6},${mY}`,
-        fill: C.blue,
-        opacity: "0",
-        class: "node cursor-pointer",
-        style: `transform-origin: ${mX}px ${mY}px; transform: scale(0); transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) ${
-          0.7 + eIdx * 0.14
-        }s, opacity 0.3s ease ${0.7 + eIdx * 0.14}s;`,
-      });
-      m.addEventListener("mouseenter", (ev: any) => {
-        const host = svg.parentElement!.getBoundingClientRect();
-        setTip({
-          x: ev.clientX - host.left,
-          y: ev.clientY - host.top,
-          html: `<p class="font-bold text-gray-900 mb-1">${e.t}</p><p class="text-gray-600">${labels[i]} · <span class="text-[#1a73e8] font-semibold">${e.v}</span></p>`,
-        });
-      });
-      m.addEventListener("mouseleave", () => setTip(null));
-      svg.appendChild(m);
-      requestAnimationFrame(() => {
-        m.style.opacity = "0.95";
-        m.style.transform = "scale(1)";
-      });
-    });
+    // Crosshair + pointer/keyboard/click-to-pin readout
+    totalBucketsRef.current = total;
 
-    // Crosshair + hover readout
     const hv = el("line", {
       x1: "0",
       x2: "0",
@@ -499,56 +510,45 @@ export function TrendChart({
       "stroke-width": "1.5",
       "stroke-dasharray": "4 4",
       opacity: "0",
-      style: "transition: all 0.1s; pointer-events: none;",
+      style: "transition: opacity 120ms ease; pointer-events: none;",
     });
     svg.appendChild(hv);
 
     const dots = platforms.map((p) => {
       const dot = el("circle", {
-        r: "4",
+        r: "4.2",
         fill: p.c,
         stroke: "#fff",
-        "stroke-width": "1.5",
+        "stroke-width": "1.75",
         opacity: "0",
-        style: "transition: all 0.1s; pointer-events: none;",
+        style: "transition: opacity 120ms ease; pointer-events: none;",
       });
       svg.appendChild(dot);
       return dot;
     });
 
-    const over = el("rect", {
-      x: String(L),
-      y: String(T),
-      width: String(W),
-      height: String(H),
-      fill: "transparent",
-      style: "cursor: crosshair;",
-    });
-    svg.appendChild(over);
-
-    over.addEventListener("mousemove", (ev: any) => {
-      const r = svg.getBoundingClientRect();
-      const vx = ((ev.clientX - r.left) / r.width) * 1000;
-      let i = Math.round(((vx - L) / W) * (total - 1));
-      i = Math.max(0, Math.min(total - 1, i));
-
-      hv.setAttribute("x1", String(x(i)));
-      hv.setAttribute("x2", String(x(i)));
+    const showAtIndex = (i: number, clientPos?: { x: number; y: number }, isPinned = false) => {
+      const clamped = Math.max(0, Math.min(total - 1, i));
+      activeIdxRef.current = clamped;
+      hv.setAttribute("x1", String(x(clamped)));
+      hv.setAttribute("x2", String(x(clamped)));
+      hv.setAttribute("stroke", isPinned ? "#2F65D9" : "#cbd5e1");
+      hv.setAttribute("stroke-dasharray", isPinned ? "none" : "4 4");
       hv.setAttribute("opacity", "1");
 
       let tooltipRows = "";
-      const isBucketMissing = i < n && totalHist[i] === null;
+      const isBucketMissing = clamped < n && totalHist[clamped] === null;
 
       if (isBucketMissing) {
         dots.forEach((d) => d.setAttribute("opacity", "0"));
         tooltipRows = `<p class="text-[11px] text-gray-500 mt-1">No data collected in this window</p>`;
       } else {
         platforms.forEach((p, pIdx) => {
-          const val = seriesData[pIdx][i];
-          const rawCount = i < n ? rawCountsByPlatform[pIdx]?.[i] : null;
+          const val = seriesData[pIdx][clamped];
+          const rawCount = clamped < n ? rawCountsByPlatform[pIdx]?.[clamped] : null;
           const showDot = focusedIdx < 0 || focusedIdx === pIdx;
           if (showDot && val !== null && val !== undefined) {
-            dots[pIdx].setAttribute("cx", String(x(i)));
+            dots[pIdx].setAttribute("cx", String(x(clamped)));
             dots[pIdx].setAttribute("cy", String(y(val)));
             dots[pIdx].setAttribute("opacity", "1");
           } else {
@@ -568,27 +568,131 @@ export function TrendChart({
         });
       }
 
-      const lbl = i < n ? labels[i] : `+${i - n + 1} ${R.step} ahead`;
+      const lbl = clamped < n ? labels[clamped] : `+${clamped - n + 1} ${R.step} ahead`;
+      const svgRect = svg.getBoundingClientRect();
       const host = svg.parentElement!.getBoundingClientRect();
+      const computedX = clientPos
+        ? clientPos.x - host.left
+        : svgRect.left - host.left + (x(clamped) / 1000) * svgRect.width;
+      const computedY = clientPos ? clientPos.y - host.top : svgRect.top - host.top + 48;
+
       setTip({
-        x: ev.clientX - host.left,
-        y: ev.clientY - host.top,
-        html: `<p class="font-bold text-gray-700 mb-1.5 border-b border-gray-100 pb-1.5">${lbl}${
-          i >= n ? ' <span class="text-[#1a73e8] font-medium ml-1">· Predicted</span>' : ""
-        }</p>${tooltipRows}`,
+        x: computedX,
+        y: computedY,
+        html: `<div class="flex items-center justify-between gap-3 mb-1.5 border-b border-gray-100 pb-1.5"><p class="font-bold text-gray-700">${lbl}${
+          clamped >= n ? ' <span class="text-[#2F65D9] font-medium ml-1">· Predicted</span>' : ""
+        }</p>${isPinned ? '<span class="text-[9.5px] font-bold uppercase tracking-wider text-[#2F65D9] bg-blue-50 px-1.5 py-0.5 rounded">Pinned</span>' : ""}</div>${tooltipRows}`,
+      });
+    };
+
+    const clearReadout = () => {
+      hv.setAttribute("opacity", "0");
+      dots.forEach((d) => d.setAttribute("opacity", "0"));
+      activeIdxRef.current = null;
+      setTip(null);
+    };
+
+    showAtIndexRef.current = showAtIndex;
+    clearReadoutRef.current = clearReadout;
+
+    // Timeline Spike Markers cleanly tucked between baseline (230) and axis labels (282)
+    (topic.events || []).forEach((e: any, eIdx: number) => {
+      const i = Math.max(0, Math.min(n - 1, Math.round(e.at * (n - 1))));
+      const mX = x(i);
+      const mY = ZERO_Y + 17; // 247 (well above y=282 labels)
+      const m = el("polygon", {
+        points: `${mX},${ZERO_Y + 10} ${mX + 6},${mY} ${mX},${ZERO_Y + 24} ${mX - 6},${mY}`,
+        fill: C.blue,
+        opacity: "0",
+        class: "node cursor-pointer",
+        style: `transform-origin: ${mX}px ${mY}px; transform: scale(0.65); transition: transform 350ms cubic-bezier(0.23, 1, 0.32, 1) ${
+          0.55 + eIdx * 0.1
+        }s, opacity 240ms ease ${0.55 + eIdx * 0.1}s;`,
+      });
+      m.addEventListener("mouseenter", (ev: any) => {
+        m.style.transition = "transform 160ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease";
+        m.style.transform = "scale(1.24)";
+        if (pinnedIdxRef.current !== null) return;
+        const host = svg.parentElement!.getBoundingClientRect();
+        setTip({
+          x: ev.clientX - host.left,
+          y: ev.clientY - host.top,
+          html: `<p class="font-bold text-gray-900 mb-1">${e.t}</p><p class="text-gray-600">${labels[i]} · <span class="text-[#2F65D9] font-semibold">${e.v}</span></p><p class="text-[10px] text-gray-400 mt-1">Click marker to pin breakdown</p>`,
+        });
+      });
+      m.addEventListener("mouseleave", () => {
+        m.style.transform = "scale(1)";
+        if (pinnedIdxRef.current !== null) {
+          showAtIndex(pinnedIdxRef.current, undefined, true);
+        } else {
+          setTip(null);
+        }
+      });
+      m.addEventListener("click", (ev: any) => {
+        ev.stopPropagation();
+        if (pinnedIdxRef.current === i) {
+          pinnedIdxRef.current = null;
+          setPinnedBucket(null);
+          clearReadout();
+        } else {
+          pinnedIdxRef.current = i;
+          setPinnedBucket({ idx: i, label: labels[i] || `Step ${i + 1}` });
+          showAtIndex(i, { x: ev.clientX, y: ev.clientY }, true);
+        }
+      });
+      svg.appendChild(m);
+      requestAnimationFrame(() => {
+        m.style.opacity = "0.95";
+        m.style.transform = "scale(1)";
       });
     });
 
+    const over = el("rect", {
+      x: String(L),
+      y: String(T),
+      width: String(W),
+      height: String(H),
+      fill: "transparent",
+      style: "cursor: crosshair; touch-action: pan-y;",
+    });
+    svg.appendChild(over);
+
+    const idxFromClientX = (clientX: number) => {
+      const r = svg.getBoundingClientRect();
+      const vx = ((clientX - r.left) / Math.max(1, r.width)) * 1000;
+      return Math.max(0, Math.min(total - 1, Math.round(((vx - L) / W) * (total - 1))));
+    };
+
+    over.addEventListener("pointermove", (ev: any) => {
+      if (pinnedIdxRef.current !== null) return;
+      const i = idxFromClientX(ev.clientX);
+      showAtIndex(i, { x: ev.clientX, y: ev.clientY }, false);
+    });
+
+    over.addEventListener("pointerdown", (ev: any) => {
+      const i = idxFromClientX(ev.clientX);
+      if (pinnedIdxRef.current === i) {
+        pinnedIdxRef.current = null;
+        setPinnedBucket(null);
+        showAtIndex(i, { x: ev.clientX, y: ev.clientY }, false);
+      } else {
+        pinnedIdxRef.current = i;
+        const lbl = i < n ? labels[i] : `+${i - n + 1} ${R.step}`;
+        setPinnedBucket({ idx: i, label: lbl });
+        showAtIndex(i, { x: ev.clientX, y: ev.clientY }, true);
+      }
+    });
+
     over.addEventListener("mouseleave", () => {
-      hv.setAttribute("opacity", "0");
-      dots.forEach((d) => d.setAttribute("opacity", "0"));
-      setTip(null);
+      if (pinnedIdxRef.current === null) {
+        clearReadout();
+      }
     });
   }, [topic, range, region, forecast, animKey, focusedPlatform]);
 
   const realSeries = topic?.seriesByPlatform;
   const hasRealSeries = realSeries && Array.isArray(realSeries.total) && realSeries.total.length >= 2;
-  const R = RANGES.find((r) => r.id === range) || RANGES[RANGES.length - 1];
+  const R = RANGES.find((r) => r.id === range) || RANGES[0];
   const realN = hasRealSeries ? realSeries.total.length : R.n;
   const rawHist = hasRealSeries ? realSeries.total : seriesFor(topic, range, region);
   const cleanHist = rawHist.filter((v: number | null): v is number => v !== null);
@@ -650,26 +754,26 @@ export function TrendChart({
     <>
       {forecast && (
         <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 mb-4">
-          <div className="bg-[#F4F5F7] border border-gray-200 px-3 py-1.5 rounded-xl flex items-center gap-2.5">
+          <div className="bg-[#F4F6FA] border border-[#DCE2EC] px-3 py-1.5 rounded-xl flex items-center gap-2.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]">
             <span className="flex items-center h-full">
               <svg width="18" height="11" className="overflow-visible">
-                <polyline points={peakSpark} fill="none" stroke="#1a73e8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <polyline points={peakSpark} fill="none" stroke="#2F65D9" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </span>
-            <span className="text-[#1a73e8] font-bold text-[10.5px] uppercase tracking-[0.06em]">
+            <span className="text-[#2F65D9] font-bold text-[10.5px] uppercase tracking-[0.06em]">
               Projected Peak:
             </span>
             <span className="text-gray-900 font-bold text-[12px] tnum">
               {forecastPeakIndex} / 100 INDEX
             </span>
           </div>
-          <div className="bg-[#F4F5F7] border border-gray-200 px-3 py-1.5 rounded-xl flex items-center gap-2.5">
+          <div className="bg-[#F4F6FA] border border-[#DCE2EC] px-3 py-1.5 rounded-xl flex items-center gap-2.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]">
             <span className="flex items-center h-full">
               <svg width="18" height="11" className="overflow-visible">
-                <polyline points={volSpark} fill="none" stroke="#1a73e8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <polyline points={volSpark} fill="none" stroke="#2F65D9" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </span>
-            <span className="text-[#1a73e8] font-bold text-[10.5px] uppercase tracking-[0.06em]">
+            <span className="text-[#2F65D9] font-bold text-[10.5px] uppercase tracking-[0.06em]">
               Projected:
             </span>
             <span className="text-gray-900 font-bold text-[12px] tnum">
@@ -681,39 +785,70 @@ export function TrendChart({
 
       <div
         ref={containerRef}
-        className="relative bg-white rounded-xl border border-gray-200/80 px-2 sm:px-4 pt-3.5 pb-3 shadow-xs interactive-card"
+        className="relative trends-plate-3d rounded-2xl px-2 sm:px-4 pt-3.5 pb-3 interactive-card"
       >
-        {/* Interactive Platform Legend & Missing-Data Coverage Note */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2 mb-1 border-b border-gray-100">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Highlight platform curve">
+        {/* Interactive Platform Legend & Pin / Coverage Status */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2 mb-1 border-b border-[#E6EAF2]">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Highlight or isolate platform curve">
             {legendItems.map((item) => {
               const active = focusedPlatform === item.slug;
+              const isPreview = hoveredPlatform === item.slug && !focusedPlatform;
               return (
                 <button
                   key={item.slug}
                   type="button"
-                  onClick={() => setFocusedPlatform(active ? null : item.slug)}
+                  onMouseEnter={() => setHoveredPlatform(item.slug)}
+                  onMouseLeave={() => setHoveredPlatform((prev) => (prev === item.slug ? null : prev))}
+                  onFocus={() => setHoveredPlatform(item.slug)}
+                  onBlur={() => setHoveredPlatform((prev) => (prev === item.slug ? null : prev))}
+                  onClick={() => {
+                    setHoveredPlatform(null);
+                    setFocusedPlatform(active ? null : item.slug);
+                  }}
                   aria-pressed={active}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer border ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border active:scale-[0.97] transition-[transform,background-color,border-color,color,box-shadow] duration-150 ${
                     active
-                      ? "bg-[#F4F5F7] border-gray-300 text-gray-950 shadow-2xs"
-                      : focusedPlatform
-                        ? "border-transparent text-gray-400 hover:text-gray-700"
-                        : "border-transparent text-gray-600 hover:bg-[#F4F5F7]"
+                      ? "bg-[#F4F6FA] border-[#CFD8E6] text-gray-950 shadow-2xs"
+                      : isPreview
+                        ? "bg-[#F4F6FA]/80 border-[#DCE2EC] text-gray-950"
+                        : focusedPlatform
+                          ? "border-transparent text-gray-400 hover:text-gray-700"
+                          : "border-transparent text-gray-600 hover:bg-[#F4F6FA]"
                   }`}
                 >
-                  <span className="w-2.5 h-0.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
+                  <span
+                    className={`rounded-full shrink-0 transition-[width,height] duration-150 ${
+                      isPreview || active ? "w-3 h-[3px]" : "w-2.5 h-0.5"
+                    }`}
+                    style={{ backgroundColor: item.color }}
+                  />
                   <span>{item.label}</span>
                 </button>
               );
             })}
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {pinnedBucket && (
+              <button
+                type="button"
+                onClick={() => {
+                  pinnedIdxRef.current = null;
+                  setPinnedBucket(null);
+                  clearReadoutRef.current?.();
+                }}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-700 bg-[#F4F6FA] hover:bg-[#E4E9F2] border border-[#DCE2EC] px-2 py-0.5 rounded-md cursor-pointer active:scale-[0.97] transition-[background-color,transform] duration-150 tnum"
+                title="Clear pinned interval (Esc)"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2F65D9]" />
+                <span>Pinned: {pinnedBucket.label}</span>
+                <span className="font-bold text-gray-500">×</span>
+              </button>
+            )}
             {focusedMeta && (
               <button
                 type="button"
                 onClick={() => setFocusedPlatform(null)}
-                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#1a73e8] bg-blue-50/70 hover:bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-md transition-colors cursor-pointer tnum"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2F65D9] bg-[#EDF2FC] hover:bg-[#DCE7FB] border border-[#C8D8F5] px-2 py-0.5 rounded-md cursor-pointer active:scale-[0.97] transition-[background-color,transform] duration-150 tnum"
               >
                 <span>
                   {focusedRawPeak === 0
@@ -725,7 +860,7 @@ export function TrendChart({
                 <span className="font-bold">×</span>
               </button>
             )}
-            {realSeries?.coverageStartLabel && !focusedMeta && (
+            {realSeries?.coverageStartLabel && !focusedMeta && !pinnedBucket && (
               <span className="text-[11px] font-medium text-gray-500">
                 {realSeries.coverageStartLabel}
               </span>
@@ -733,16 +868,63 @@ export function TrendChart({
           </div>
         </div>
 
-        <svg
-          ref={svgRef}
-          viewBox="0 0 1000 300"
-          style={{ width: "100%", height: "auto", aspectRatio: "1000/300", overflow: "visible" }}
-        />
+        <div
+          tabIndex={0}
+          role="region"
+          aria-roledescription="interactive chart"
+          aria-label="Interest over time chart. Use left and right arrow keys to step across time buckets, Enter to pin, and Escape to clear."
+          onKeyDown={(e) => {
+            const maxIdx = Math.max(0, totalBucketsRef.current - 1);
+            if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+              e.preventDefault();
+              const cur = activeIdxRef.current ?? (e.key === "ArrowRight" ? -1 : maxIdx + 1);
+              const next = e.key === "ArrowRight" ? Math.min(maxIdx, cur + 1) : Math.max(0, cur - 1);
+              const keepPin = pinnedIdxRef.current !== null;
+              if (keepPin) pinnedIdxRef.current = next;
+              showAtIndexRef.current?.(next, undefined, keepPin);
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              const keepPin = pinnedIdxRef.current !== null;
+              if (keepPin) pinnedIdxRef.current = 0;
+              showAtIndexRef.current?.(0, undefined, keepPin);
+            } else if (e.key === "End") {
+              e.preventDefault();
+              const keepPin = pinnedIdxRef.current !== null;
+              if (keepPin) pinnedIdxRef.current = maxIdx;
+              showAtIndexRef.current?.(maxIdx, undefined, keepPin);
+            } else if (e.key === "Enter" || e.key === " ") {
+              if (activeIdxRef.current === null) return;
+              e.preventDefault();
+              const idx = activeIdxRef.current;
+              if (pinnedIdxRef.current === idx) {
+                pinnedIdxRef.current = null;
+                setPinnedBucket(null);
+                showAtIndexRef.current?.(idx, undefined, false);
+              } else {
+                pinnedIdxRef.current = idx;
+                const lbl = idx < realN ? (realSeries?.labels?.[idx] ?? `Step ${idx + 1}`) : `+${idx - realN + 1} ${R.step}`;
+                setPinnedBucket({ idx, label: lbl });
+                showAtIndexRef.current?.(idx, undefined, true);
+              }
+            } else if (e.key === "Escape") {
+              pinnedIdxRef.current = null;
+              setPinnedBucket(null);
+              clearReadoutRef.current?.();
+            }
+          }}
+          className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[#2F65D9]/50"
+        >
+          <svg
+            ref={svgRef}
+            viewBox="0 0 1000 300"
+            style={{ width: "100%", height: "auto", aspectRatio: "1000/300", overflow: "visible" }}
+          />
+        </div>
 
         <div className="flex items-center justify-between flex-wrap gap-2 mt-2 pt-2.5 border-t border-gray-100 px-2">
           <p className="text-[11.5px] text-gray-500 font-medium flex items-center gap-2">
-            <span className="w-2 h-2 rotate-45 bg-[#1a73e8] inline-block shrink-0" aria-hidden="true" />
-            Markers sit at detected activity peaks — hover one for the trigger post.
+            <span className="w-2 h-2 rotate-45 bg-[#2F65D9] inline-block shrink-0" aria-hidden="true" />
+            Click chart or peak diamonds to pin · Hover legend to spotlight · ←/→ keys to scrub.
           </p>
           {realSeries?.total?.some((v: number | null) => v === null) && (
             <span className="text-[11px] text-gray-500 font-medium flex items-center gap-1.5">
@@ -754,8 +936,11 @@ export function TrendChart({
 
         {tip && (
           <div
-            className="absolute z-20 pointer-events-none bg-white border border-gray-200 shadow-lg rounded-lg px-3 py-2 text-xs min-w-[145px] transition-all duration-100 ease-out"
-            style={{ left: Math.min(tip.x + 16, 600), top: Math.max(8, tip.y - 24) }}
+            className="absolute z-20 pointer-events-none bg-white/95 backdrop-blur-xs border border-gray-200 shadow-lg rounded-lg px-3 py-2 text-xs min-w-[155px] transition-[left,top,opacity,transform] duration-100 ease-out"
+            style={{
+              left: Math.max(12, Math.min(tip.x + 16, (containerRef.current?.clientWidth || 720) - 215)),
+              top: Math.max(8, tip.y - 24),
+            }}
             dangerouslySetInnerHTML={{ __html: tip.html }}
           />
         )}

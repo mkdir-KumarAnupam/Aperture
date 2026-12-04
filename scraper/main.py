@@ -28,6 +28,7 @@ from app.clients.x import (
     fetch_x_trends,
     fetch_x_tweets,
     fetch_x_author,
+    get_x_pool_status,
 )
 
 from app.clients.reddit import (
@@ -609,6 +610,7 @@ async def health():
         "status": "ok",
         "schemaVersion": SCHEMA_VERSION,
         "collectorVersion": COLLECTOR_VERSION,
+        "xPool": get_x_pool_status(),
     }
 
 

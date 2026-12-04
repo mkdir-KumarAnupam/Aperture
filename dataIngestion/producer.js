@@ -72,11 +72,11 @@ const CONFIG = Object.freeze({
 
   schemaVersion: "1.0.0",
 
-  // Poll Redis every 30 seconds.
-  pollIntervalMs: 30_000,
+  // Poll Redis every 4 seconds when idle (drains immediately when full batch received).
+  pollIntervalMs: Number(process.env.PRODUCER_POLL_INTERVAL_MS || 4_000),
 
   // Maximum number of messages fetched per read.
-  batchLimit: 15,
+  batchLimit: Number(process.env.PRODUCER_BATCH_LIMIT || 30),
 
   supportedPlatforms: [
     "x",
@@ -84,6 +84,84 @@ const CONFIG = Object.freeze({
     "telegram",
   ],
 });
+
+const TELEMETRY_PRODUCER_KEY = "aperture:telemetry:producer";
+let lastHeartbeatSyncMs = 0;
+
+function publishProducerTelemetry({
+  pollDurationMs,
+  dispatchedFlows = 0,
+  dispatchedEvents = 0,
+  streamLagMs = null,
+  reclaimedCount = 0,
+  validationFailures = 0,
+  failed = false,
+  errorMessage = null,
+  force = false,
+} = {}) {
+  try {
+    if (!localSharedRedis) return;
+    const nowMs = Date.now();
+    const isIdlePoll = dispatchedFlows === 0 && reclaimedCount === 0 && validationFailures === 0 && !failed;
+    if (isIdlePoll && !force && nowMs - lastHeartbeatSyncMs < 20_000) {
+      return;
+    }
+    lastHeartbeatSyncMs = nowMs;
+
+    const nowIso = new Date(nowMs).toISOString();
+    const mem = process.memoryUsage();
+    const fields = {
+      lastHeartbeatAt: nowIso,
+      pid: String(process.pid),
+      pollIntervalMs: String(CONFIG.pollIntervalMs),
+      batchLimit: String(CONFIG.batchLimit),
+      rssMb: String(Math.round(mem.rss / 1024 / 1024)),
+      heapUsedMb: String(Math.round(mem.heapUsed / 1024 / 1024)),
+    };
+    if (pollDurationMs != null) {
+      fields.lastPollDurationMs = String(Math.round(pollDurationMs));
+    }
+    if (dispatchedFlows > 0) {
+      fields.lastDispatchAt = nowIso;
+      fields.lastDispatchDurationMs = String(Math.round(pollDurationMs || 0));
+      fields.lastDispatchFlows = String(dispatchedFlows);
+      fields.lastDispatchEvents = String(dispatchedEvents);
+    }
+    if (streamLagMs != null && Number.isFinite(streamLagMs)) {
+      fields.lastStreamLagMs = String(Math.max(0, Math.round(streamLagMs)));
+    }
+    if (errorMessage) {
+      fields.lastError = String(errorMessage).slice(0, 240);
+      fields.lastErrorAt = nowIso;
+    }
+
+    const pipe = localSharedRedis.pipeline();
+    pipe.hset(TELEMETRY_PRODUCER_KEY, fields);
+    if (pollDurationMs != null) {
+      pipe.hincrby(TELEMETRY_PRODUCER_KEY, "totalPolls", 1);
+      pipe.hincrby(TELEMETRY_PRODUCER_KEY, "totalPollMs", Math.round(pollDurationMs));
+    }
+    if (dispatchedFlows > 0) {
+      pipe.hincrby(TELEMETRY_PRODUCER_KEY, "dispatchedPolls", 1);
+      pipe.hincrby(TELEMETRY_PRODUCER_KEY, "totalFlowsDispatched", dispatchedFlows);
+      pipe.hincrby(TELEMETRY_PRODUCER_KEY, "totalEventsDispatched", dispatchedEvents);
+    } else if (pollDurationMs != null && !failed) {
+      pipe.hincrby(TELEMETRY_PRODUCER_KEY, "emptyPolls", 1);
+    }
+    if (reclaimedCount > 0) {
+      pipe.hincrby(TELEMETRY_PRODUCER_KEY, "reclaimedPending", reclaimedCount);
+    }
+    if (validationFailures > 0) {
+      pipe.hincrby(TELEMETRY_PRODUCER_KEY, "validationFailures", validationFailures);
+    }
+    if (failed) {
+      pipe.hincrby(TELEMETRY_PRODUCER_KEY, "failedPolls", 1);
+    }
+    pipe.exec().catch(() => {});
+  } catch {
+    // non-fatal telemetry write
+  }
+}
 
 // ============================================================================
 // Logging Helpers
@@ -669,7 +747,7 @@ function buildFlowTree(record) {
 
     opts: {
       removeOnComplete: true,
-      removeOnFail: false,
+      removeOnFail: { age: 3600, count: 25 },
     },
 
     // ------------------------------------------------------------------------
@@ -689,7 +767,7 @@ function buildFlowTree(record) {
 
         opts: {
           removeOnComplete: true,
-          removeOnFail: false,
+          removeOnFail: { age: 3600, count: 25 },
         },
       },
 
@@ -705,7 +783,7 @@ function buildFlowTree(record) {
 
         opts: {
           removeOnComplete: true,
-          removeOnFail: false,
+          removeOnFail: { age: 3600, count: 25 },
         },
       },
 
@@ -721,7 +799,7 @@ function buildFlowTree(record) {
 
         opts: {
           removeOnComplete: true,
-          removeOnFail: false,
+          removeOnFail: { age: 3600, count: 25 },
         },
       },
 
@@ -737,7 +815,7 @@ function buildFlowTree(record) {
 
         opts: {
           removeOnComplete: true,
-          removeOnFail: false,
+          removeOnFail: { age: 3600, count: 25 },
         },
       },
     ],
@@ -872,7 +950,10 @@ async function fetchBulkStreamData(
   }
   console.log(allPrepared);
 
-  return allPrepared;
+  return {
+    records: allPrepared,
+    validationFailures: newResult.failed.length,
+  };
 }
 
 // ============================================================================
@@ -882,7 +963,16 @@ async function fetchBulkStreamData(
 /**
  * Execute one ingestion cycle.
  */
+let lastReclaimAt = 0;
+let pollingInFlight = false;
+
 async function orchestrateData() {
+  if (pollingInFlight) {
+    return 0;
+  }
+  pollingInFlight = true;
+  const pollStartedAt = Date.now();
+  let reclaimedCount = 0;
   try {
     console.log(
       "\n------------------------------------------------------------"
@@ -892,9 +982,14 @@ async function orchestrateData() {
       "Polling Redis Stream for canonical collections..."
     );
 
-    await reclaimStalePending();
+    const nowMs = Date.now();
+    if (nowMs - lastReclaimAt >= 60_000) {
+      lastReclaimAt = nowMs;
+      const reclaimed = await reclaimStalePending();
+      reclaimedCount = Array.isArray(reclaimed) ? reclaimed.length : 0;
+    }
 
-    const records = await fetchBulkStreamData(CONFIG.batchLimit);
+    const { records, validationFailures } = await fetchBulkStreamData(CONFIG.batchLimit);
     console.table(
       records.map((r) => ({
         runId: r.runId,
@@ -907,8 +1002,12 @@ async function orchestrateData() {
       logInfo(
         "No messages available."
       );
-
-      return;
+      publishProducerTelemetry({
+        pollDurationMs: Date.now() - pollStartedAt,
+        reclaimedCount,
+        validationFailures,
+      });
+      return 0;
     }
 
     // ------------------------------------------------------------------------
@@ -982,9 +1081,22 @@ async function orchestrateData() {
       `BullMQ Flows=${flowTrees.length}`
     );
 
+    const firstStreamMs = parseInt(String(records[0]?.streamEntryId || "").split("-")[0], 10);
+    const streamLagMs = Number.isFinite(firstStreamMs) && firstStreamMs > 0 ? Math.max(0, Date.now() - firstStreamMs) : null;
+    publishProducerTelemetry({
+      pollDurationMs: Date.now() - pollStartedAt,
+      dispatchedFlows: flowTrees.length,
+      dispatchedEvents: totalEvents,
+      streamLagMs,
+      reclaimedCount,
+      validationFailures,
+      force: true,
+    });
+
     console.log(
       "------------------------------------------------------------"
     );
+    return records.length;
   } catch (error) {
     /*
      * IMPORTANT:
@@ -996,6 +1108,16 @@ async function orchestrateData() {
     logError(
       `Orchestration failed: ${error.message}`
     );
+    publishProducerTelemetry({
+      pollDurationMs: Date.now() - pollStartedAt,
+      reclaimedCount,
+      failed: true,
+      errorMessage: error.message,
+      force: true,
+    });
+    return 0;
+  } finally {
+    pollingInFlight = false;
   }
 }
 
@@ -1003,7 +1125,18 @@ async function orchestrateData() {
 // Startup
 // ============================================================================
 
-let pollingInterval = null;
+let pollingTimer = null;
+
+function scheduleNextPoll(delayMs) {
+  if (shuttingDown) {
+    return;
+  }
+  pollingTimer = setTimeout(async () => {
+    const processed = await orchestrateData();
+    const nextDelay = processed >= CONFIG.batchLimit ? 150 : CONFIG.pollIntervalMs;
+    scheduleNextPoll(nextDelay);
+  }, delayMs);
+}
 
 async function start() {
   try {
@@ -1027,21 +1160,22 @@ async function start() {
 
     await initConsumerGroup();
 
+    if (localSharedRedis) {
+      localSharedRedis.hset(TELEMETRY_PRODUCER_KEY, {
+        startedAt: new Date().toISOString(),
+        lastHeartbeatAt: new Date().toISOString(),
+        pid: String(process.pid),
+        pollIntervalMs: String(CONFIG.pollIntervalMs),
+        batchLimit: String(CONFIG.batchLimit),
+      }).catch(() => {});
+    }
+
     // ------------------------------------------------------------------------
-    // Initial ingestion cycle
+    // Initial ingestion cycle + adaptive continuous polling
     // ------------------------------------------------------------------------
 
-    await orchestrateData();
-
-    // ------------------------------------------------------------------------
-    // Continuous polling
-    // ------------------------------------------------------------------------
-
-    pollingInterval =
-      setInterval(
-        orchestrateData,
-        CONFIG.pollIntervalMs
-      );
+    const initialCount = await orchestrateData();
+    scheduleNextPoll(initialCount >= CONFIG.batchLimit ? 150 : CONFIG.pollIntervalMs);
 
     logSuccess(
       `Producer running. Poll interval=${CONFIG.pollIntervalMs / 1000}s`
@@ -1072,12 +1206,12 @@ async function shutdown(signal) {
     `\nReceived ${signal}. Shutting down Producer...`
   );
 
-  if (pollingInterval) {
-    clearInterval(
-      pollingInterval
+  if (pollingTimer) {
+    clearTimeout(
+      pollingTimer
     );
 
-    pollingInterval = null;
+    pollingTimer = null;
   }
 
   try {

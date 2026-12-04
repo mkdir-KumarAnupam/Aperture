@@ -1,7 +1,7 @@
 require("dotenv").config();
 
 const Redis = require("ioredis");
-const { Client } = require("pg");
+const { Client, Pool } = require("pg");
 
 // ============================================================================
 // ENV VALIDATION
@@ -208,9 +208,11 @@ function createPgClient() {
     connectionString: process.env.DATABASE_URL,
 
     /*
-     * Keep the connection from hanging indefinitely.
+     * Keep the connection from hanging indefinitely while tolerating Neon cold starts.
      */
-    connectionTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 25_000,
+    query_timeout: 45_000,
+    statement_timeout: 45_000,
 
     /*
      * TCP keepalive helps detect dead connections.
@@ -227,6 +229,21 @@ function createPgClient() {
 
   return client;
 }
+
+const pgPool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: Number(process.env.PG_POOL_MAX || 12),
+  connectionTimeoutMillis: 25_000,
+  query_timeout: 45_000,
+  statement_timeout: 45_000,
+  idleTimeoutMillis: 30_000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
+});
+
+pgPool.on("error", (err) => {
+  console.error("Unexpected error on idle PostgreSQL pool client", err);
+});
 
 let postgresReady = false;
 let activePgClient = createPgClient();
@@ -374,6 +391,7 @@ async function closeConnections() {
     upstashRedis.quit(),
     localSharedRedis.quit(),
     pgClient.end(),
+    pgPool.end(),
   ]);
 
   for (const result of results) {
@@ -427,6 +445,7 @@ module.exports = {
 
   // PostgreSQL
   pgClient,
+  pgPool,
   connectPostgres,
   checkPostgres,
 

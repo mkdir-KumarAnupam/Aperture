@@ -1,14 +1,8 @@
 "use client";
 
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useId, useCallback } from "react";
 import { EMO } from "@/lib/data";
 import { Narrative } from "@/lib/types";
-
-function face(score: number) {
-  if (score >= 3.8) return <><circle cx="12" cy="12" r="10" fill="#34a853"/><circle cx="8.6" cy="10" r="1.4" fill="#fff"/><circle cx="15.4" cy="10" r="1.4" fill="#fff"/><path d="M7.5 14.5c1.4 2 7.6 2 9 0" stroke="#fff" strokeWidth="1.8" fill="none" strokeLinecap="round"/></>;
-  if (score >= 2.6) return <><circle cx="12" cy="12" r="10" fill="#fbbc04"/><circle cx="8.6" cy="10" r="1.4" fill="#fff"/><circle cx="15.4" cy="10" r="1.4" fill="#fff"/><path d="M8 15.4h8" stroke="#fff" strokeWidth="1.8" strokeLinecap="round"/></>;
-  return <><circle cx="12" cy="12" r="10" fill="#ea4335"/><circle cx="8.6" cy="10" r="1.4" fill="#fff"/><circle cx="15.4" cy="10" r="1.4" fill="#fff"/><path d="M7.5 16c1.4-2.2 7.6-2.2 9 0" stroke="#fff" strokeWidth="1.8" fill="none" strokeLinecap="round"/></>;
-}
 
 interface TrendEmotionsProps {
   topic?: any;
@@ -16,10 +10,107 @@ interface TrendEmotionsProps {
   compact?: boolean;
 }
 
+function smoothLinePath(points: { x: number; y: number }[], minY: number, maxY: number): string {
+  if (points.length === 0) return "";
+  if (points.length === 1) return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  const clampY = (val: number) => Math.max(minY, Math.min(maxY, val));
+  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = clampY(p1.y + (p2.y - p0.y) / 6);
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = clampY(p2.y - (p3.y - p1.y) / 6);
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
 export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotionsProps) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const mixTabId = `${uid}-emo-mix-tab`;
+  const timelineTabId = `${uid}-emo-timeline-tab`;
+
   const [tip, setTip] = useState<{ e: any; x: number; y: number; quote?: string; conf?: string } | null>(null);
   const [animKey, setAnimKey] = useState(0);
+  const [emoTab, setEmoTab] = useState<"mix" | "timeline">("mix");
+  const [hoverTimeIdx, setHoverTimeIdx] = useState<number | null>(null);
+  const [pinnedTimeIdx, setPinnedTimeIdx] = useState<number | null>(null);
+  const [activeSeries, setActiveSeries] = useState<string>("all");
+  const [hoveredSeries, setHoveredSeries] = useState<string | null>(null);
+  const [timelineSweep, setTimelineSweep] = useState<number>(1);
+  const [isPlayingTimeline, setIsPlayingTimeline] = useState<boolean>(false);
+  const [replayKey, setReplayKey] = useState<number>(0);
+  const sweepRafRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const sentimentTimeline: {
+    timestamp: string;
+    label: string;
+    polarity: number;
+    postCount: number;
+    emotions: Record<string, number>;
+  }[] = useMemo(() => {
+    if (narrative) return [];
+    return Array.isArray(topic?.sentimentTimeline) ? topic.sentimentTimeline : [];
+  }, [narrative, topic?.sentimentTimeline]);
+
+  const showTimelineTab = !compact && !narrative && sentimentTimeline.length >= 1;
+
+  const startTimelineSweep = useCallback(() => {
+    if (sweepRafRef.current) cancelAnimationFrame(sweepRafRef.current);
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setTimelineSweep(1);
+      setIsPlayingTimeline(false);
+      return;
+    }
+    setPinnedTimeIdx(null);
+    setHoverTimeIdx(null);
+    setTimelineSweep(0.02);
+    setIsPlayingTimeline(true);
+    setReplayKey((k) => k + 1);
+    const start = performance.now();
+    const duration = 1250;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setTimelineSweep(eased);
+      if (t < 1) {
+        sweepRafRef.current = requestAnimationFrame(step);
+      } else {
+        setIsPlayingTimeline(false);
+      }
+    };
+    sweepRafRef.current = requestAnimationFrame(step);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (sweepRafRef.current) cancelAnimationFrame(sweepRafRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    setHoverTimeIdx(null);
+    setPinnedTimeIdx(null);
+    setHoveredSeries(null);
+    setTip(null);
+    setEmoTab("mix");
+    setTimelineSweep(1);
+    setIsPlayingTimeline(false);
+  }, [topic?.id]);
+
+  useEffect(() => {
+    if (emoTab === "timeline" && sentimentTimeline.length >= 2) {
+      startTimelineSweep();
+    }
+  }, [emoTab, sentimentTimeline.length, startTimelineSweep]);
 
   // Determine emotions from real narrative/topic JEV affect data without synthetic PRNG
   const emo: Record<string, number> = useMemo(() => {
@@ -69,27 +160,88 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
 
   return (
     <div>
-      {/* Subheader with score & helper description */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-2.5">
-        <p className="text-xs sm:text-[13px] text-gray-600 leading-relaxed">
+      {/* Subheader with description, view tabs & polarity pill */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
+        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty">
           Classified across 6 emotional dimensions inferred from post phrasing and narrative sentiment.
         </p>
-        <div className="flex items-center gap-1.5 self-start sm:self-auto bg-[#F4F5F7] border border-gray-200/80 rounded-full px-2.5 py-1 shrink-0 shadow-2xs">
-          <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0">{face(sc)}</svg>
-          <span className="text-xs font-bold text-gray-800">
-            {sc}<span className="text-gray-500 font-medium text-[10px] ml-0.5 uppercase">/5 Polarity</span>
-          </span>
+
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+          {showTimelineTab && (
+            <div
+              role="tablist"
+              aria-label="Emotion view"
+              className="inline-flex items-center bg-[#F4F6FA] border border-[#DCE2EC] rounded-lg p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]"
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
+                  e.preventDefault();
+                  setTip(null);
+                  setEmoTab((prev) => (prev === "mix" ? "timeline" : "mix"));
+                }
+              }}
+            >
+              <button
+                id={mixTabId}
+                type="button"
+                role="tab"
+                aria-selected={emoTab === "mix"}
+                tabIndex={emoTab === "mix" ? 0 : -1}
+                onClick={() => {
+                  setTip(null);
+                  setEmoTab("mix");
+                }}
+                className={`relative px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all ${
+                  emoTab === "mix"
+                    ? "bg-white text-[#0F172A] shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
+                    : "text-[#5B6472] hover:text-[#0F172A]"
+                }`}
+              >
+                Emotional Mix
+              </button>
+              <button
+                id={timelineTabId}
+                type="button"
+                role="tab"
+                aria-selected={emoTab === "timeline"}
+                tabIndex={emoTab === "timeline" ? 0 : -1}
+                onClick={() => {
+                  setTip(null);
+                  setEmoTab("timeline");
+                }}
+                className={`relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all tnum ${
+                  emoTab === "timeline"
+                    ? "bg-white text-[#0F172A] shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
+                    : "text-[#5B6472] hover:text-[#0F172A]"
+                }`}
+              >
+                <span>Over Time</span>
+                <span className="text-[10px] font-bold text-[#2F65D9]">({sentimentTimeline.length})</span>
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 bg-[#F4F6FA] border border-[#DCE2EC] rounded-full px-3 py-1 shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]">
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: sc >= 3.8 ? "#10b981" : sc >= 2.6 ? "#2F65D9" : "#ef4444" }}
+              aria-hidden="true"
+            />
+            <span className="text-[0.75rem] font-bold text-[#0F172A] tnum">
+              {sc}<span className="text-[#5B6472] font-semibold text-[0.6875rem] ml-1 uppercase tracking-[0.06em]">/5 Polarity</span>
+            </span>
+          </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 text-[11.5px] text-gray-500 mb-3.5">
-        <svg className="w-3.5 h-3.5 text-gray-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <circle cx="12" cy="12" r="10" />
-          <line x1="12" y1="16" x2="12" y2="12" />
-          <line x1="12" y1="8" x2="12.01" y2="8" />
-        </svg>
-        <span>Hover or tap a column for excerpt evidence and classifier confidence.</span>
-      </div>
+      {/* Tab Panel 1: Emotional Mix (6-Column Waffle Grid) */}
+      <div
+        role="tabpanel"
+        aria-labelledby={showTimelineTab ? mixTabId : undefined}
+        hidden={showTimelineTab && emoTab !== "mix"}
+      >
+      <p className="text-[0.75rem] text-[#64748B] mb-3.5">
+        Hover or tap a column for excerpt evidence and classifier confidence.
+      </p>
       
       {/* 6-Column Waffle Grid */}
       <div ref={containerRef} className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-2.5 md:gap-3 stagger relative">
@@ -104,10 +256,10 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
               tabIndex={0}
               role="button"
               aria-label={`${e.label} emotion: ${pct} percent`}
-              className={`cursor-pointer group p-2.5 sm:p-3 rounded-xl border transition-all duration-200 select-none outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              className={`cursor-pointer group p-2.5 sm:p-3 rounded-xl border transition-all duration-200 select-none outline-none focus-visible:ring-2 focus-visible:ring-[#2F65D9] ${
                 isSelected 
-                  ? "bg-blue-50/80 border-blue-200 shadow-2xs ring-1 ring-blue-100" 
-                  : "bg-gray-50/60 hover:bg-white hover:border-gray-200/90 hover:shadow-2xs border-gray-100/80"
+                  ? "bg-[#EDF2FC] border-[#C8D8F5] shadow-2xs ring-1 ring-[#C8D8F5]" 
+                  : "bg-[#F4F6FA]/75 hover:bg-[#FFFFFF] hover:border-[#CFD8E6] hover:shadow-2xs border-[#E2E7F0]"
               }`}
               onClick={(ev) => {
                 if (tip?.e?.k === e.k) {
@@ -154,10 +306,10 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
                   );
                 })}
               </div>
-              <p className="text-base sm:text-lg lg:text-xl font-bold leading-tight text-gray-900 group-hover:text-blue-600 transition-colors duration-200">
+              <p className="text-[1.125rem] font-bold leading-tight text-[#0F172A] tnum group-hover:text-[#2F65D9] transition-colors duration-200">
                 {pct}%
               </p>
-              <p className="text-[10px] sm:text-[11px] font-bold text-gray-500 mt-0.5 uppercase tracking-wider truncate">
+              <p className="text-[0.6875rem] font-bold text-[#5B6472] mt-0.5 uppercase tracking-[0.06em] truncate">
                 {e.label}
               </p>
             </div>
@@ -179,12 +331,458 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
               <span className="w-2 h-2 rounded-full inline-block" style={{ background: tip.e.c }}></span>
               {tip.e.label}
             </span>
-            <span className="text-white font-mono text-[11px]">{emo[tip.e.k]}%</span>
+            <span className="text-white font-semibold tnum text-[0.6875rem]">{emo[tip.e.k]}%</span>
           </div>
           <p className="text-gray-200 italic mb-2 leading-relaxed">“{tip.quote || "Aggregated from JEV affect intensities."}”</p>
-          <p className="text-gray-400 text-[10px] uppercase font-bold tracking-wider">
+          <p className="text-gray-400 text-[0.625rem] uppercase font-bold tracking-[0.08em]">
             Classifier Confidence: {tip.conf}
           </p>
+        </div>
+      )}
+      </div>
+
+      {/* Tab Panel 2: Chronological Sentiment & Emotion Fluctuation Timeline */}
+      {showTimelineTab && (
+        <div
+          role="tabpanel"
+          aria-labelledby={timelineTabId}
+          hidden={emoTab !== "timeline"}
+        >
+        {sentimentTimeline.length >= 2 ? (() => {
+        const w = 720;
+        const h = 156;
+        const padL = 34;
+        const padR = 14;
+        const padT = 10;
+        const padB = 22;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+        const nPts = sentimentTimeline.length;
+        const xFor = (i: number) => (nPts <= 1 ? padL + plotW / 2 : padL + (i / (nPts - 1)) * plotW);
+
+        // Auto-scale Y domain to actual emotion range so curves breathe across full height
+        const rawPeakPct = Math.max(
+          20,
+          ...sentimentTimeline.flatMap((pt) => EMO.map((item) => Number(pt.emotions[item.k] || 0)))
+        );
+        const yMaxPct = Math.min(100, Math.ceil(rawPeakPct / 20) * 20);
+        const midTickPct = Math.round(yMaxPct / 2);
+
+        const yForPct = (pct: number) =>
+          padT + (1 - Math.max(0, Math.min(yMaxPct, pct)) / Math.max(1, yMaxPct)) * plotH;
+        const yForPol = (pol: number) =>
+          padT + (1 - (Math.max(1, Math.min(5, pol)) - 1) / 4) * plotH;
+
+        const visibleEmos =
+          activeSeries === "all"
+            ? EMO.filter((item) => sentimentTimeline.some((pt) => (pt.emotions[item.k] || 0) > 0))
+            : activeSeries === "polarity"
+              ? []
+              : EMO.filter((item) => item.k === activeSeries);
+        const showPolarity = activeSeries === "polarity";
+        const effectiveHovered = hoveredSeries && hoveredSeries !== "all" ? hoveredSeries : null;
+        const sweepIdx = Math.min(nPts - 1, Math.max(0, Math.round(timelineSweep * (nPts - 1))));
+        const inspectedIdx =
+          hoverTimeIdx !== null
+            ? Math.min(nPts - 1, Math.max(0, hoverTimeIdx))
+            : pinnedTimeIdx !== null
+              ? Math.min(nPts - 1, Math.max(0, pinnedTimeIdx))
+              : isPlayingTimeline
+                ? sweepIdx
+                : nPts - 1;
+        const activeSnap = sentimentTimeline[inspectedIdx];
+        const firstSnap = sentimentTimeline[0];
+        const showCrosshair = hoverTimeIdx !== null || pinnedTimeIdx !== null || isPlayingTimeline;
+
+        const minPlotY = padT;
+        const maxPlotY = padT + plotH;
+        const polarityCoords = sentimentTimeline.map((pt, idx) => ({
+          x: xFor(idx),
+          y: yForPol(pt.polarity),
+        }));
+        const polarityLineD = smoothLinePath(polarityCoords, minPlotY, maxPlotY);
+        const polarityAreaD =
+          polarityCoords.length >= 2
+            ? `${polarityLineD} L ${polarityCoords[polarityCoords.length - 1].x.toFixed(1)} ${maxPlotY.toFixed(1)} L ${polarityCoords[0].x.toFixed(1)} ${maxPlotY.toFixed(1)} Z`
+            : "";
+        const focusedEmoObj =
+          activeSeries !== "all" && activeSeries !== "polarity"
+            ? EMO.find((item) => item.k === activeSeries) || null
+            : null;
+        const areaGradColor = focusedEmoObj ? focusedEmoObj.c : "#2F65D9";
+        const emoAreaGradId = `${uid}-emo-area-grad`;
+        const sweepClipId = `${uid}-emo-sweep-clip`;
+
+        const activeDelta =
+          focusedEmoObj && firstSnap && activeSnap
+            ? (activeSnap.emotions[focusedEmoObj.k] ?? 0) - (firstSnap.emotions[focusedEmoObj.k] ?? 0)
+            : showPolarity && firstSnap && activeSnap
+              ? Number((activeSnap.polarity - firstSnap.polarity).toFixed(1))
+              : null;
+
+        const topEmotionsAtSnap = activeSnap
+          ? EMO.map((item) => ({ ...item, pct: activeSnap.emotions[item.k] ?? 0 }))
+              .filter((e) => e.pct > 0)
+              .sort((a, b) => b.pct - a.pct)
+              .slice(0, 3)
+          : [];
+
+        const hoverCursorPct = (xFor(inspectedIdx) / w) * 100;
+
+        return (
+          <div className="rounded-xl border border-[#E2E7F0] bg-white px-3 sm:px-4 pt-3 pb-2.5">
+            {/* Single Calm Legend + Replay & Scrubbed Readout Bar */}
+            <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 pb-2.5 mb-2 border-b border-[#E6EAF2]">
+              <div className="flex flex-wrap items-center gap-0.5 min-w-0" role="group" aria-label="Filter emotion series">
+                <button
+                  type="button"
+                  onMouseEnter={() => setHoveredSeries(null)}
+                  onClick={() => {
+                    setActiveSeries("all");
+                    setHoveredSeries(null);
+                  }}
+                  aria-pressed={activeSeries === "all"}
+                  className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition-all duration-150 active:scale-[0.97] ${
+                    activeSeries === "all"
+                      ? "bg-[#F4F6FA] border-[#CFD8E6] text-gray-950"
+                      : "border-transparent text-gray-500 hover:text-gray-800 hover:bg-[#F4F6FA]"
+                  }`}
+                >
+                  All
+                </button>
+                {EMO.map((item) => {
+                  const active = activeSeries === item.k;
+                  const isPreview = hoveredSeries === item.k && activeSeries === "all";
+                  return (
+                    <button
+                      key={item.k}
+                      type="button"
+                      onMouseEnter={() => setHoveredSeries(item.k)}
+                      onMouseLeave={() => setHoveredSeries((prev) => (prev === item.k ? null : prev))}
+                      onFocus={() => setHoveredSeries(item.k)}
+                      onBlur={() => setHoveredSeries((prev) => (prev === item.k ? null : prev))}
+                      onClick={() => {
+                        setHoveredSeries(null);
+                        setActiveSeries((prev) => (prev === item.k ? "all" : item.k));
+                      }}
+                      aria-pressed={active}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition-all duration-150 active:scale-[0.97] ${
+                        active
+                          ? "bg-[#F4F6FA] border-[#CFD8E6] text-gray-950"
+                          : isPreview
+                            ? "bg-[#F4F6FA]/85 border-[#DCE2EC] text-gray-950"
+                            : activeSeries !== "all"
+                              ? "border-transparent text-gray-400 hover:text-gray-700"
+                              : "border-transparent text-gray-600 hover:bg-[#F4F6FA]"
+                      }`}
+                    >
+                      <span
+                        className={`rounded-full shrink-0 transition-all duration-150 ${
+                          active || isPreview ? "w-2.5 h-[2.5px]" : "w-2 h-0.5"
+                        }`}
+                        style={{ backgroundColor: item.c }}
+                        aria-hidden="true"
+                      />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHoveredSeries(null);
+                    setActiveSeries((prev) => (prev === "polarity" ? "all" : "polarity"));
+                  }}
+                  aria-pressed={activeSeries === "polarity"}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition-all duration-150 active:scale-[0.97] ${
+                    activeSeries === "polarity"
+                      ? "bg-[#EDF2FC] border-[#C8D8F5] text-[#2F65D9]"
+                      : "border-transparent text-[#2F65D9] hover:bg-[#F4F6FA]"
+                  }`}
+                >
+                  <span className="w-2 h-0.5 rounded-full bg-[#2F65D9] shrink-0" aria-hidden="true" />
+                  <span>Polarity</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[10.5px] text-[#5B6472] tnum whitespace-nowrap shrink-0">
+                {activeSnap && (
+                  pinnedTimeIdx !== null ? (
+                    <button
+                      type="button"
+                      onClick={() => setPinnedTimeIdx(null)}
+                      title="Unpin snapshot"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#EDF2FC] border border-[#C8D8F5] text-[#2F65D9] hover:bg-[#DCE7FB] cursor-pointer transition-colors"
+                    >
+                      <span className="font-semibold text-[#0F172A]">{activeSnap.label}</span>
+                      {activeSnap.postCount > 0 ? `· ${activeSnap.postCount}p` : ""}
+                      <span className="font-semibold">· {activeSnap.polarity.toFixed(1)}/5</span>
+                      <span aria-hidden="true" className="font-bold ml-0.5">×</span>
+                    </button>
+                  ) : (
+                    <span>
+                      <span className="font-semibold text-[#0F172A]">{activeSnap.label}</span>
+                      {activeSnap.postCount > 0 ? ` · ${activeSnap.postCount}p` : ""}
+                      <span className="ml-1.5 font-semibold text-[#2F65D9]">
+                        · {activeSnap.polarity.toFixed(1)}/5
+                      </span>
+                      {activeDelta !== null && activeDelta !== 0 && (
+                        <span
+                          className={`ml-1 font-semibold ${
+                            activeDelta > 0 ? "text-emerald-600" : "text-rose-600"
+                          }`}
+                        >
+                          ({activeDelta > 0 ? `+${activeDelta}` : activeDelta}
+                          {focusedEmoObj ? "%" : ""})
+                        </span>
+                      )}
+                    </span>
+                  )
+                )}
+                <button
+                  type="button"
+                  onClick={startTimelineSweep}
+                  title="Replay timeline reveal"
+                  aria-label={isPlayingTimeline ? "Replaying timeline" : "Replay timeline animation"}
+                  className="w-6 h-6 rounded-full bg-[#F4F6FA] hover:bg-[#EDF2FC] border border-[#DCE2EC] hover:border-[#C8D8F5] text-[#475569] hover:text-[#2F65D9] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                >
+                  {isPlayingTimeline ? (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#2F65D9] animate-pulse" />
+                  ) : (
+                    <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <polygon points="6 4 20 12 6 20 6 4" />
+                    </svg>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="relative">
+              <svg
+                viewBox={`0 0 ${w} ${h}`}
+                className="w-full h-[160px] overflow-visible select-none cursor-crosshair"
+                role="img"
+                aria-label="Interactive multi-line sentiment fluctuation chart; move cursor to inspect or click to pin a snapshot"
+                onPointerMove={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * w;
+                  const ratio = (relX - padL) / Math.max(1, plotW);
+                  const idx = Math.round(ratio * (nPts - 1));
+                  setHoverTimeIdx(Math.max(0, Math.min(nPts - 1, idx)));
+                }}
+                onPointerLeave={() => setHoverTimeIdx(null)}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * w;
+                  const ratio = (relX - padL) / Math.max(1, plotW);
+                  const idx = Math.max(0, Math.min(nPts - 1, Math.round(ratio * (nPts - 1))));
+                  setPinnedTimeIdx((prev) => (prev === idx ? null : idx));
+                }}
+              >
+                <defs>
+                  <linearGradient id={emoAreaGradId} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={areaGradColor} stopOpacity="0.16" />
+                    <stop offset="100%" stopColor={areaGradColor} stopOpacity="0.0" />
+                  </linearGradient>
+                  <clipPath id={sweepClipId}>
+                    <rect
+                      x={0}
+                      y={0}
+                      width={Math.max(padL, padL + plotW * timelineSweep + padR)}
+                      height={h}
+                    />
+                  </clipPath>
+                </defs>
+
+                {/* Minimal 3 horizontal gridlines */}
+                {(showPolarity
+                  ? [
+                      { y: yForPol(1), label: "1.0" },
+                      { y: yForPol(3), label: "3.0" },
+                      { y: yForPol(5), label: "5.0" },
+                    ]
+                  : [
+                      { y: yForPct(0), label: "0%" },
+                      { y: yForPct(midTickPct), label: `${midTickPct}%` },
+                      { y: yForPct(yMaxPct), label: `${yMaxPct}%` },
+                    ]
+                ).map((tick, idx) => (
+                  <g key={tick.label}>
+                    <line
+                      x1={padL}
+                      y1={tick.y}
+                      x2={w - padR}
+                      y2={tick.y}
+                      stroke={idx === 0 ? "#E2E8F0" : "#F1F5F9"}
+                      strokeWidth={idx === 0 ? 1.4 : 1.1}
+                    />
+                    <text
+                      x={padL - 8}
+                      y={tick.y + 3}
+                      textAnchor="end"
+                      fontSize="10"
+                      fontWeight="500"
+                      fill="#64748B"
+                      className="tnum"
+                    >
+                      {tick.label}
+                    </text>
+                  </g>
+                ))}
+
+                <g clipPath={`url(#${sweepClipId})`}>
+                  {showPolarity ? (
+                    <g key={`pol-${activeSeries}-${replayKey}`}>
+                      {polarityAreaD && (
+                        <path d={polarityAreaD} fill={`url(#${emoAreaGradId})`} className="emo-area-fade" />
+                      )}
+                      <path
+                        d={polarityLineD}
+                        pathLength={100}
+                        fill="none"
+                        stroke="#2F65D9"
+                        strokeWidth="2.3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="emo-draw-curve"
+                      />
+                    </g>
+                  ) : (
+                    visibleEmos.map((item) => {
+                      const coords = sentimentTimeline.map((pt, idx) => ({
+                        x: xFor(idx),
+                        y: yForPct(pt.emotions[item.k] || 0),
+                      }));
+                      const lineD = smoothLinePath(coords, minPlotY, maxPlotY);
+                      const isIsolated = activeSeries === item.k;
+                      const isPreviewed = effectiveHovered === item.k;
+                      const dimmed = effectiveHovered !== null && effectiveHovered !== item.k;
+                      const focusedAreaD =
+                        (isIsolated || isPreviewed) && coords.length >= 2
+                          ? `${lineD} L ${coords[coords.length - 1].x.toFixed(1)} ${maxPlotY.toFixed(1)} L ${coords[0].x.toFixed(1)} ${maxPlotY.toFixed(1)} Z`
+                          : "";
+                      return (
+                        <g key={`${item.k}-${activeSeries}-${replayKey}`}>
+                          {focusedAreaD && (
+                            <path
+                              d={focusedAreaD}
+                              fill={item.c}
+                              fillOpacity={isIsolated ? 0.14 : 0.08}
+                              className="emo-area-fade"
+                            />
+                          )}
+                          <path
+                            d={lineD}
+                            pathLength={100}
+                            fill="none"
+                            stroke={item.c}
+                            strokeWidth={isIsolated || isPreviewed ? 2.4 : 1.7}
+                            strokeOpacity={dimmed ? 0.2 : isIsolated || isPreviewed ? 1 : 0.88}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="emo-draw-curve transition-[stroke-opacity,stroke-width] duration-150"
+                          />
+                        </g>
+                      );
+                    })
+                  )}
+                </g>
+
+                {/* Active Interactive Crosshair & Pulsing / Highlighted Data Dots */}
+                {showCrosshair && activeSnap && (
+                  <g>
+                    <line
+                      x1={xFor(inspectedIdx)}
+                      y1={padT}
+                      x2={xFor(inspectedIdx)}
+                      y2={padT + plotH}
+                      stroke="#2F65D9"
+                      strokeOpacity="0.32"
+                      strokeWidth="1.2"
+                      strokeDasharray="3 3"
+                    />
+                    {showPolarity ? (
+                      <circle
+                        cx={xFor(inspectedIdx)}
+                        cy={yForPol(activeSnap.polarity)}
+                        r="4.5"
+                        fill="#2F65D9"
+                        stroke="#ffffff"
+                        strokeWidth="1.8"
+                      />
+                    ) : (
+                      visibleEmos.map((item) => {
+                        const dimmed = effectiveHovered !== null && effectiveHovered !== item.k;
+                        if (dimmed) return null;
+                        const cy = yForPct(activeSnap.emotions[item.k] || 0);
+                        const emphasize = activeSeries === item.k || effectiveHovered === item.k;
+                        return (
+                          <circle
+                            key={`pt-${item.k}`}
+                            cx={xFor(inspectedIdx)}
+                            cy={cy}
+                            r={emphasize ? 4.4 : 3.2}
+                            fill={item.c}
+                            stroke="#ffffff"
+                            strokeWidth="1.6"
+                            className="transition-all duration-100"
+                          />
+                        );
+                      })
+                    )}
+                  </g>
+                )}
+
+                {[0, Math.floor((nPts - 1) / 2), nPts - 1]
+                  .filter((idx, i, arr) => arr.indexOf(idx) === i)
+                  .map((idx) => (
+                    <text
+                      key={idx}
+                      x={xFor(idx)}
+                      y={h - 4}
+                      textAnchor={idx === 0 ? "start" : idx === nPts - 1 ? "end" : "middle"}
+                      fontSize="10"
+                      fontWeight="500"
+                      fill="#64748B"
+                      className="tnum"
+                    >
+                      {sentimentTimeline[idx]?.label}
+                    </text>
+                  ))}
+              </svg>
+
+              {/* Lightweight Floating Inspection Popover Only While Hovering */}
+              {hoverTimeIdx !== null && activeSnap && !isPlayingTimeline && (
+                <div
+                  className="pointer-events-none absolute top-1 z-20 rounded-xl bg-white/95 backdrop-blur-xs border border-[#DCE2EC] px-2.5 py-1.5 shadow-sm text-[10.5px] tnum transition-all duration-75"
+                  style={{
+                    left: hoverCursorPct > 65 ? undefined : `calc(${Math.min(72, Math.max(8, hoverCursorPct))}% + 10px)`,
+                    right: hoverCursorPct > 65 ? `calc(${Math.max(4, 100 - hoverCursorPct)}% + 10px)` : undefined,
+                  }}
+                >
+                  <div className="flex items-center gap-2 font-bold text-[#0F172A] mb-0.5">
+                    <span>{activeSnap.label}</span>
+                    <span className="text-[#2F65D9]">{activeSnap.polarity.toFixed(1)}/5</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#475569]">
+                    {topEmotionsAtSnap.map((e) => (
+                      <span key={e.k} className="inline-flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: e.c }} />
+                        <span>{e.label}</span>
+                        <strong className="text-[#0F172A]">{e.pct}%</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })() : (
+        <div className="rounded-xl border border-[#E2E7F0] bg-[#F4F6FA]/75 px-4 py-6 text-center text-[12px] text-[#5B6472] tnum">
+          1 sentiment snapshot recorded ({sentimentTimeline[0]?.label} · Polarity {sentimentTimeline[0]?.polarity.toFixed(1)}/5) — temporal emotion curves plot automatically once 2+ chronological snapshots are collected.
+        </div>
+      )}
         </div>
       )}
     </div>

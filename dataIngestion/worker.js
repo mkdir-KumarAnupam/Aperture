@@ -34,12 +34,14 @@
  * ============================================================================
  */
 
+const { AsyncLocalStorage } = require("async_hooks");
 const { Worker } = require("bullmq");
 
 const {
   createBullMQConnection,
   localSharedRedis,
   pgClient,
+  pgPool,
   connectPostgres,
   checkPostgres,
 } = require("./config");
@@ -95,11 +97,13 @@ const SUPPORTED_SCHEMA_VERSION = "1.0.0";
 
 const SUPPORTED_PLATFORMS = ["x", "reddit", "telegram"];
 
-const SENTIMENT_CONCURRENCY = 2;
+const SENTIMENT_CONCURRENCY = Number(process.env.SENTIMENT_CONCURRENCY || 8);
 
-const ANALYTICS_CONCURRENCY = 5;
+const ANALYTICS_CONCURRENCY = Number(process.env.ANALYTICS_CONCURRENCY || 10);
 
-const DATABASE_CONCURRENCY = 1;
+const DATABASE_CONCURRENCY = Number(process.env.DATABASE_CONCURRENCY || 4);
+
+const txStorage = new AsyncLocalStorage();
 
 // ============================================================================
 // Shutdown State
@@ -412,14 +416,15 @@ function json(value) {
  *
  * node-postgres supports query_timeout on the query config.
  */
-async function queryWithTimeout(text, values = [], timeoutMs = 10_000) {
+async function queryWithTimeout(text, values = [], timeoutMs = 45_000) {
   if (shuttingDown) {
     throw new Error(
       "PostgreSQL query aborted because shutdown is in progress.",
     );
   }
 
-  return pgClient.query({
+  const executor = txStorage.getStore() || pgPool;
+  return executor.query({
     text,
     values,
     query_timeout: timeoutMs,
@@ -427,7 +432,7 @@ async function queryWithTimeout(text, values = [], timeoutMs = 10_000) {
 }
 
 /**
- * Ensure only one reconnect/check operation can happen at a time.
+ * Verify pooled PostgreSQL connectivity without serializing workers behind one client.
  */
 async function ensurePostgresConnection() {
   if (shuttingDown) {
@@ -441,44 +446,17 @@ async function ensurePostgresConnection() {
   }
 
   const connectionAttempt = (async () => {
-    let healthy = false;
-
     try {
-      healthy = await checkPostgres();
+      await pgPool.query("SELECT 1");
     } catch (err) {
       if (shuttingDown) {
         throw new Error(
-          "PostgreSQL connection check aborted because shutdown is in progress.",
+          "PostgreSQL reconnect aborted because shutdown is in progress.",
         );
       }
-
-      log("Database", `PostgreSQL health check failed: ${err.message}`);
-
-      healthy = false;
-    }
-
-    if (shuttingDown) {
-      throw new Error(
-        "PostgreSQL reconnect aborted because shutdown is in progress.",
-      );
-    }
-
-    if (healthy) {
-      return;
-    }
-
-    log("Database", "PostgreSQL connection stale — reconnecting...");
-
-    if (shuttingDown) {
-      throw new Error(
-        "PostgreSQL reconnect aborted because shutdown is in progress.",
-      );
-    }
-
-    await connectPostgres();
-
-    if (shuttingDown) {
-      throw new Error("PostgreSQL connection established during shutdown.");
+      log("Database", `PostgreSQL pool check failed (${err.message}) — ensuring primary client...`);
+      await connectPostgres();
+      await pgPool.query("SELECT 1");
     }
   })();
 
@@ -1071,21 +1049,16 @@ function resolveIndianStateFromText(text) {
   return null;
 }
 
-async function upsertAuthor(event) {
+function extractAuthorFields(event) {
   const authorId = extractEventAuthorId(event);
-
   if (!authorId) {
     return null;
   }
 
   const platform = event.platform;
-
   const handle = event?.author?.authorHandle ?? event?.author?.username ?? null;
-
   const displayName = event?.author?.authorName ?? event?.author?.name ?? null;
-
   const bio = event?.author?.authorBio ?? event?.author?.bio ?? null;
-
   const location =
     event?.author?.authorLocation ?? event?.author?.location ?? null;
 
@@ -1096,7 +1069,9 @@ async function upsertAuthor(event) {
     : "";
   const region =
     explicitRegion ||
-    resolveIndianStateFromText([location, bio, subredditText].filter(Boolean).join(" ")) ||
+    resolveIndianStateFromText(
+      [location, bio, subredditText].filter(Boolean).join(" "),
+    ) ||
     null;
 
   const followerCount =
@@ -1127,7 +1102,94 @@ async function upsertAuthor(event) {
     event?.author?.profile?.createdAt ??
     null;
 
-  const query = `
+  return {
+    key: `${platform}:${String(authorId)}`,
+    platform,
+    externalAuthorId: String(authorId),
+    handle,
+    displayName,
+    bio,
+    location,
+    region,
+    followerCount: followerCount === null || followerCount === undefined ? null : toSafeInteger(followerCount, null),
+    verified: typeof verified === "boolean" ? verified : null,
+    accountCreatedAt,
+    profileImageUrl,
+    profileUrl,
+    platformDataJson: json(platformData),
+  };
+}
+
+const AUTHOR_CACHE_TTL_MS = 20 * 60 * 1000;
+const AUTHOR_CACHE_MAX_ENTRIES = 5000;
+const recentAuthorCache = new Map();
+const pendingAuthorCacheByClient = new WeakMap();
+
+function buildAuthorCacheSignature(fields) {
+  return [
+    fields.handle ?? "",
+    fields.displayName ?? "",
+    fields.bio ?? "",
+    fields.location ?? "",
+    fields.region ?? "",
+    fields.followerCount ?? "",
+    fields.verified === null ? "" : String(fields.verified),
+    fields.profileImageUrl ?? "",
+    fields.profileUrl ?? "",
+  ].join("\u001f");
+}
+
+function setRecentAuthorCacheEntry(key, id, signature) {
+  if (recentAuthorCache.has(key)) {
+    recentAuthorCache.delete(key);
+  } else if (recentAuthorCache.size >= AUTHOR_CACHE_MAX_ENTRIES) {
+    const oldestKey = recentAuthorCache.keys().next().value;
+    if (oldestKey !== undefined) recentAuthorCache.delete(oldestKey);
+  }
+  recentAuthorCache.set(key, {
+    id,
+    signature,
+    expiresAt: Date.now() + AUTHOR_CACHE_TTL_MS,
+  });
+}
+
+async function upsertAuthorsBatch(events) {
+  const uniqueMap = new Map();
+  for (const event of events) {
+    const fields = extractAuthorFields(event);
+    if (fields && !uniqueMap.has(fields.key)) {
+      uniqueMap.set(fields.key, fields);
+    }
+  }
+
+  const idMap = new Map();
+  if (uniqueMap.size === 0) {
+    return idMap;
+  }
+
+  const now = Date.now();
+  const rows = [];
+  const sigByKey = new Map();
+  const sortedFields = [...uniqueMap.values()].sort((a, b) => a.key.localeCompare(b.key));
+  for (const fields of sortedFields) {
+    const sig = buildAuthorCacheSignature(fields);
+    const cached = recentAuthorCache.get(fields.key);
+    if (cached && now < cached.expiresAt && cached.signature === sig) {
+      idMap.set(fields.key, cached.id);
+    } else {
+      sigByKey.set(fields.key, sig);
+      rows.push(fields);
+    }
+  }
+
+  if (rows.length === 0) {
+    return idMap;
+  }
+
+  const platforms = rows.map((r) => r.platform);
+  const extIds = rows.map((r) => r.externalAuthorId);
+
+  const upsertQuery = `
     INSERT INTO authors (
       platform,
       external_author_id,
@@ -1147,102 +1209,71 @@ async function upsertAuthor(event) {
       created_at,
       updated_at
     )
-    VALUES (
-      $1,
-      $2,
-      $3,
-      $4,
-      $5,
-      $6,
-      $7,
-      $8,
-      $9,
-      $10,
-      $11,
-      $12,
-      $13,
+    SELECT
+      u.platform,
+      u.external_author_id,
+      u.handle,
+      u.display_name,
+      u.bio,
+      u.location,
+      u.region,
+      u.follower_count,
+      u.verified,
+      u.account_created_at,
+      u.profile_image_url,
+      u.profile_url,
+      u.platform_data_text::jsonb,
       CURRENT_TIMESTAMP,
       CURRENT_TIMESTAMP,
       CURRENT_TIMESTAMP,
       CURRENT_TIMESTAMP
+    FROM UNNEST(
+      $1::text[],
+      $2::text[],
+      $3::text[],
+      $4::text[],
+      $5::text[],
+      $6::text[],
+      $7::text[],
+      $8::bigint[],
+      $9::boolean[],
+      $10::timestamptz[],
+      $11::text[],
+      $12::text[],
+      $13::text[]
+    ) AS u(
+      platform,
+      external_author_id,
+      handle,
+      display_name,
+      bio,
+      location,
+      region,
+      follower_count,
+      verified,
+      account_created_at,
+      profile_image_url,
+      profile_url,
+      platform_data_text
     )
     ON CONFLICT (
       platform,
       external_author_id
     )
     DO UPDATE SET
-      handle =
-        COALESCE(
-          EXCLUDED.handle,
-          authors.handle
-        ),
-
-      display_name =
-        COALESCE(
-          EXCLUDED.display_name,
-          authors.display_name
-        ),
-
-      bio =
-        COALESCE(
-          EXCLUDED.bio,
-          authors.bio
-        ),
-
-      location =
-        COALESCE(
-          EXCLUDED.location,
-          authors.location
-        ),
-
-      region =
-        COALESCE(
-          EXCLUDED.region,
-          authors.region
-        ),
-
-      follower_count =
-        COALESCE(
-          EXCLUDED.follower_count,
-          authors.follower_count
-        ),
-
-      verified =
-        COALESCE(
-          EXCLUDED.verified,
-          authors.verified
-        ),
-
-      account_created_at =
-        COALESCE(
-          EXCLUDED.account_created_at,
-          authors.account_created_at
-        ),
-
-      profile_image_url =
-        COALESCE(
-          EXCLUDED.profile_image_url,
-          authors.profile_image_url
-        ),
-
-      profile_url =
-        COALESCE(
-          EXCLUDED.profile_url,
-          authors.profile_url
-        ),
-
-      platform_data =
-        COALESCE(
-          authors.platform_data,
-          EXCLUDED.platform_data
-        ),
-
-      last_seen_at =
-        CURRENT_TIMESTAMP,
-
-      updated_at =
-        CURRENT_TIMESTAMP
-
+      handle = COALESCE(EXCLUDED.handle, authors.handle),
+      display_name = COALESCE(EXCLUDED.display_name, authors.display_name),
+      bio = COALESCE(EXCLUDED.bio, authors.bio),
+      location = COALESCE(EXCLUDED.location, authors.location),
+      region = COALESCE(EXCLUDED.region, authors.region),
+      follower_count = COALESCE(EXCLUDED.follower_count, authors.follower_count),
+      verified = COALESCE(EXCLUDED.verified, authors.verified),
+      account_created_at = COALESCE(EXCLUDED.account_created_at, authors.account_created_at),
+      profile_image_url = COALESCE(EXCLUDED.profile_image_url, authors.profile_image_url),
+      profile_url = COALESCE(EXCLUDED.profile_url, authors.profile_url),
+      platform_data = COALESCE(authors.platform_data, EXCLUDED.platform_data),
+      last_seen_at = CURRENT_TIMESTAMP,
+      updated_at = CURRENT_TIMESTAMP
     WHERE
       authors.follower_count IS DISTINCT FROM COALESCE(EXCLUDED.follower_count, authors.follower_count)
       OR authors.handle IS DISTINCT FROM COALESCE(EXCLUDED.handle, authors.handle)
@@ -1251,36 +1282,62 @@ async function upsertAuthor(event) {
       OR authors.verified IS DISTINCT FROM COALESCE(EXCLUDED.verified, authors.verified)
       OR authors.last_seen_at IS NULL
       OR authors.last_seen_at < CURRENT_TIMESTAMP - INTERVAL '1 hour'
-
-    RETURNING id
   `;
 
-  const result = await queryWithTimeout(query, [
-    platform,
-    String(authorId),
-    handle,
-    displayName,
-    bio,
-    location,
-    region,
-    followerCount,
-    verified,
-    accountCreatedAt,
-    profileImageUrl,
-    profileUrl,
-    json(platformData),
+  await queryWithTimeout(upsertQuery, [
+    platforms,
+    extIds,
+    rows.map((r) => r.handle),
+    rows.map((r) => r.displayName),
+    rows.map((r) => r.bio),
+    rows.map((r) => r.location),
+    rows.map((r) => r.region),
+    rows.map((r) => r.followerCount),
+    rows.map((r) => r.verified),
+    rows.map((r) => r.accountCreatedAt),
+    rows.map((r) => r.profileImageUrl),
+    rows.map((r) => r.profileUrl),
+    rows.map((r) => r.platformDataJson),
   ]);
 
-  if (result.rows[0]?.id) {
-    return result.rows[0].id;
-  }
-
-  const existingAuthor = await queryWithTimeout(
-    `SELECT id FROM authors WHERE platform = $1 AND external_author_id = $2 LIMIT 1`,
-    [platform, String(authorId)]
+  const resolved = await queryWithTimeout(
+    `
+      SELECT id, platform, external_author_id
+      FROM authors
+      WHERE (platform, external_author_id) IN (
+        SELECT * FROM UNNEST($1::text[], $2::text[])
+      )
+    `,
+    [platforms, extIds],
   );
 
-  return existingAuthor.rows[0]?.id ?? null;
+  const activeClient = txStorage.getStore();
+  let pendingEntries = activeClient ? pendingAuthorCacheByClient.get(activeClient) : null;
+  if (activeClient && !pendingEntries) {
+    pendingEntries = [];
+    pendingAuthorCacheByClient.set(activeClient, pendingEntries);
+  }
+
+  for (const row of resolved.rows) {
+    const key = `${row.platform}:${row.external_author_id}`;
+    idMap.set(key, row.id);
+    const signature = sigByKey.get(key) || "";
+    if (pendingEntries) {
+      pendingEntries.push({ key, id: row.id, signature });
+    } else {
+      setRecentAuthorCacheEntry(key, row.id, signature);
+    }
+  }
+  return idMap;
+}
+
+async function upsertAuthor(event) {
+  const fields = extractAuthorFields(event);
+  if (!fields) {
+    return null;
+  }
+  const map = await upsertAuthorsBatch([event]);
+  return map.get(fields.key) ?? null;
 }
 
 // ============================================================================
@@ -1777,22 +1834,444 @@ async function upsertEvent(event, collectionId) {
 }
 
 async function persistEvents(data, collectionId) {
+  const inputEvents = Array.isArray(data?.events) ? data.events : [];
+  if (inputEvents.length === 0) {
+    return [];
+  }
+
+  // Deterministic ordering by eventId + dedupe by (platform, platformPostId)
+  // prevents circular locks and ON CONFLICT double-row errors in batch UNNEST.
+  const ordered = [...inputEvents].sort((a, b) =>
+    String(a?.eventId || "").localeCompare(String(b?.eventId || "")),
+  );
+
+  const uniqueMap = new Map();
+  for (const ev of ordered) {
+    if (!ev || typeof ev !== "object") {
+      throw new Error("Cannot persist invalid event.");
+    }
+    if (!ev.eventId) {
+      throw new Error("Cannot persist event without eventId.");
+    }
+    if (!ev.platform) {
+      throw new Error(`Event '${ev.eventId}' is missing platform.`);
+    }
+    if (!ev.platformPostId) {
+      throw new Error(`Event '${ev.eventId}' is missing platformPostId.`);
+    }
+    const dedupeKey = `${ev.platform}:${ev.platformPostId}`;
+    if (!uniqueMap.has(dedupeKey)) {
+      uniqueMap.set(dedupeKey, ev);
+    }
+  }
+
+  const uniqueEvents = [...uniqueMap.values()];
+  const authorIdMap = await upsertAuthorsBatch(uniqueEvents);
+
+  const prepared = uniqueEvents.map((event) => {
+    const engagement = event?.engagement ?? {};
+    const relationships = event?.relationships ?? {};
+    const platformData = event?.platformData ?? {};
+    const source = event?.source ?? {};
+    const retrieval = event?.retrieval ?? {};
+    const rawSource = event?.rawSource ?? null;
+
+    const rawLikes =
+      engagement.likes ??
+      (event.platform === "reddit" ? platformData.score : null) ??
+      event?.metrics?.likes ??
+      0;
+    const likes = toSafeInteger(rawLikes, 0);
+    const replies = toSafeInteger(
+      engagement.replies ?? event?.metrics?.comments ?? 0,
+      0,
+    );
+    const reposts = toSafeInteger(
+      engagement.reposts ?? event?.metrics?.shares ?? 0,
+      0,
+    );
+    const quotes = toSafeInteger(engagement.quotes ?? 0, 0);
+    const views = toSafeInteger(
+      engagement.views ?? event?.metrics?.views ?? 0,
+      0,
+    );
+
+    const bookmarks =
+      engagement.bookmarks === null ||
+      engagement.bookmarks === undefined ||
+      engagement.bookmarks === ""
+        ? null
+        : toSafeInteger(engagement.bookmarks, null);
+
+    const impressions =
+      engagement.impressions === null ||
+      engagement.impressions === undefined ||
+      engagement.impressions === ""
+        ? null
+        : toSafeInteger(engagement.impressions, null);
+
+    for (const [metric, value] of Object.entries({
+      likes,
+      replies,
+      reposts,
+      quotes,
+      views,
+    })) {
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric) || numeric < 0) {
+        throw new Error(
+          `Required engagement metric '${metric}' is invalid for event '${event.eventId}': ${String(value)}`,
+        );
+      }
+    }
+
+    const extAuthorId = extractEventAuthorId(event);
+    const authorDbId = extAuthorId
+      ? authorIdMap.get(`${event.platform}:${String(extAuthorId)}`) ?? null
+      : null;
+
+    const followerVal = platformData.authorFollowers;
+    const authorFollowers =
+      followerVal === null || followerVal === undefined
+        ? null
+        : toSafeInteger(followerVal, null);
+
+    const langConfRaw = extractLanguageConfidence(event);
+    const langConf =
+      langConfRaw === null || langConfRaw === undefined || !Number.isFinite(Number(langConfRaw))
+        ? null
+        : Number(langConfRaw);
+
+    return {
+      eventId: event.eventId,
+      platform: event.platform,
+      platformPostId: event.platformPostId,
+      collectionId,
+      authorId: authorDbId,
+      publishedAt: extractPublishedAt(event),
+      observedAt: extractObservedAt(event),
+      editedAt: extractEditedAt(event),
+      contentText: extractEventText(event),
+      title: extractTitle(event),
+      language: extractLanguage(event),
+      detectedLanguage: extractDetectedLanguage(event),
+      languageConfidence: langConf,
+      contentFingerprint: extractContentFingerprint(event),
+      hashtagsJson: json(extractHashtags(event)),
+      mentionsJson: json(extractMentions(event)),
+      urlsJson: json(extractUrls(event)),
+      attachmentsJson: json(extractAttachments(event)),
+      likes,
+      replies,
+      reposts,
+      quotes,
+      bookmarks,
+      views,
+      impressions,
+      replyToId: relationships.replyToId ?? null,
+      replyToAuthorId: relationships.replyToAuthorId ?? null,
+      quoteOfId: relationships.quoteOfId ?? null,
+      forwardOfId: relationships.forwardOfId ?? relationships.crosspostOfId ?? null,
+      conversationId: relationships.conversationId ?? null,
+      possiblySensitive: typeof platformData.possiblySensitive === "boolean" ? platformData.possiblySensitive : null,
+      isEdited: typeof platformData.isEdited === "boolean" ? platformData.isEdited : null,
+      authorFollowers,
+      authorVerified: typeof platformData.authorVerified === "boolean" ? platformData.authorVerified : null,
+      canonicalJson: json(event),
+      sourceJson: json(source),
+      retrievalJson: json(retrieval),
+      rawSourceJson: json(rawSource),
+      platformDataJson: json(platformData),
+    };
+  });
+
+  const batchUpsertQuery = `
+    INSERT INTO events (
+      event_id,
+      platform,
+      platform_post_id,
+      collection_id,
+      author_id,
+      published_at,
+      observed_at,
+      edited_at,
+      content_text,
+      title,
+      language,
+      detected_language,
+      language_confidence,
+      content_fingerprint,
+      hashtags,
+      mentions,
+      urls,
+      attachments,
+      likes,
+      replies,
+      reposts,
+      quotes,
+      bookmarks,
+      views,
+      impressions,
+      reply_to_id,
+      reply_to_author_id,
+      quote_of_id,
+      forward_of_id,
+      conversation_id,
+      possibly_sensitive,
+      is_edited,
+      author_followers,
+      author_verified,
+      canonical,
+      source,
+      retrieval,
+      raw_source,
+      platform_data,
+      created_at
+    )
+    SELECT
+      u.event_id,
+      u.platform,
+      u.platform_post_id,
+      u.collection_id,
+      u.author_id,
+      u.published_at,
+      u.observed_at,
+      u.edited_at,
+      u.content_text,
+      u.title,
+      u.language,
+      u.detected_language,
+      u.language_confidence,
+      u.content_fingerprint,
+      u.hashtags_text::jsonb,
+      u.mentions_text::jsonb,
+      u.urls_text::jsonb,
+      u.attachments_text::jsonb,
+      COALESCE(u.likes, 0),
+      COALESCE(u.replies, 0),
+      COALESCE(u.reposts, 0),
+      COALESCE(u.quotes, 0),
+      u.bookmarks,
+      COALESCE(u.views, 0),
+      u.impressions,
+      u.reply_to_id,
+      u.reply_to_author_id,
+      u.quote_of_id,
+      u.forward_of_id,
+      u.conversation_id,
+      u.possibly_sensitive,
+      u.is_edited,
+      u.author_followers,
+      u.author_verified,
+      u.canonical_text::jsonb,
+      u.source_text::jsonb,
+      u.retrieval_text::jsonb,
+      u.raw_source_text::jsonb,
+      u.platform_data_text::jsonb,
+      CURRENT_TIMESTAMP
+    FROM UNNEST(
+      $1::text[],
+      $2::text[],
+      $3::text[],
+      $4::uuid[],
+      $5::uuid[],
+      $6::timestamptz[],
+      $7::timestamptz[],
+      $8::timestamptz[],
+      $9::text[],
+      $10::text[],
+      $11::text[],
+      $12::text[],
+      $13::numeric[],
+      $14::text[],
+      $15::text[],
+      $16::text[],
+      $17::text[],
+      $18::text[],
+      $19::bigint[],
+      $20::bigint[],
+      $21::bigint[],
+      $22::bigint[],
+      $23::bigint[],
+      $24::bigint[],
+      $25::bigint[],
+      $26::text[],
+      $27::text[],
+      $28::text[],
+      $29::text[],
+      $30::text[],
+      $31::boolean[],
+      $32::boolean[],
+      $33::bigint[],
+      $34::boolean[],
+      $35::text[],
+      $36::text[],
+      $37::text[],
+      $38::text[],
+      $39::text[]
+    ) AS u(
+      event_id,
+      platform,
+      platform_post_id,
+      collection_id,
+      author_id,
+      published_at,
+      observed_at,
+      edited_at,
+      content_text,
+      title,
+      language,
+      detected_language,
+      language_confidence,
+      content_fingerprint,
+      hashtags_text,
+      mentions_text,
+      urls_text,
+      attachments_text,
+      likes,
+      replies,
+      reposts,
+      quotes,
+      bookmarks,
+      views,
+      impressions,
+      reply_to_id,
+      reply_to_author_id,
+      quote_of_id,
+      forward_of_id,
+      conversation_id,
+      possibly_sensitive,
+      is_edited,
+      author_followers,
+      author_verified,
+      canonical_text,
+      source_text,
+      retrieval_text,
+      raw_source_text,
+      platform_data_text
+    )
+    ON CONFLICT (platform, platform_post_id)
+    DO UPDATE SET
+      author_id = COALESCE(EXCLUDED.author_id, events.author_id),
+      observed_at = COALESCE(EXCLUDED.observed_at, events.observed_at),
+      edited_at = COALESCE(EXCLUDED.edited_at, events.edited_at),
+      content_text = COALESCE(EXCLUDED.content_text, events.content_text),
+      title = COALESCE(EXCLUDED.title, events.title),
+      language = COALESCE(EXCLUDED.language, events.language),
+      detected_language = COALESCE(EXCLUDED.detected_language, events.detected_language),
+      language_confidence = COALESCE(EXCLUDED.language_confidence, events.language_confidence),
+      content_fingerprint = COALESCE(EXCLUDED.content_fingerprint, events.content_fingerprint),
+      hashtags = COALESCE(EXCLUDED.hashtags, events.hashtags),
+      mentions = COALESCE(EXCLUDED.mentions, events.mentions),
+      urls = COALESCE(EXCLUDED.urls, events.urls),
+      attachments = COALESCE(EXCLUDED.attachments, events.attachments),
+      likes = EXCLUDED.likes,
+      replies = EXCLUDED.replies,
+      reposts = EXCLUDED.reposts,
+      quotes = EXCLUDED.quotes,
+      bookmarks = COALESCE(EXCLUDED.bookmarks, events.bookmarks),
+      views = EXCLUDED.views,
+      impressions = COALESCE(EXCLUDED.impressions, events.impressions),
+      reply_to_id = COALESCE(EXCLUDED.reply_to_id, events.reply_to_id),
+      reply_to_author_id = COALESCE(EXCLUDED.reply_to_author_id, events.reply_to_author_id),
+      quote_of_id = COALESCE(EXCLUDED.quote_of_id, events.quote_of_id),
+      forward_of_id = COALESCE(EXCLUDED.forward_of_id, events.forward_of_id),
+      conversation_id = COALESCE(EXCLUDED.conversation_id, events.conversation_id),
+      possibly_sensitive = COALESCE(EXCLUDED.possibly_sensitive, events.possibly_sensitive),
+      is_edited = COALESCE(EXCLUDED.is_edited, events.is_edited),
+      author_followers = COALESCE(EXCLUDED.author_followers, events.author_followers),
+      author_verified = COALESCE(EXCLUDED.author_verified, events.author_verified),
+      canonical = COALESCE(events.canonical, EXCLUDED.canonical),
+      source = COALESCE(events.source, EXCLUDED.source),
+      retrieval = COALESCE(events.retrieval, EXCLUDED.retrieval),
+      raw_source = COALESCE(events.raw_source, EXCLUDED.raw_source),
+      platform_data = COALESCE(events.platform_data, EXCLUDED.platform_data)
+    WHERE
+      events.likes IS DISTINCT FROM EXCLUDED.likes
+      OR events.replies IS DISTINCT FROM EXCLUDED.replies
+      OR events.reposts IS DISTINCT FROM EXCLUDED.reposts
+      OR events.quotes IS DISTINCT FROM EXCLUDED.quotes
+      OR ABS(COALESCE(events.views, 0) - COALESCE(EXCLUDED.views, 0)) >= 10
+      OR events.content_text IS DISTINCT FROM COALESCE(EXCLUDED.content_text, events.content_text)
+      OR events.title IS DISTINCT FROM COALESCE(EXCLUDED.title, events.title)
+  `;
+
+  const platforms = prepared.map((r) => r.platform);
+  const postIds = prepared.map((r) => r.platformPostId);
+
+  await queryWithTimeout(batchUpsertQuery, [
+    prepared.map((r) => r.eventId),
+    platforms,
+    postIds,
+    prepared.map((r) => r.collectionId),
+    prepared.map((r) => r.authorId),
+    prepared.map((r) => r.publishedAt),
+    prepared.map((r) => r.observedAt),
+    prepared.map((r) => r.editedAt),
+    prepared.map((r) => r.contentText),
+    prepared.map((r) => r.title),
+    prepared.map((r) => r.language),
+    prepared.map((r) => r.detectedLanguage),
+    prepared.map((r) => r.languageConfidence),
+    prepared.map((r) => r.contentFingerprint),
+    prepared.map((r) => r.hashtagsJson),
+    prepared.map((r) => r.mentionsJson),
+    prepared.map((r) => r.urlsJson),
+    prepared.map((r) => r.attachmentsJson),
+    prepared.map((r) => r.likes),
+    prepared.map((r) => r.replies),
+    prepared.map((r) => r.reposts),
+    prepared.map((r) => r.quotes),
+    prepared.map((r) => r.bookmarks),
+    prepared.map((r) => r.views),
+    prepared.map((r) => r.impressions),
+    prepared.map((r) => r.replyToId),
+    prepared.map((r) => r.replyToAuthorId),
+    prepared.map((r) => r.quoteOfId),
+    prepared.map((r) => r.forwardOfId),
+    prepared.map((r) => r.conversationId),
+    prepared.map((r) => r.possiblySensitive),
+    prepared.map((r) => r.isEdited),
+    prepared.map((r) => r.authorFollowers),
+    prepared.map((r) => r.authorVerified),
+    prepared.map((r) => r.canonicalJson),
+    prepared.map((r) => r.sourceJson),
+    prepared.map((r) => r.retrievalJson),
+    prepared.map((r) => r.rawSourceJson),
+    prepared.map((r) => r.platformDataJson),
+  ]);
+
+  const resolvedRows = await queryWithTimeout(
+    `
+      SELECT id, event_id, platform, platform_post_id
+      FROM events
+      WHERE (platform, platform_post_id) IN (
+        SELECT * FROM UNNEST($1::text[], $2::text[])
+      )
+    `,
+    [platforms, postIds],
+  );
+
+  const eventDbMap = new Map();
+  for (const row of resolvedRows.rows) {
+    eventDbMap.set(`${row.platform}:${row.platform_post_id}`, row.id);
+  }
+
   const persistedEvents = [];
-
-  for (const event of data.events) {
-    const eventDbId = await upsertEvent(event, collectionId);
-
+  for (const event of uniqueEvents) {
+    const dbId = eventDbMap.get(`${event.platform}:${event.platformPostId}`);
+    if (!dbId) {
+      throw new Error(`Failed to persist event '${event.eventId}'.`);
+    }
     persistedEvents.push({
       eventId: event.eventId,
-
-      databaseId: eventDbId,
-
+      databaseId: dbId,
       platform: event.platform,
-
       platformPostId: event.platformPostId,
     });
   }
 
+  log("Database", `Batch persisted ${persistedEvents.length} events + ${authorIdMap.size} authors in 4 queries.`);
   return persistedEvents;
 }
 
@@ -1801,6 +2280,21 @@ async function persistEvents(data, collectionId) {
 // ============================================================================
 
 async function persistTrendEvent(trendId, eventDbId, collectionId) {
+  await persistTrendEvents(trendId, collectionId, [{ databaseId: eventDbId }]);
+}
+
+async function persistTrendEvents(trendId, collectionId, persistedEvents) {
+  const uniqueEventIds = [
+    ...new Set(
+      (persistedEvents || [])
+        .map((e) => e?.databaseId)
+        .filter(Boolean),
+    ),
+  ];
+  if (uniqueEventIds.length === 0) {
+    return;
+  }
+
   const query = `
     INSERT INTO trend_events (
       trend_id,
@@ -1808,12 +2302,12 @@ async function persistTrendEvent(trendId, eventDbId, collectionId) {
       collection_id,
       first_seen_at
     )
-    VALUES (
-      $1,
-      $2,
-      $3,
+    SELECT
+      $1::uuid,
+      eid,
+      $2::uuid,
       CURRENT_TIMESTAMP
-    )
+    FROM UNNEST($3::uuid[]) AS eid
     ON CONFLICT (
       trend_id,
       event_id
@@ -1821,13 +2315,7 @@ async function persistTrendEvent(trendId, eventDbId, collectionId) {
     DO NOTHING
   `;
 
-  await queryWithTimeout(query, [trendId, eventDbId, collectionId]);
-}
-
-async function persistTrendEvents(trendId, collectionId, persistedEvents) {
-  for (const event of persistedEvents) {
-    await persistTrendEvent(trendId, event.databaseId, collectionId);
-  }
+  await queryWithTimeout(query, [trendId, collectionId, uniqueEventIds]);
 }
 
 // ============================================================================
@@ -2474,6 +2962,50 @@ async function resolveAuthorDbId(platform, externalAuthorId) {
   return result.rows[0]?.id ?? null;
 }
 
+function compactNetworkNode(node) {
+  if (!node || typeof node !== "object") return null;
+  return {
+    id: node.id,
+    username: node.username ?? null,
+    label: node.label ?? null,
+    platform: node.platform ?? "x",
+    displayName: node.displayName ?? null,
+    influenceScore: node.influenceScore ?? node.score ?? 0,
+    score: node.score ?? node.influenceScore ?? 0,
+    networkSignals: node.networkSignals
+      ? {
+          followers: Number(node.networkSignals.followers || 0),
+          reach: Number(node.networkSignals.reach || 0),
+          totalInteractions: Number(node.networkSignals.totalInteractions || 0),
+        }
+      : undefined,
+    centrality: node.centrality
+      ? {
+          pagerank: Number(node.centrality.pagerank || 0),
+          betweennessCentrality: Number(node.centrality.betweennessCentrality || 0),
+        }
+      : undefined,
+  };
+}
+
+function compactNetworkEdge(edge) {
+  if (!edge || typeof edge !== "object") return null;
+  return {
+    source: edge.source,
+    target: edge.target,
+    firstInteraction: edge.firstInteraction ?? null,
+    lastInteraction: edge.lastInteraction ?? null,
+    weight: Number(edge.weight || 1),
+    interactions: edge.interactions
+      ? {
+          quotes: Number(edge.interactions.quotes || 0),
+          replies: Number(edge.interactions.replies || 0),
+          follows: Number(edge.interactions.follows || 0),
+        }
+      : undefined,
+  };
+}
+
 async function persistNetworkSnapshot(snapshotId, network) {
   if (!network) {
     return;
@@ -2508,10 +3040,14 @@ async function persistNetworkSnapshot(snapshotId, network) {
   const density = Number(summary.density ?? network.density ?? 0);
 
   const networkData = {
-    nodes: Array.isArray(network.nodes) ? network.nodes.slice(0, 50) : [],
-    edges: Array.isArray(network.edges) ? network.edges.slice(0, 120) : [],
+    nodes: Array.isArray(network.nodes)
+      ? network.nodes.slice(0, 50).map(compactNetworkNode).filter(Boolean)
+      : [],
+    edges: Array.isArray(network.edges)
+      ? network.edges.slice(0, 120).map(compactNetworkEdge).filter(Boolean)
+      : [],
     topInfluencers: Array.isArray(network.topInfluencers)
-      ? network.topInfluencers.slice(0, 15)
+      ? network.topInfluencers.slice(0, 15).map(compactNetworkNode).filter(Boolean)
       : [],
     suspectedCIB: Boolean(network.suspectedCIB),
   };
@@ -2762,40 +3298,57 @@ async function markCollectionCompleted(collectionId, eventCount) {
 // ============================================================================
 
 async function withTransaction(callback) {
-  await ensurePostgresConnection();
-
   if (shuttingDown) {
     throw new Error("Transaction aborted because shutdown is in progress.");
   }
 
-  await queryWithTimeout("BEGIN");
-
-  try {
-    if (shuttingDown) {
-      throw new Error(
-        "Transaction aborted because shutdown started after BEGIN.",
-      );
-    }
-
-    const result = await callback();
-
-    if (shuttingDown) {
-      throw new Error(
-        "Transaction aborted because shutdown started before COMMIT.",
-      );
-    }
-
-    await queryWithTimeout("COMMIT");
-
-    return result;
-  } catch (err) {
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const client = await pgPool.connect();
     try {
-      await queryWithTimeout("ROLLBACK");
-    } catch (rollbackError) {
-      error("Database", `Rollback failed: ${rollbackError.message}`);
-    }
+      if (shuttingDown) {
+        throw new Error("Transaction aborted because shutdown is in progress.");
+      }
 
-    throw err;
+      await client.query({ text: "BEGIN", query_timeout: 30_000 });
+
+      const result = await txStorage.run(client, async () => {
+        if (shuttingDown) {
+          throw new Error("Transaction aborted because shutdown started after BEGIN.");
+        }
+        return await callback();
+      });
+
+      if (shuttingDown) {
+        throw new Error("Transaction aborted because shutdown started before COMMIT.");
+      }
+
+      await client.query({ text: "COMMIT", query_timeout: 30_000 });
+      const pendingAuthors = pendingAuthorCacheByClient.get(client);
+      if (pendingAuthors) {
+        for (const entry of pendingAuthors) {
+          setRecentAuthorCacheEntry(entry.key, entry.id, entry.signature);
+        }
+      }
+      return result;
+    } catch (err) {
+      try {
+        await client.query({ text: "ROLLBACK", query_timeout: 25_000 });
+      } catch (rollbackError) {
+        error("Database", `Rollback failed: ${rollbackError.message}`);
+      }
+
+      const isDeadlock = err?.code === "40P01" || err?.code === "40001";
+      if (isDeadlock && attempt < maxAttempts && !shuttingDown) {
+        await new Promise((res) => setTimeout(res, 60 * attempt + Math.floor(Math.random() * 80)));
+        continue;
+      }
+
+      throw err;
+    } finally {
+      pendingAuthorCacheByClient.delete(client);
+      client.release();
+    }
   }
 }
 
@@ -2838,7 +3391,7 @@ function createSentimentWorker() {
       const result =
         await processSentimentJob(job, {
           cacheRedis: localSharedRedis,
-          db: pgClient,
+          db: pgPool,
         });
 
       const duration = Date.now() - startedAt;
@@ -2859,6 +3412,10 @@ function createSentimentWorker() {
       connection: createBullMQConnection(),
 
       concurrency: SENTIMENT_CONCURRENCY,
+
+      lockDuration: 120_000,
+
+      stalledInterval: 60_000,
     },
   );
 }
@@ -3362,6 +3919,10 @@ function createDemographicWorker() {
       connection: createBullMQConnection(),
 
       concurrency: ANALYTICS_CONCURRENCY,
+
+      lockDuration: 120_000,
+
+      stalledInterval: 60_000,
     },
   );
 }
@@ -3413,7 +3974,7 @@ async function generateCachedTrendDescription(trendLabel, events) {
   const trendContext = contextEvents.length > 0 ? contextEvents : null;
 
   try {
-    log("Trend", `Fetching description from Groq for trend: ${trendLabel}`);
+    log("Trend", `Fetching description via Gemini rotation (Groq fallback) for trend: ${trendLabel}`);
 
     const description = await generateTrendDescription(
       trendLabel,
@@ -3510,29 +4071,45 @@ function createTrendWorker() {
           ? enriched.globalRanking.hourlyHistory
           : [];
 
+      let seededHourlyList = null;
+
       if (history.length < 2) {
+        const hourlyCacheKey = `trend:forecast:hourly:${enriched.id}`;
         try {
-          const histRes = await queryWithTimeout(
-            `
-              SELECT ts.score, ts.analytics, ts.captured_at
-              FROM trend_snapshots ts
-              JOIN trends t ON t.id = ts.trend_id
-              WHERE (LOWER(t.canonical_label) = LOWER($1) OR LOWER(t.trend_key) = LOWER($2))
-                AND ts.captured_at >= NOW() - INTERVAL '72 hours'
-              ORDER BY ts.captured_at DESC
-              LIMIT 200
-            `,
-            [trendLabel, `trend:${enriched.id}`],
-          );
-          const byHour = new Map();
-          for (const row of histRes.rows || []) {
-            const tsMs = new Date(row.captured_at).getTime();
-            if (!Number.isFinite(tsMs) || tsMs <= 0) continue;
-            const hk = Math.floor(tsMs / 3600_000);
-            if (!byHour.has(hk)) {
-              const cur = row.analytics?.forecastData?.currentSnapshot || {};
-              byHour.set(hk, {
-                score: Number(cur.score ?? row.analytics?.trendScore ?? row.score ?? 0),
+          const cachedHourlyRaw = await localSharedRedis.get(hourlyCacheKey);
+          if (cachedHourlyRaw !== null) {
+            const parsedHourly = JSON.parse(cachedHourlyRaw);
+            if (Array.isArray(parsedHourly)) {
+              seededHourlyList = parsedHourly;
+              if (parsedHourly.length >= 2) {
+                history = parsedHourly;
+              }
+            }
+          } else {
+            const histRes = await queryWithTimeout(
+              `
+                SELECT DISTINCT ON (date_trunc('hour', ts.captured_at))
+                  ts.score,
+                  ts.captured_at,
+                  ts.analytics->'forecastData'->'currentSnapshot' AS current_snapshot,
+                  (ts.analytics->>'trendScore') AS analytics_trend_score
+                FROM trend_snapshots ts
+                JOIN trends t ON t.id = ts.trend_id
+                WHERE (LOWER(t.canonical_label) = LOWER($1) OR LOWER(t.trend_key) = LOWER($2))
+                  AND ts.captured_at >= NOW() - INTERVAL '72 hours'
+                ORDER BY date_trunc('hour', ts.captured_at) DESC, ts.captured_at DESC
+                LIMIT 72
+              `,
+              [trendLabel, `trend:${enriched.id}`],
+            );
+            const dbHourly = [];
+            for (const row of histRes.rows || []) {
+              const tsMs = new Date(row.captured_at).getTime();
+              if (!Number.isFinite(tsMs) || tsMs <= 0) continue;
+              const hk = Math.floor(tsMs / 3600_000);
+              const cur = row.current_snapshot || {};
+              dbHourly.push({
+                score: Number(cur.score ?? row.analytics_trend_score ?? row.score ?? 0),
                 velocity: cur.velocity != null ? Number(cur.velocity) : undefined,
                 acceleration: cur.acceleration != null ? Number(cur.acceleration) : undefined,
                 burstScore: cur.burstScore != null ? Number(cur.burstScore) : undefined,
@@ -3544,10 +4121,11 @@ function createTrendWorker() {
                 hourBucket: hk,
               });
             }
-          }
-          const dbHourly = [...byHour.values()].sort((a, b) => b.timestamp - a.timestamp).slice(0, 72);
-          if (dbHourly.length >= 2) {
-            history = dbHourly;
+            dbHourly.sort((a, b) => b.timestamp - a.timestamp);
+            seededHourlyList = dbHourly;
+            if (dbHourly.length >= 2) {
+              history = dbHourly;
+            }
           }
         } catch {
           // fallback cleanly to raw Redis sparkline history
@@ -3559,6 +4137,41 @@ function createTrendWorker() {
       }
 
       const forecastData = generateForecast(enriched, history);
+
+      // Write-through: update 72h rolling hourly forecast cache in Redis so future runs skip Neon
+      try {
+        const nowTs = Date.now();
+        const curHk = Math.floor(nowTs / 3600_000);
+        const curSnap = forecastData?.currentSnapshot || {};
+        const nextEntry = {
+          score: Number(curSnap.score ?? enriched.trendScore ?? 0),
+          velocity: curSnap.velocity != null ? Number(curSnap.velocity) : undefined,
+          acceleration: curSnap.acceleration != null ? Number(curSnap.acceleration) : undefined,
+          burstScore: curSnap.burstScore != null ? Number(curSnap.burstScore) : undefined,
+          totalEngagement: curSnap.totalEngagement != null ? Number(curSnap.totalEngagement) : undefined,
+          viralityScore: curSnap.viralityScore != null ? Number(curSnap.viralityScore) : undefined,
+          platformCount: curSnap.platformCount != null ? Number(curSnap.platformCount) : undefined,
+          rank: curSnap.rank ?? enriched.globalRanking?.leaderboardPosition ?? undefined,
+          timestamp: nowTs,
+          hourBucket: curHk,
+        };
+        const baseList = Array.isArray(seededHourlyList)
+          ? seededHourlyList
+          : Array.isArray(history)
+            ? history
+            : [];
+        const merged = [nextEntry, ...baseList.filter((item) => item && item.hourBucket !== curHk)]
+          .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))
+          .slice(0, 72);
+        await localSharedRedis.set(
+          `trend:forecast:hourly:${enriched.id}`,
+          JSON.stringify(merged),
+          "EX",
+          72 * 3600,
+        );
+      } catch {
+        // non-fatal Redis write-through
+      }
 
       await localSharedRedis.set(
         `trend:forecast:${enriched.id}`,
@@ -3605,6 +4218,10 @@ function createTrendWorker() {
       connection: createBullMQConnection(),
 
       concurrency: ANALYTICS_CONCURRENCY,
+
+      lockDuration: 120_000,
+
+      stalledInterval: 60_000,
     },
   );
 }
@@ -3672,6 +4289,10 @@ function createNetworkWorker() {
       connection: createBullMQConnection(),
 
       concurrency: ANALYTICS_CONCURRENCY,
+
+      lockDuration: 120_000,
+
+      stalledInterval: 60_000,
     },
   );
 }
@@ -4044,6 +4665,28 @@ function createDatabaseWorker() {
 
       log("Database", "Record validation: PASS");
 
+      // Notify frontend SWR cache that new data landed for this trend & global list
+      try {
+        const nowStr = String(Date.now());
+        await localSharedRedis
+          .pipeline()
+          .set("aperture:dirty:list", nowStr, "EX", 86400)
+          .set(`aperture:dirty:trend:${persistenceResult.trend.id}`, nowStr, "EX", 86400)
+          .exec();
+      } catch {
+        // non-fatal dirty-flag write
+      }
+
+      // Throttled non-blocking SWR cache warmer so `/` & `/desk` stay instant with low cache lag
+      const nowWarmMs = Date.now();
+      if (!global.__apertureLastWarmMs || nowWarmMs - global.__apertureLastWarmMs >= 180_000) {
+        global.__apertureLastWarmMs = nowWarmMs;
+        const frontendUrl = (process.env.FRONTEND_API_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
+        fetch(`${frontendUrl}/api/trends?fields=summary`, {
+          signal: AbortSignal.timeout(5_000),
+        }).catch(() => {});
+      }
+
       success(
         "Database",
         `Collection ${resolvedRunId} committed successfully.`,
@@ -4078,6 +4721,10 @@ function createDatabaseWorker() {
       connection: createBullMQConnection(),
 
       concurrency: DATABASE_CONCURRENCY,
+
+      lockDuration: 120_000,
+
+      stalledInterval: 60_000,
     },
   );
 }
@@ -4087,6 +4734,27 @@ function createDatabaseWorker() {
 // ============================================================================
 
 let workers = [];
+const TELEMETRY_WORKERS_KEY = "aperture:telemetry:workers";
+const queueMaxExecMs = new Map();
+let workerHeartbeatTimer = null;
+
+function publishWorkerHeartbeat() {
+  try {
+    if (!localSharedRedis || shuttingDown) return;
+    const mem = process.memoryUsage();
+    localSharedRedis.hset(TELEMETRY_WORKERS_KEY, {
+      lastHeartbeatAt: new Date().toISOString(),
+      pid: String(process.pid),
+      rssMb: String(Math.round(mem.rss / 1024 / 1024)),
+      heapUsedMb: String(Math.round(mem.heapUsed / 1024 / 1024)),
+      sentimentConcurrency: String(SENTIMENT_CONCURRENCY),
+      analyticsConcurrency: String(ANALYTICS_CONCURRENCY),
+      databaseConcurrency: String(DATABASE_CONCURRENCY),
+    }).catch(() => {});
+  } catch {
+    // non-fatal telemetry write
+  }
+}
 
 // ============================================================================
 // Worker Events
@@ -4095,10 +4763,85 @@ let workers = [];
 function registerWorkerEvents(worker) {
   worker.on("completed", (job) => {
     success(worker.name, `Job ${job.id} completed.`);
+    try {
+      if (!localSharedRedis) return;
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const execMs =
+        job?.finishedOn && job?.processedOn
+          ? Math.max(0, Math.round(job.finishedOn - job.processedOn))
+          : 0;
+      const waitMs =
+        job?.processedOn && job?.timestamp
+          ? Math.max(0, Math.round(job.processedOn - job.timestamp))
+          : 0;
+      const mem = process.memoryUsage();
+      const q = worker.name;
+      const prevMax = queueMaxExecMs.get(q) || 0;
+      const fields = {
+        lastHeartbeatAt: nowIso,
+        lastCompletedAt: nowIso,
+        lastCompletedQueue: q,
+        lastCompletedMs: String(execMs),
+        rssMb: String(Math.round(mem.rss / 1024 / 1024)),
+        heapUsedMb: String(Math.round(mem.heapUsed / 1024 / 1024)),
+        [`q:${q}:lastMs`]: String(execMs),
+        [`q:${q}:lastAt`]: nowIso,
+      };
+      if (execMs >= prevMax) {
+        queueMaxExecMs.set(q, execMs);
+        fields[`q:${q}:maxMs`] = String(execMs);
+      }
+      const pipe = localSharedRedis.pipeline();
+      pipe.hset(TELEMETRY_WORKERS_KEY, fields);
+      pipe.hincrby(TELEMETRY_WORKERS_KEY, "totalCompleted", 1);
+      pipe.hincrby(TELEMETRY_WORKERS_KEY, `q:${q}:completed`, 1);
+      pipe.hincrby(TELEMETRY_WORKERS_KEY, `q:${q}:execMsTotal`, execMs);
+      pipe.hincrby(TELEMETRY_WORKERS_KEY, `q:${q}:waitMsTotal`, waitMs);
+      pipe.exec().catch(() => {});
+    } catch {
+      // non-fatal telemetry write
+    }
   });
 
   worker.on("failed", (job, err) => {
     error(worker.name, `Job ${job?.id ?? "unknown"} failed: ${err.message}`);
+    try {
+      if (!localSharedRedis) return;
+      const nowIso = new Date().toISOString();
+      const q = worker.name;
+      const pipe = localSharedRedis.pipeline();
+      pipe.hset(TELEMETRY_WORKERS_KEY, {
+        lastHeartbeatAt: nowIso,
+        lastFailedAt: nowIso,
+        lastFailedQueue: q,
+        lastFailedError: String(err?.message || "Job failed").slice(0, 240),
+      });
+      pipe.hincrby(TELEMETRY_WORKERS_KEY, "totalFailed", 1);
+      pipe.hincrby(TELEMETRY_WORKERS_KEY, `q:${q}:failed`, 1);
+      pipe.exec().catch(() => {});
+    } catch {
+      // non-fatal telemetry write
+    }
+  });
+
+  worker.on("stalled", (jobId) => {
+    try {
+      if (!localSharedRedis) return;
+      const nowIso = new Date().toISOString();
+      const q = worker.name;
+      const pipe = localSharedRedis.pipeline();
+      pipe.hset(TELEMETRY_WORKERS_KEY, {
+        lastHeartbeatAt: nowIso,
+        lastStalledAt: nowIso,
+        lastStalledQueue: q,
+      });
+      pipe.hincrby(TELEMETRY_WORKERS_KEY, "totalStalled", 1);
+      pipe.hincrby(TELEMETRY_WORKERS_KEY, `q:${q}:stalled`, 1);
+      pipe.exec().catch(() => {});
+    } catch {
+      // non-fatal telemetry write
+    }
   });
 
   worker.on("error", (err) => {
@@ -4233,6 +4976,25 @@ async function startWorkers() {
       registerWorkerEvents(worker);
     }
 
+    if (localSharedRedis) {
+      const mem = process.memoryUsage();
+      localSharedRedis.hset(TELEMETRY_WORKERS_KEY, {
+        startedAt: new Date().toISOString(),
+        lastHeartbeatAt: new Date().toISOString(),
+        pid: String(process.pid),
+        rssMb: String(Math.round(mem.rss / 1024 / 1024)),
+        heapUsedMb: String(Math.round(mem.heapUsed / 1024 / 1024)),
+        sentimentConcurrency: String(SENTIMENT_CONCURRENCY),
+        analyticsConcurrency: String(ANALYTICS_CONCURRENCY),
+        databaseConcurrency: String(DATABASE_CONCURRENCY),
+      }).catch(() => {});
+      if (workerHeartbeatTimer) clearInterval(workerHeartbeatTimer);
+      workerHeartbeatTimer = setInterval(publishWorkerHeartbeat, 20_000);
+      if (typeof workerHeartbeatTimer.unref === "function") {
+        workerHeartbeatTimer.unref();
+      }
+    }
+
     console.log("\n========================================");
 
     console.log("BullMQ workers are online.");
@@ -4257,7 +5019,7 @@ async function startWorkers() {
 
     console.log("Google Trends: enabled");
 
-    console.log("Trend descriptions: Groq + Redis cache");
+    console.log("Trend descriptions: Gemini (rotated keys) + Groq fallback + Redis cache");
 
     console.log("Database: aggregation enabled");
 
@@ -4297,6 +5059,11 @@ async function shutdown(signal) {
   }
 
   shuttingDown = true;
+
+  if (workerHeartbeatTimer) {
+    clearInterval(workerHeartbeatTimer);
+    workerHeartbeatTimer = null;
+  }
 
   console.log(`\nReceived ${signal}. ` + `Shutting down BullMQ workers...`);
 
@@ -4348,6 +5115,9 @@ async function shutdown(signal) {
   // --------------------------------------------------------------------------
 
   try {
+    if (pgPool && typeof pgPool.end === "function") {
+      await pgPool.end();
+    }
     if (pgClient && typeof pgClient.end === "function") {
       await pgClient.end();
 

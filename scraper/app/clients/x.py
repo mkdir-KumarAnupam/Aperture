@@ -9,20 +9,306 @@ Production rules:
 - Canonical normalization is performed through app.processing.schema.
 """
 
+import asyncio
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import random
+import time
 from urllib.parse import urlparse
 import re
 
 from fastapi import HTTPException
 from twikit import Client
+import twikit.client.gql as twikit_gql
+from twikit.errors import (
+    AccountSuspended as TwikitAccountSuspended,
+    Forbidden as TwikitForbidden,
+    NotFound as TwikitNotFound,
+    TooManyRequests as TwikitTooManyRequests,
+    Unauthorized as TwikitUnauthorized,
+)
 
-from app.config import X_AUTH_TOKEN, X_CT0, logger
+# Current X GraphQL SearchTimeline queryId (self-refreshed automatically on 404)
+twikit_gql.Endpoint.SEARCH_TIMELINE = "https://x.com/i/api/graphql/vLHjqbDv7TPFMBkIIO1nOA/SearchTimeline"
+_last_gql_refresh_at: float = 0.0
+
+from app.config import (
+    X_ACCOUNTS_POOL,
+    X_AUTH_TOKEN,
+    X_CT0,
+    X_SEARCH_MIN_INTERVAL,
+    logger,
+)
 
 
 SCHEMA_VERSION = "1.0.0"
 COLLECTOR_VERSION = "2.1.0"
 
-_x_client: Client | None = None
+
+@dataclass
+class XAccountSlot:
+    label: str
+    auth_token: str
+    ct0: str
+    proxy: str | None = None
+    user_agent: str | None = None
+    client: Client | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    last_search_at: float = 0.0
+    cooldown_until: float = 0.0
+    cooldown_reason: str = ""
+    suspended: bool = False
+    last_graphql_error: str = ""
+    requests_ok: int = 0
+    requests_err: int = 0
+
+
+_x_slots: list[XAccountSlot] | None = None
+_x_slot_cursor: int = 0
+
+
+def _ensure_x_slots() -> list[XAccountSlot]:
+    global _x_slots
+    if _x_slots is not None:
+        return _x_slots
+    slots: list[XAccountSlot] = []
+    for cfg in X_ACCOUNTS_POOL:
+        slots.append(
+            XAccountSlot(
+                label=cfg["label"],
+                auth_token=cfg["auth_token"],
+                ct0=cfg["ct0"],
+                proxy=cfg.get("proxy"),
+                user_agent=cfg.get("user_agent"),
+            )
+        )
+    if not slots and X_AUTH_TOKEN and X_CT0:
+        slots.append(
+            XAccountSlot(
+                label="primary",
+                auth_token=X_AUTH_TOKEN,
+                ct0=X_CT0,
+            )
+        )
+    _x_slots = slots
+    if slots:
+        logger.info(
+            "x_account_pool_initialized",
+            extra={"accounts": len(slots), "labels": [s.label for s in slots]},
+        )
+    else:
+        logger.warning("x_client_missing_credentials")
+    return _x_slots
+
+
+def _get_slot_client(slot: XAccountSlot) -> Client:
+    if slot.client is not None:
+        return slot.client
+
+    kwargs: dict = {}
+    if slot.proxy:
+        kwargs["proxy"] = slot.proxy
+    if slot.user_agent:
+        kwargs["user_agent"] = slot.user_agent
+
+    client = Client("en-IN", **kwargs)
+    client.set_cookies({
+        "auth_token": slot.auth_token,
+        "ct0": slot.ct0,
+    })
+
+    # Guard against X's x-web rollout omitting ondemand.s / loading-x-anim SVG
+    orig_tx_init = client.client_transaction.init
+    orig_tx_gen = client.client_transaction.generate_transaction_id
+
+    async def _safe_tx_init(session, headers):
+        try:
+            await orig_tx_init(session, headers)
+        except Exception as tx_exc:
+            logger.warning(
+                "x_client_tx_init_fallback",
+                extra={"slot": slot.label, "error": str(tx_exc)},
+            )
+            client.client_transaction.key = getattr(client.client_transaction, "key", None)
+            client.client_transaction.animation_key = None
+
+    def _safe_tx_gen(method, path, response=None, key=None, animation_key=None, time_now=None):
+        try:
+            if not getattr(client.client_transaction, "key", None) or not getattr(
+                client.client_transaction, "DEFAULT_KEY_BYTES_INDICES", None
+            ):
+                return ""
+            return orig_tx_gen(method, path, response, key, animation_key, time_now)
+        except Exception:
+            return ""
+
+    client.client_transaction.init = _safe_tx_init
+    client.client_transaction.generate_transaction_id = _safe_tx_gen
+
+    orig_request = client.http.request
+
+    async def _request_with_error_capture(*args, **kwargs):
+        resp = await orig_request(*args, **kwargs)
+        try:
+            ctype = resp.headers.get("content-type", "")
+            if "json" in ctype and b'"errors"' in resp.content:
+                payload = resp.json()
+                errs = payload.get("errors")
+                if isinstance(errs, list) and errs:
+                    msg = errs[0].get("message") or errs[0].get("name") or ""
+                    if msg:
+                        slot.last_graphql_error = str(msg)[:240]
+        except Exception:
+            pass
+        return resp
+
+    client.http.request = _request_with_error_capture
+    slot.client = client
+    return client
+
+
+def _mark_slot_cooldown(slot: XAccountSlot, seconds: float, reason: str, *, suspended: bool = False) -> None:
+    now = time.monotonic()
+    slot.cooldown_until = max(slot.cooldown_until, now + seconds)
+    slot.cooldown_reason = reason
+    slot.requests_err += 1
+    if suspended:
+        slot.suspended = True
+
+
+def get_x_pool_status() -> dict:
+    slots = _ensure_x_slots()
+    now = time.monotonic()
+    healthy = 0
+    cooling = 0
+    suspended = 0
+    slot_summaries = []
+    for slot in slots:
+        rem = max(0, round(slot.cooldown_until - now))
+        if slot.suspended and rem > 0:
+            state = "suspended"
+            suspended += 1
+        elif rem > 0:
+            state = "cooling"
+            cooling += 1
+        else:
+            slot.suspended = False
+            state = "healthy"
+            healthy += 1
+        slot_summaries.append({
+            "label": slot.label,
+            "state": state,
+            "ok": slot.requests_ok,
+            "err": slot.requests_err,
+            "cooldownSec": rem,
+            "hasProxy": bool(slot.proxy),
+            "reason": slot.cooldown_reason or None,
+        })
+    return {
+        "total": len(slots),
+        "healthy": healthy,
+        "cooling": cooling,
+        "suspended": suspended,
+        "minIntervalSec": X_SEARCH_MIN_INTERVAL,
+        "slots": slot_summaries,
+    }
+
+
+async def _run_with_x_rotation(operation: str, call_fn, *, enforce_spacing: bool = False):
+    global _x_slot_cursor
+    slots = _ensure_x_slots()
+    if not slots:
+        raise TwikitUnauthorized("No X_AUTH_TOKEN/X_CT0 credentials configured")
+
+    now = time.monotonic()
+    for slot in slots:
+        if slot.cooldown_until <= now:
+            slot.suspended = False
+
+    n = len(slots)
+    rotated = [slots[(_x_slot_cursor + i) % n] for i in range(n)]
+    ready = sorted(
+        [s for s in rotated if not s.suspended and s.cooldown_until <= now],
+        key=lambda s: s.last_search_at,
+    )
+
+    if not ready:
+        # Check if any non-suspended slot has a very short wait <= 8s
+        soonest = min(
+            [s for s in rotated if not s.suspended] or rotated,
+            key=lambda s: s.cooldown_until,
+        )
+        wait_rem = max(0.0, soonest.cooldown_until - now)
+        if not soonest.suspended and wait_rem <= 8.0:
+            ready = [soonest]
+        else:
+            status = get_x_pool_status()
+            reasons = "; ".join(
+                f"{item['label']}:{item['state']}({item['cooldownSec']}s)"
+                for item in status["slots"]
+            )
+            raise TwikitTooManyRequests(
+                f"All {status['total']} X account(s) unavailable [{reasons}] — {soonest.cooldown_reason or 'cooldown active'}"
+            )
+
+    last_exc: Exception | None = None
+    for slot in ready:
+        _x_slot_cursor = (slots.index(slot) + 1) % n
+        client = _get_slot_client(slot)
+        try:
+            async with slot.lock:
+                cur = time.monotonic()
+                if enforce_spacing:
+                    jitter = random.uniform(0.5, 2.2)
+                    target_gap = X_SEARCH_MIN_INTERVAL + jitter
+                    gap = target_gap - (cur - slot.last_search_at)
+                    if gap > 0:
+                        await asyncio.sleep(min(gap, 14.0))
+                    slot.last_search_at = time.monotonic()
+
+                slot.last_graphql_error = ""
+                result = await call_fn(client, slot)
+                slot.requests_ok += 1
+                slot.cooldown_reason = ""
+                slot.suspended = False
+                return result
+        except TwikitAccountSuspended as exc:
+            reason = f"[{slot.label}] account suspended ({exc})"
+            _mark_slot_cooldown(slot, 1800.0, reason, suspended=True)
+            logger.warning("x_slot_suspended", extra={"slot": slot.label, "op": operation, "reason": reason})
+            last_exc = exc
+        except (TwikitUnauthorized, TwikitForbidden) as exc:
+            reason = f"[{slot.label}] unauthorized/expired ({exc})"
+            _mark_slot_cooldown(slot, 300.0, reason)
+            logger.warning("x_slot_auth_failed", extra={"slot": slot.label, "op": operation, "reason": reason})
+            last_exc = exc
+        except KeyError as key_exc:
+            gql_err = slot.last_graphql_error or f"GraphQL missing key {key_exc}"
+            is_susp = "susp" in gql_err.lower() or "productdisabled" in gql_err.lower()
+            reason = f"[{slot.label}] {gql_err}"
+            _mark_slot_cooldown(slot, 1800.0 if is_susp else 180.0, reason, suspended=is_susp)
+            logger.warning(
+                "x_slot_graphql_error",
+                extra={"slot": slot.label, "op": operation, "suspended": is_susp, "reason": gql_err},
+            )
+            last_exc = TwikitTooManyRequests(reason)
+        except TwikitTooManyRequests as rl_exc:
+            hdrs = getattr(rl_exc, "headers", None) or {}
+            reset_ts = hdrs.get("x-rate-limit-reset") if hasattr(hdrs, "get") else None
+            cooldown = 180.0
+            if reset_ts:
+                try:
+                    cooldown = max(60.0, min(600.0, float(reset_ts) - time.time()))
+                except (TypeError, ValueError):
+                    pass
+            reason = f"[{slot.label}] 429 rate-limit ({cooldown:.0f}s)"
+            _mark_slot_cooldown(slot, cooldown, reason)
+            logger.warning("x_slot_rate_limited", extra={"slot": slot.label, "op": operation, "cooldown": cooldown})
+            last_exc = rl_exc
+
+    if last_exc is not None:
+        raise last_exc
+    raise TwikitTooManyRequests("X account rotation exhausted")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1155,30 +1441,15 @@ def _normalize_tweet(
 # ─────────────────────────────────────────────────────────────────────────────
 
 def get_x_client() -> Client:
-    global _x_client
-
-    if _x_client is None:
-
-        _x_client = Client("en-IN")
-
-        if X_AUTH_TOKEN and X_CT0:
-
-            _x_client.set_cookies({
-                "auth_token": X_AUTH_TOKEN,
-                "ct0": X_CT0,
-            })
-
-            logger.info(
-                "x_client_initialized"
-            )
-
-        else:
-
-            logger.warning(
-                "x_client_missing_credentials"
-            )
-
-    return _x_client
+    slots = _ensure_x_slots()
+    if slots:
+        now = time.monotonic()
+        for slot in slots:
+            if not slot.suspended and slot.cooldown_until <= now:
+                return _get_slot_client(slot)
+        return _get_slot_client(slots[0])
+    # Fallback bare client if credentials are absent
+    return Client("en-IN")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1187,18 +1458,16 @@ def get_x_client() -> Client:
 
 async def fetch_x_trends() -> dict:
     """
-    Fetch real X trends.
+    Fetch real X trends using credential pool rotation.
 
     Returns a platform-level result using `trends`.
     """
 
-    client = get_x_client()
-
     try:
 
-        trends = await client.get_trends(
-            "trending",
-            count=20,
+        trends = await _run_with_x_rotation(
+            "get_trends",
+            lambda client, _slot: client.get_trends("trending", count=20),
         )
 
         if not isinstance(
@@ -1286,6 +1555,50 @@ async def fetch_x_trends() -> dict:
 # Tweets
 # ─────────────────────────────────────────────────────────────────────────────
 
+async def _refresh_x_graphql_endpoints() -> bool:
+    """Resolve current SearchTimeline/UserByScreenName GraphQL queryIds from X main.js on 404."""
+    global _last_gql_refresh_at
+    now = time.monotonic()
+    if now - _last_gql_refresh_at < 300.0:
+        return False
+    _last_gql_refresh_at = now
+    slots = _ensure_x_slots()
+    if not slots:
+        return False
+    slot = slots[0]
+    client = _get_slot_client(slot)
+    try:
+        hdrs = {
+            "User-Agent": client._user_agent,
+            "Cookie": f"auth_token={slot.auth_token}; ct0={slot.ct0}",
+        }
+        r = await client.http.get("https://x.com/home", headers=hdrs, follow_redirects=True)
+        js_urls = re.findall(
+            r"https://abs\.twimg\.com/responsive-web/client-web(?:-legacy)?/[^\s\"'<>]*main\.[^\s\"'<>]+\.js",
+            r.text,
+        )
+        updated = False
+        for u in js_urls[:3]:
+            rj = await client.http.get(u)
+            m_search = re.search(r'queryId:"([A-Za-z0-9_-]+)",operationName:"SearchTimeline"', rj.text)
+            if m_search:
+                twikit_gql.Endpoint.SEARCH_TIMELINE = (
+                    f"https://x.com/i/api/graphql/{m_search.group(1)}/SearchTimeline"
+                )
+                updated = True
+            m_user = re.search(r'queryId:"([A-Za-z0-9_-]+)",operationName:"UserByScreenName"', rj.text)
+            if m_user:
+                twikit_gql.Endpoint.USER_BY_SCREEN_NAME = (
+                    f"https://x.com/i/api/graphql/{m_user.group(1)}/UserByScreenName"
+                )
+            if updated:
+                logger.info("x_graphql_query_id_refreshed", extra={"search": m_search.group(1)})
+                return True
+    except Exception as exc:
+        logger.warning("x_graphql_refresh_failed", extra={"error": str(exc)})
+    return False
+
+
 async def fetch_x_tweets(
     keyword: str,
     limit: int = 30,
@@ -1305,8 +1618,6 @@ async def fetch_x_tweets(
     or `referenced_posts` fields.
     """
 
-    client = get_x_client()
-
     try:
 
         if not keyword or not keyword.strip():
@@ -1323,20 +1634,33 @@ async def fetch_x_tweets(
                 "X tweet search limit must be >= 1"
             )
 
+        async def _search_with_retry(q: str):
+            for attempt in range(2):
+                try:
+                    return await _run_with_x_rotation(
+                        "search_tweet",
+                        lambda client, _slot: client.search_tweet(
+                            q,
+                            product="Latest",
+                            count=limit,
+                        ),
+                        enforce_spacing=True,
+                    )
+                except TwikitNotFound:
+                    if attempt == 0:
+                        await _refresh_x_graphql_endpoints()
+                        await asyncio.sleep(0.5)
+                        continue
+                    raise
+
         try:
-            tweets = await client.search_tweet(
-                keyword,
-                product="Latest",
-                count=limit,
-            )
+            tweets = await _search_with_retry(keyword)
+        except TwikitTooManyRequests:
+            raise
         except Exception as search_exc:
             stripped_kw = keyword.strip()
             if " " in stripped_kw and not (stripped_kw.startswith('"') and stripped_kw.endswith('"')):
-                tweets = await client.search_tweet(
-                    f'"{stripped_kw}"',
-                    product="Latest",
-                    count=limit,
-                )
+                tweets = await _search_with_retry(f'"{stripped_kw}"')
             else:
                 raise search_exc
 
@@ -1406,7 +1730,7 @@ async def fetch_x_tweets(
 
         for tweet_id in list(
             referenced_tweets_to_fetch
-        )[:5]:
+        )[:2]:
 
             try:
 
@@ -1548,11 +1872,16 @@ async def fetch_x_tweets(
 # Author
 # ─────────────────────────────────────────────────────────────────────────────
 
+_X_AUTHOR_CACHE_TTL_S = 21600.0  # 6 hours
+_X_AUTHOR_CACHE_MAX = 1000
+_x_author_cache: dict[str, tuple[float, dict]] = {}
+
+
 async def fetch_x_author(
     handle: str,
 ) -> dict:
     """
-    Fetch a real X user profile.
+    Fetch a real X user profile (6h in-memory cache to conserve account quota).
 
     No mock fallback.
     """
@@ -1561,12 +1890,16 @@ async def fetch_x_author(
         parse_twitter_date,
     )
 
-    client = get_x_client()
+    clean_handle = str(handle or "").lstrip("@").strip().lower()
+    cached = _x_author_cache.get(clean_handle)
+    if cached and (time.monotonic() - cached[0]) < _X_AUTHOR_CACHE_TTL_S:
+        return cached[1]
 
     try:
 
-        user = await client.get_user_by_screen_name(
-            handle
+        user = await _run_with_x_rotation(
+            "get_user_by_screen_name",
+            lambda client, _slot: client.get_user_by_screen_name(handle),
         )
 
         bio = getattr(
@@ -1694,7 +2027,7 @@ async def fetch_x_author(
             },
         }
 
-        return {
+        payload = {
             "schemaVersion": SCHEMA_VERSION,
             "platforms": {
                 "x": {
@@ -1719,6 +2052,11 @@ async def fetch_x_author(
                 "errors": [],
             },
         }
+        if len(_x_author_cache) >= _X_AUTHOR_CACHE_MAX:
+            _x_author_cache.pop(next(iter(_x_author_cache)), None)
+        if clean_handle:
+            _x_author_cache[clean_handle] = (time.monotonic(), payload)
+        return payload
 
     except HTTPException:
         raise

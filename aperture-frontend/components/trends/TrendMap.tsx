@@ -171,7 +171,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
       }
 
       p.setAttribute('fill', fill);
-      p.setAttribute('stroke', isOrigin ? '#f9ab00' : isSelected ? '#1a73e8' : '#ffffff');
+      p.setAttribute('stroke', isOrigin ? '#f9ab00' : isSelected ? '#2F65D9' : '#ffffff');
       p.setAttribute('stroke-width', isOrigin || isSelected ? '2.5' : '1.5');
       if (isOrigin) p.parentNode?.appendChild(p);
     });
@@ -210,7 +210,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
   }, [mapState, mapSvgStr, topic, region, selectedState, zoom, setSelectedState, originState]);
 
   return (
-    <div className="relative w-full min-h-[500px] bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden interactive-card trend-map-card">
+    <div className="relative w-full min-h-[500px] trends-plate-3d rounded-2xl overflow-hidden interactive-card trend-map-card">
       <div ref={mapRef} className="w-full h-[500px] flex items-center justify-center trend-map-inner">
         {mapState === 'loading' && <p className="text-sm font-medium text-gray-400 animate-pulse">Loading map geometry...</p>}
         {mapState === 'fail' && <p className="text-sm text-gray-400">Map data unavailable.</p>}
@@ -224,12 +224,12 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
         ></div>
       )}
 
-      <div className="absolute right-3 top-3 flex flex-col bg-white border border-gray-200 rounded-md shadow-sm text-gray-500 overflow-hidden">
-        <button onClick={() => setZoom((z) => Math.min(3, z + 0.5))} className="w-8 h-8 hover:bg-gray-50 hover:text-blue-600 border-b border-gray-100 transition-colors text-lg" aria-label="Zoom in">+</button>
-        <button onClick={() => setZoom((z) => Math.max(1, z - 0.5))} className="w-8 h-8 hover:bg-gray-50 hover:text-blue-600 transition-colors text-lg" aria-label="Zoom out">−</button>
+      <div className="absolute right-3 top-3 flex flex-col bg-[#FFFFFF] border border-[#DCE2EC] rounded-md shadow-sm text-gray-600 overflow-hidden">
+        <button onClick={() => setZoom((z) => Math.min(3, z + 0.5))} className="w-8 h-8 hover:bg-[#F4F6FA] hover:text-[#2F65D9] border-b border-[#E6EAF2] transition-colors text-lg cursor-pointer" aria-label="Zoom in">+</button>
+        <button onClick={() => setZoom((z) => Math.max(1, z - 0.5))} className="w-8 h-8 hover:bg-[#F4F6FA] hover:text-[#2F65D9] transition-colors text-lg cursor-pointer" aria-label="Zoom out">−</button>
       </div>
 
-      <div className="absolute bottom-4 left-4 bg-white/95 backdrop-blur-xs px-3 py-2 rounded-lg border border-gray-100 shadow-sm text-[10px] font-bold text-gray-500 uppercase tracking-widest flex items-center gap-2 select-none z-10">
+      <div className="absolute bottom-4 left-4 bg-[#FFFFFF]/95 backdrop-blur-xs px-3 py-2 rounded-lg border border-[#DCE2EC] shadow-sm text-[10px] font-bold text-gray-600 uppercase tracking-widest flex items-center gap-2 select-none z-10">
         <span>Low</span>
         <div className="segmented-scale">
           <span className="seg-1"></span><span className="seg-2"></span><span className="seg-3"></span><span className="seg-4"></span><span className="seg-5"></span>
@@ -237,7 +237,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
         <span>High</span>
       </div>
 
-      <div className="absolute bottom-4 right-4 bg-white/95 backdrop-blur-xs px-3 py-2 rounded-lg border border-gray-100 shadow-sm flex items-center gap-1.5 select-none z-10">
+      <div className="absolute bottom-4 right-4 bg-[#FFFFFF]/95 backdrop-blur-xs px-3 py-2 rounded-lg border border-[#DCE2EC] shadow-sm flex items-center gap-1.5 select-none z-10">
         <span 
           className="w-3.5 h-3.5 rounded-[3px] border border-[#f9ab00] shrink-0 shadow-xs" 
           style={{ 

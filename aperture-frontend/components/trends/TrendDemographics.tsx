@@ -9,7 +9,7 @@ const INFERENCE_SOURCE_LABELS: Record<string, string> = {
   platform_baseline_inferred: "Platform Audience Baseline",
 };
 
-const COHORT_ACCENTS = ["#1a73e8", "#3b82f6", "#475569", "#64748b", "#94a3b8"];
+const COHORT_ACCENTS = ["#2F65D9", "#2F65D9", "#475569", "#64748b", "#94a3b8"];
 
 export function TrendDemographics({ topic }: { topic: any }) {
   const [agesData, setAgesData] = useState<{ label: string; pct: number }[]>([]);
@@ -92,7 +92,7 @@ export function TrendDemographics({ topic }: { topic: any }) {
 
     if (topic?.genderDistribution && typeof topic.genderDistribution === "object") {
       const genderMeta = [
-        { key: "Male", label: "Male", c: "#1a73e8" },
+        { key: "Male", label: "Male", c: "#2F65D9" },
         { key: "Female", label: "Female", c: "#64748b" },
         { key: "Unspecified", label: "Other", c: "#d4d0c5" },
       ];
@@ -106,7 +106,7 @@ export function TrendDemographics({ topic }: { topic: any }) {
     }
 
     const langs = ["Hindi", "English", "Hinglish", "Regional"];
-    const lCols = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444"];
+    const lCols = ["#2F65D9", "#10b981", "#f59e0b", "#ef4444"];
     let lPct: number[] = [0, 0, 0, 0];
     if (Array.isArray(topic?.languages) && topic.languages.length > 0) {
       const byLabel = new Map<string, number>(
@@ -153,21 +153,18 @@ export function TrendDemographics({ topic }: { topic: any }) {
   return (
     <div
       ref={containerRef}
-      className="bg-white p-6 sm:p-7 rounded-2xl border border-gray-200/90 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.05)] w-full overflow-hidden trend-demographics-card transition-shadow duration-300 hover:shadow-[0_8px_28px_-12px_rgba(15,23,42,0.09)]"
+      className="trends-plate-3d p-6 sm:p-7 rounded-2xl w-full overflow-hidden trend-demographics-card transition-shadow duration-300"
     >
       {/* Top Band: Age Brackets + Primary Language */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-7 md:gap-8 pb-6 border-b border-gray-100 items-stretch">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-7 md:gap-8 pb-6 border-b border-[#E6EAF2] items-stretch">
         {/* 1. Age Brackets */}
         <div className="flex flex-col justify-between h-full">
           <div className="flex items-center justify-between gap-2 mb-4">
-            <h3 className="text-[11px] font-bold text-gray-600 uppercase tracking-[0.12em] flex items-center gap-1.5 whitespace-nowrap">
-              <svg className="w-3.5 h-3.5 text-[#1a73e8] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.3">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-              </svg>
-              <span>Age Bracket Estimates</span>
+            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] whitespace-nowrap">
+              Age Bracket Estimates
             </h3>
             {hoveredAge ? (
-              <span className="text-[11px] font-semibold text-[#1a73e8] whitespace-nowrap tnum">
+              <span className="text-[11px] font-semibold text-[#2F65D9] whitespace-nowrap tnum">
                 {hoveredAge}: {agesData.find((a) => a.label === hoveredAge)?.pct ?? 0}%
               </span>
             ) : maxAge ? (
@@ -193,29 +190,29 @@ export function TrendDemographics({ topic }: { topic: any }) {
                     onMouseEnter={() => setHoveredAge(d.label)}
                     onMouseLeave={() => setHoveredAge(null)}
                     className={`rounded-lg px-2 py-1 -mx-2 cursor-pointer transition-all duration-200 ${
-                      isHover ? "bg-[#F4F5F7]" : ""
+                      isHover ? "bg-[#F4F6FA]" : ""
                     }`}
                     style={{ opacity: isDimmed ? 0.52 : 1 }}
                   >
                     <div className="flex items-center justify-between mb-1.5 text-[11.5px]">
                       <div className="flex items-center gap-2">
-                        <span className={`font-semibold ${isPeak || isHover ? "text-[#1a73e8]" : "text-gray-700"}`}>
+                        <span className={`font-semibold ${isPeak || isHover ? "text-[#2F65D9]" : "text-gray-700"}`}>
                           {d.label}
                         </span>
                         {isPeak && (
-                          <span className="text-[9px] font-bold uppercase tracking-wider text-[#1a73e8] bg-[#F4F5F7] px-1.5 py-0.5 rounded border border-gray-200 leading-none">
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-[#2F65D9] bg-[#F4F6FA] px-1.5 py-0.5 rounded border border-[#DCE2EC] leading-none">
                             Peak
                           </span>
                         )}
                       </div>
-                      <span className={`tnum ${isPeak || isHover ? "text-[#1a73e8] font-bold" : "text-gray-900 font-semibold"}`}>
+                      <span className={`tnum ${isPeak || isHover ? "text-[#2F65D9] font-bold" : "text-gray-900 font-semibold"}`}>
                         {d.pct}%
                       </span>
                     </div>
-                    <div className="bg-[#eef0f3] rounded-full w-full h-1.5 overflow-hidden">
+                    <div className="bg-[#EEF1F6] rounded-full w-full h-1.5 overflow-hidden">
                       <div
                         className={`rounded-full h-1.5 transition-all ${
-                          isHover || isPeak ? "bg-[#1a73e8]" : "bg-[#1a73e8]/60"
+                          isHover || isPeak ? "bg-[#2F65D9]" : "bg-[#2F65D9]/60"
                         }`}
                         style={{
                           width: isFilled ? `${d.pct}%` : "0%",
@@ -233,13 +230,10 @@ export function TrendDemographics({ topic }: { topic: any }) {
         </div>
 
         {/* 2. Primary Language: Side-by-Side Donut + Vertical Ledger */}
-        <div className="flex flex-col justify-between h-full md:border-l md:border-gray-100 md:pl-8 pt-6 md:pt-0 border-t md:border-t-0 border-gray-100">
+        <div className="flex flex-col justify-between h-full md:border-l md:border-[#E6EAF2] md:pl-8 pt-6 md:pt-0 border-t md:border-t-0 border-[#E6EAF2]">
           <div className="flex items-center justify-between gap-2 mb-4">
-            <h3 className="text-[11px] font-bold text-gray-600 uppercase tracking-[0.12em] flex items-center gap-1.5 whitespace-nowrap">
-              <svg className="w-3.5 h-3.5 text-[#1a73e8] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.3">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
-              </svg>
-              <span>Primary Language</span>
+            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] whitespace-nowrap">
+              Primary Language
             </h3>
             {maxLang && (
               <span className="text-[11px] font-medium text-gray-500 whitespace-nowrap tnum">
@@ -291,8 +285,8 @@ export function TrendDemographics({ topic }: { topic: any }) {
                     onMouseLeave={() => setHoveredLang(null)}
                     className={`flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl border text-[12px] cursor-pointer transition-all duration-150 ${
                       isActive
-                        ? "bg-white border-[#1a73e8]/45 shadow-2xs text-gray-950 font-semibold translate-x-0.5"
-                        : "bg-[#F4F5F7] border-gray-200/75 text-gray-700 hover:bg-white"
+                        ? "bg-[#FFFFFF] border-[#2F65D9]/45 shadow-2xs text-gray-950 font-semibold translate-x-0.5"
+                        : "bg-[#F4F6FA]/85 border-[#DCE2EC]/85 text-gray-700 hover:bg-[#FFFFFF]"
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -314,11 +308,8 @@ export function TrendDemographics({ topic }: { topic: any }) {
         <div className="flex flex-col justify-between h-full">
           <div>
             <div className="flex items-center justify-between gap-2 mb-4">
-              <h3 className="text-[11px] font-bold text-gray-600 uppercase tracking-[0.12em] flex items-center gap-1.5 whitespace-nowrap">
-                <svg className="w-3.5 h-3.5 text-[#1a73e8] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.3">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197" />
-                </svg>
-                <span>Audience Split</span>
+              <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] whitespace-nowrap">
+                Audience Split
               </h3>
               {profilesAnalyzed > 0 && (
                 <span className="text-[11px] font-medium text-gray-500 tnum">
@@ -329,7 +320,7 @@ export function TrendDemographics({ topic }: { topic: any }) {
 
             {genderData.length > 0 ? (
               <div className="space-y-3.5">
-                <div className="flex h-2.5 rounded-full overflow-hidden bg-[#eef0f3] gap-0.5 p-0.5">
+                <div className="flex h-2.5 rounded-full overflow-hidden bg-[#EEF1F6] gap-0.5 p-0.5">
                   {genderData.map((g) => {
                     const isHover = hoveredGender === g.label;
                     const isDim = hoveredGender && hoveredGender !== g.label;
@@ -360,8 +351,8 @@ export function TrendDemographics({ topic }: { topic: any }) {
                         onMouseLeave={() => setHoveredGender(null)}
                         className={`rounded-xl border px-3 py-2 cursor-pointer transition-all duration-150 ${
                           isHover
-                            ? "bg-white border-[#1a73e8]/45 shadow-2xs -translate-y-0.5"
-                            : "border-gray-200/75 bg-[#F4F5F7] hover:bg-white"
+                            ? "bg-[#FFFFFF] border-[#2F65D9]/45 shadow-2xs -translate-y-0.5"
+                            : "border-[#DCE2EC]/85 bg-[#F4F6FA]/85 hover:bg-[#FFFFFF]"
                         }`}
                       >
                         <div className="flex items-center gap-1.5 text-[11px] text-gray-600 font-medium">
@@ -385,13 +376,10 @@ export function TrendDemographics({ topic }: { topic: any }) {
         </div>
 
         {/* Bottom-Right: Interactive Page-Edge Bookmark Cohorts */}
-        <div className="flex flex-col justify-between h-full md:border-l md:border-gray-100 md:pl-8 pt-6 md:pt-0 border-t md:border-t-0 border-gray-100">
+        <div className="flex flex-col justify-between h-full md:border-l md:border-[#E6EAF2] md:pl-8 pt-6 md:pt-0 border-t md:border-t-0 border-[#E6EAF2]">
           <div className="flex items-center justify-between gap-2 mb-3.5">
-            <h3 className="text-[11px] font-bold text-gray-600 uppercase tracking-[0.12em] flex items-center gap-1.5 whitespace-nowrap">
-              <svg className="w-3.5 h-3.5 text-[#1a73e8] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.3">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-              </svg>
-              <span>Key Cohorts</span>
+            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] whitespace-nowrap">
+              Key Cohorts
             </h3>
             <span className="text-[11px] font-medium text-gray-500">
               {activeCohort ? `Selected 0${(selectedCohortIdx ?? 0) + 1}` : "Click bookmark"}
@@ -418,24 +406,24 @@ export function TrendDemographics({ topic }: { topic: any }) {
                     title={`${c.c} — click to inspect affinity rank`}
                     style={{
                       width: widthPct,
-                      borderRightColor: isSelected ? "#1a73e8" : accent,
+                      borderRightColor: isSelected ? "#2F65D9" : accent,
                       animationDelay: `${120 + i * 65}ms`,
                     }}
                     className={`ui-bookmark-in group relative flex items-center justify-between gap-3 pl-3.5 pr-5 py-2 rounded-l-xl border border-r-[4px] transition-all duration-200 cursor-pointer select-none text-left ${
                       isSelected
-                        ? "bg-white border-[#1a73e8]/45 -translate-x-2 shadow-sm"
+                        ? "bg-white border-[#2F65D9]/45 -translate-x-2 shadow-sm"
                         : "border-gray-200/80 bg-[#F4F5F7] hover:bg-white hover:-translate-x-1 hover:shadow-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <span
                         className="w-1.5 h-1.5 rounded-full shrink-0 transition-transform duration-200 group-hover:scale-125"
-                        style={{ backgroundColor: isSelected ? "#1a73e8" : accent }}
+                        style={{ backgroundColor: isSelected ? "#2F65D9" : accent }}
                         aria-hidden="true"
                       />
                       <span
                         className={`text-[12px] font-semibold truncate ${
-                          isSelected ? "text-[#1a73e8]" : "text-gray-800 group-hover:text-gray-950"
+                          isSelected ? "text-[#2F65D9]" : "text-gray-800 group-hover:text-gray-950"
                         }`}
                       >
                         {c.c}
@@ -443,7 +431,7 @@ export function TrendDemographics({ topic }: { topic: any }) {
                     </span>
                     <span
                       className={`text-[10.5px] font-semibold tnum shrink-0 ${
-                        isSelected ? "text-[#1a73e8]" : "text-gray-500 group-hover:text-gray-700"
+                        isSelected ? "text-[#2F65D9]" : "text-gray-500 group-hover:text-gray-700"
                       }`}
                     >
                       0{i + 1}

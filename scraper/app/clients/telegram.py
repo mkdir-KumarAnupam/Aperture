@@ -248,6 +248,19 @@ def _parse_tme_channel_messages(page_html: str) -> list[dict]:
     return parser.messages
 
 
+def _is_recent_iso(published_at: str | None, max_age_days: int = 90) -> bool:
+    """Return True if timestamp is missing or within max_age_days."""
+    if not published_at:
+        return True
+    try:
+        pub_dt = dt_module.datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+        if pub_dt.tzinfo is None:
+            pub_dt = pub_dt.replace(tzinfo=dt_module.timezone.utc)
+        return (dt_module.datetime.now(dt_module.timezone.utc) - pub_dt).total_seconds() <= max_age_days * 86400
+    except Exception:
+        return True
+
+
 def _parse_telegram_proxy():
     """Parse optional TELEGRAM_PROXY env var (e.g. socks5://host:port or http://host:port)."""
     raw = os.getenv("TELEGRAM_PROXY", "").strip()
@@ -1411,7 +1424,7 @@ async def get_telegram_client() -> TelegramClient:
             return _tg_client
 
         except Exception:
-            _tg_connect_cooldown_until = time.monotonic() + 30.0
+            _tg_connect_cooldown_until = time.monotonic() + 300.0
             _tg_client = None
 
             try:
@@ -1456,7 +1469,8 @@ async def _fetch_tme_web_search(
 
     web_events: list[dict] = []
     pages = 0
-    consecutive_conn_errors = 0
+    conn_errors = 0
+    web_sem = asyncio.Semaphore(4)
 
     async with httpx.AsyncClient(
         timeout=timeout,
@@ -1464,31 +1478,34 @@ async def _fetch_tme_web_search(
         follow_redirects=True,
         proxy=proxy_url,
     ) as http_client:
-        for ch in channels:
-            if len(web_events) >= limit or time.monotonic() >= deadline:
-                break
-
+        async def _fetch_one_web_channel(ch: str) -> list[dict]:
+            nonlocal pages, conn_errors
+            if _tme_web_cooldown_until > time.monotonic() or time.monotonic() >= deadline:
+                return []
             url = f"https://t.me/s/{quote(ch, safe='')}?q={quote(primary_query, safe='')}"
-            try:
-                resp = await http_client.get(url)
-                consecutive_conn_errors = 0
-            except (httpx.TimeoutException, httpx.NetworkError) as exc:
-                consecutive_conn_errors += 1
-                logger.warning(
-                    "telegram_web_channel_failed",
-                    extra={"channel": ch, "error": str(exc)},
-                )
-                if consecutive_conn_errors >= 2:
-                    _tme_web_cooldown_until = time.monotonic() + 60.0
-                    logger.warning("telegram_web_cooldown_tripped")
-                    break
-                continue
-
+            async with web_sem:
+                if _tme_web_cooldown_until > time.monotonic() or time.monotonic() >= deadline:
+                    return []
+                try:
+                    resp = await http_client.get(url)
+                    conn_errors = 0
+                except (httpx.TimeoutException, httpx.NetworkError) as exc:
+                    conn_errors += 1
+                    logger.warning(
+                        "telegram_web_channel_failed",
+                        extra={"channel": ch, "error": str(exc)},
+                    )
+                    if conn_errors >= 5:
+                        globals()["_tme_web_cooldown_until"] = time.monotonic() + 120.0
+                        logger.warning("telegram_web_cooldown_tripped")
+                    return []
             if resp.status_code != 200 or not resp.text:
-                continue
-
+                return []
             pages += 1
-            parsed_msgs = _parse_tme_channel_messages(resp.text)
+            return _parse_tme_channel_messages(resp.text)
+
+        channel_batches = await asyncio.gather(*[_fetch_one_web_channel(ch) for ch in channels])
+        for parsed_msgs in channel_batches:
             for item in parsed_msgs:
                 data_post = str(item.get("data_post") or "")
                 if "/" not in data_post:
@@ -1504,6 +1521,8 @@ async def _fetch_tme_web_search(
                 seen_event_ids.add(event_id)
                 detected = _detect_language_safe(text)
                 published_at = parse_iso(item.get("published_at"))
+                if not _is_recent_iso(published_at):
+                    continue
 
                 try:
                     content_fingerprint = fingerprint_text(text) or None
@@ -1651,7 +1670,7 @@ async def fetch_telegram_search(
     # if Telethon cannot connect)
     # ------------------------------------------------------------------------
 
-    search_deadline = time.monotonic() + 28.0
+    search_deadline = time.monotonic() + 18.0
     events: list[dict] = []
     seen_event_ids: set[str] = set()
     pages_fetched = 0
@@ -1670,7 +1689,7 @@ async def fetch_telegram_search(
             deadline=search_deadline,
         )
         pages_fetched += web_pages
-        if web_events:
+        if web_events or web_pages > 0:
             return {
                 "status": "success",
                 "events": web_events,
@@ -1879,26 +1898,39 @@ async def fetch_telegram_search(
                         pass
 
                 chats = candidate_channels
-                for ch in candidate_channels:
-                    if len(messages) >= batch_size or time.monotonic() >= search_deadline:
+                ch_sem = asyncio.Semaphore(4)
+
+                async def _search_channel(ch):
+                    nonlocal pages_fetched
+                    if time.monotonic() >= search_deadline:
+                        return []
+                    async with ch_sem:
+                        if time.monotonic() >= search_deadline:
+                            return []
+                        try:
+                            ch_msgs = await asyncio.wait_for(
+                                client.get_messages(
+                                    ch,
+                                    search=fallback_query,
+                                    limit=10,
+                                ),
+                                timeout=3.5,
+                            )
+                            pages_fetched += 1
+                            return [m for m in (ch_msgs or []) if isinstance(m, Message)]
+                        except FloodWaitError:
+                            raise
+                        except Exception:
+                            return []
+
+                ch_batches = await asyncio.gather(*[_search_channel(ch) for ch in candidate_channels])
+                for batch in ch_batches:
+                    for m in batch:
+                        messages.append(m)
+                        if len(messages) >= batch_size:
+                            break
+                    if len(messages) >= batch_size:
                         break
-                    try:
-                        ch_msgs = await asyncio.wait_for(
-                            client.get_messages(
-                                ch,
-                                search=fallback_query,
-                                limit=min(10, batch_size - len(messages)),
-                            ),
-                            timeout=4.0,
-                        )
-                        pages_fetched += 1
-                        for m in (ch_msgs or []):
-                            if isinstance(m, Message):
-                                messages.append(m)
-                    except FloodWaitError:
-                        raise
-                    except Exception:
-                        continue
 
             if not messages:
 
@@ -2257,6 +2289,9 @@ async def fetch_telegram_search(
                     except Exception:
 
                         published_at = None
+
+                if not _is_recent_iso(published_at):
+                    continue
 
                 # ------------------------------------------------------------
                 # Edited timestamp

@@ -9,7 +9,9 @@ import daemon
 def test_progressive_tier_gating_5_10_15():
     """Verify progressive 5 -> 10 -> 15 unlocking and multi-timestamp gate."""
     orig_redis = daemon.redis_client
+    orig_tiered = daemon.TIERED_SCRAPING_ENABLED
     daemon.redis_client = None
+    daemon.TIERED_SCRAPING_ENABLED = True
     daemon._local_tier_stats.clear()
     try:
         trends = [{"label": f"Trend_{i}"} for i in range(1, 16)]
@@ -47,4 +49,5 @@ def test_progressive_tier_gating_5_10_15():
         assert ok10 and ready10 == 5
     finally:
         daemon.redis_client = orig_redis
+        daemon.TIERED_SCRAPING_ENABLED = orig_tiered
         daemon._local_tier_stats.clear()

@@ -95,7 +95,7 @@ export async function fetchLiveTrends(query?: string): Promise<{
 
 export async function fetchLiveTrendDetail(
   idOrQuery: string,
-  range: string = "30D",
+  range: string = "1H",
   _region: string = "All India"
 ): Promise<{
   source: "postgres" | "demo";

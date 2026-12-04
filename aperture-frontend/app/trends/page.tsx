@@ -1,9 +1,11 @@
 "use client";
+// @refresh reset
 
-import { Suspense, useState, useEffect } from "react";
+import { Suspense, useState, useEffect, useMemo } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { NavBar } from "@/components/NavBar";
-import { TOPICS, REGIONS, RANGES } from "@/lib/data";
+import { InteractiveDotGrid } from "@/components/InteractiveDotGrid";
+import { TOPICS, REGIONS, RANGES, seamlessWavePath } from "@/lib/data";
 import { fetchLiveTrends, fetchLiveTrendDetail } from "@/lib/api";
 import type { LiveTrendDetail, LiveTrendSummary } from "@/lib/trends-service";
 import { TrendSidebar } from "@/components/trends/TrendSidebar";
@@ -19,20 +21,23 @@ const FALLBACK_TOPICS = TOPICS.map((t) => ({
   isRealData: false,
 })) as unknown as LiveTrendSummary[];
 
-function formatSyncLabel(lastSeenAt?: string | null, isRealData?: boolean): string {
-  if (!isRealData) return "DEMO SNAPSHOT";
-  if (!lastSeenAt) return "LIVE DB";
-  const d = new Date(lastSeenAt);
-  if (Number.isNaN(d.getTime())) return "LIVE DB";
-  return `LIVE DB · LAST SEEN ${d.toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }).toUpperCase()}`;
-}
+const TRENDS_WAVE_PRIMARY = [56, 38, 22, 34, 58, 52, 28, 36, 56];
+const TRENDS_WAVE_HARMONIC = [44, 62, 50, 26, 32, 54, 64, 42, 44];
+const TRENDS_WAVE_BOTTOM = [48, 30, 20, 36, 54, 42, 24, 34, 48];
 
 function TrendsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawTopic = searchParams.get("topic");
+  const rawRange = searchParams.get("range");
+  const rawRegion = searchParams.get("region");
   const rawPresent = searchParams.get("present") === "true";
   const rawSlide = parseInt(searchParams.get("slide") || "0", 10);
+
+  const initialRange =
+    rawRange && RANGES.some((r) => r.id === rawRange) ? rawRange : RANGES[0].id;
+  const initialRegion =
+    rawRegion && REGIONS.includes(rawRegion) ? rawRegion : "All India";
 
   const [allTopics, setAllTopics] = useState<LiveTrendSummary[]>(FALLBACK_TOPICS);
   const [topicId, setTopicId] = useState<string>(rawTopic || "");
@@ -44,8 +49,8 @@ function TrendsContent() {
   const [notFoundQuery, setNotFoundQuery] = useState<string | null>(null);
   const [headerSearch, setHeaderSearch] = useState<string>("");
 
-  const [range, setRange] = useState<string>("30D");
-  const [region, setRegion] = useState<string>("All India");
+  const [range, setRange] = useState<string>(initialRange);
+  const [region, setRegion] = useState<string>(initialRegion);
   const [forecast, setForecast] = useState<boolean>(false);
   const [selectedState, setSelectedState] = useState<string | null>(null);
   const [isPresentation, setIsPresentation] = useState<boolean>(rawPresent);
@@ -68,12 +73,20 @@ function TrendsContent() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Sync URL query param -> topicId
+  // Sync URL query param -> topicId / range
   useEffect(() => {
     if (rawTopic && rawTopic !== topicId) {
       setTopicId(rawTopic);
     }
   }, [rawTopic]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (rawRange && RANGES.some((r) => r.id === rawRange)) {
+      setRange(rawRange);
+    } else if (!rawRange) {
+      setRange(RANGES[0].id);
+    }
+  }, [rawRange]);
 
   // Fetch full detail from /api/trends/[id] whenever topicId / range / region changes
   useEffect(() => {
@@ -279,12 +292,86 @@ function TrendsContent() {
   const matchedKnownLabel =
     allTopics.find((t) => t.id === activeTarget || t.label.toLowerCase() === activeTarget.toLowerCase())?.name ||
     (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(activeTarget) ? null : activeTarget || null);
+  const topWaveD = useMemo(() => seamlessWavePath(TRENDS_WAVE_PRIMARY), []);
+  const topHarmonicD = useMemo(() => seamlessWavePath(TRENDS_WAVE_HARMONIC), []);
+  const bottomWaveD = useMemo(() => seamlessWavePath(TRENDS_WAVE_BOTTOM), []);
+
   const showFullSkeleton = Boolean(
     !notFoundQuery && (loadingDetail && (!loadedTargetKey || loadedTargetKey !== activeTarget))
   );
 
   return (
     <div className="research-desk-bg trends-table-surface overflow-x-clip">
+      {/* Cursor-Reactive Dotted Studio Backdrop */}
+      <div className="no-print">
+        <InteractiveDotGrid />
+      </div>
+
+      {/* Seamless Multi-Layer Animated Signal Waves in Background */}
+      <div
+        aria-hidden="true"
+        className="trends-animated-wave pointer-events-none select-none fixed inset-0 z-0 overflow-hidden no-print"
+      >
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(70% 55% at 22% 10%, rgba(47,101,217,0.055), transparent 72%), radial-gradient(55% 48% at 84% 12%, rgba(99,145,244,0.065), transparent 74%)",
+          }}
+        />
+        {/* Upper sweeping signal wave (softly masked top & bottom for zero hard cutoff) */}
+        <div
+          className="absolute inset-x-0 top-[56px] sm:top-[64px] h-[260px] sm:h-[300px] overflow-hidden"
+          style={{
+            maskImage: "linear-gradient(to bottom, transparent 0%, black 18%, black 72%, transparent 100%)",
+            WebkitMaskImage: "linear-gradient(to bottom, transparent 0%, black 18%, black 72%, transparent 100%)",
+          }}
+        >
+          <div className="wave-flow-secondary w-[200%] h-full">
+            <svg viewBox="0 0 2000 400" preserveAspectRatio="none" className="w-full h-full wave-harmonic">
+              <defs>
+                <linearGradient id="trendsWaveHarmonicFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#2F65D9" stopOpacity="0.045" />
+                  <stop offset="100%" stopColor="#2F65D9" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <path d={`${topHarmonicD} L2000,400 L0,400 Z`} fill="url(#trendsWaveHarmonicFill)" />
+              <path
+                d={topHarmonicD}
+                fill="none"
+                stroke="#2F65D9"
+                strokeWidth="1.35"
+                strokeOpacity="0.16"
+              />
+            </svg>
+          </div>
+          <div className="wave-flow-primary absolute inset-0 w-[200%] h-full">
+            <svg id="wave" viewBox="0 0 2000 400" preserveAspectRatio="none" className="w-full h-full">
+              <defs>
+                <linearGradient id="trendsWaveFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#2F65D9" stopOpacity="0.08" />
+                  <stop offset="65%" stopColor="#2F65D9" stopOpacity="0.025" />
+                  <stop offset="100%" stopColor="#2F65D9" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <path d={`${topWaveD} L2000,400 L0,400 Z`} fill="url(#trendsWaveFill)" />
+              <path d={topWaveD} fill="none" stroke="#2F65D9" strokeWidth="1.75" strokeOpacity="0.24" />
+              <path
+                d={topWaveD}
+                fill="none"
+                stroke="#2F65D9"
+                strokeWidth="2.2"
+                strokeOpacity="0.42"
+                strokeLinecap="round"
+                className="wave-tracer"
+              />
+            </svg>
+          </div>
+        </div>
+
+        {/* Lower horizon wave ocean */}
+
+      </div>
       {/* Presentation Mode Elements */}
       <div id="presentProgress">
         <div
@@ -359,10 +446,10 @@ function TrendsContent() {
       <NavBar
         activeTab="Trends"
         variant="research"
-        showScrollProgress={!isPresentation}
+        surface="paper"
         rightSlot={
           <>
-            <form onSubmit={handleHeaderSearchSubmit} className="hidden md:flex items-center bg-[#F4F5F7] focus-within:bg-white border border-gray-200/90 focus-within:border-[#1a73e8] rounded-xl px-3 py-1.5 transition-colors duration-200">
+            <form onSubmit={handleHeaderSearchSubmit} className="hidden md:flex items-center bg-[#F4F6FA] focus-within:bg-white border border-[#DCE2EC] focus-within:border-[#2F65D9] rounded-xl px-3 py-1.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] transition-colors duration-200">
               <label htmlFor="trends-nav-search" className="sr-only">Search trend or keyword</label>
               <input
                 id="trends-nav-search"
@@ -380,7 +467,7 @@ function TrendsContent() {
               <button
                 type="submit"
                 disabled={loadingDetail}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1a73e8] hover:text-blue-700 disabled:opacity-60 ml-1.5 cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2F65D9] hover:text-[#2453B8] disabled:opacity-60 ml-1.5 cursor-pointer"
               >
                 {loadingDetail ? (
                   <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
@@ -407,7 +494,7 @@ function TrendsContent() {
                   document.documentElement.requestFullscreen().catch(() => {});
                 }
               }}
-              className="flex items-center gap-1.5 text-[12.5px] font-medium text-gray-700 hover:text-gray-950 bg-[#F4F5F7] hover:bg-white px-3 py-1.5 rounded-xl transition-all duration-200 border border-gray-200/80 hover:border-gray-300 shadow-2xs active:scale-[0.98] cursor-pointer"
+              className="flex items-center gap-1.5 text-[12.5px] font-semibold text-gray-800 hover:text-[#2F65D9] bg-[#F4F6FA] hover:bg-white px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] hover:border-[#2F65D9]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] active:translate-y-px cursor-pointer"
             >
               <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -416,14 +503,14 @@ function TrendsContent() {
               </svg>
               Present
             </button>
-            <div className="w-px h-4 bg-gray-200"></div>
+            <div className="w-px h-4 bg-[#DCE2EC]"></div>
             <select
               value={region}
               onChange={(e) => {
                 setRegion(e.target.value);
                 setSelectedState(null);
               }}
-              className="bg-[#F4F5F7] hover:bg-white border border-gray-200/80 text-xs font-medium rounded-xl px-3 py-1.5 text-gray-700 focus:border-[#1a73e8] cursor-pointer transition-all duration-200"
+              className="bg-[#F4F6FA] hover:bg-white border border-[#DCE2EC] text-xs font-medium rounded-xl px-3 py-1.5 text-gray-800 focus:border-[#2F65D9] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] cursor-pointer transition-all duration-200"
             >
               {REGIONS.map((r) => (
                 <option key={r} value={r}>
@@ -431,18 +518,29 @@ function TrendsContent() {
                 </option>
               ))}
             </select>
-            <div className="flex items-center bg-[#F4F5F7] border border-gray-200/80 rounded-xl p-0.5 text-xs font-medium text-gray-600">
-              {RANGES.map((r) => (
-                <button
-                  key={r.id}
-                  className={`px-2.5 py-1 rounded-[9px] transition-all duration-200 cursor-pointer ${
-                    range === r.id ? "bg-white shadow-2xs font-bold text-gray-900" : "hover:text-gray-900"
-                  }`}
-                  onClick={() => setRange(r.id)}
-                >
-                  {r.label}
-                </button>
-              ))}
+            <div
+              role="group"
+              aria-label="Timeline window"
+              className="flex items-center bg-[#EEF1F6] border border-[#DCE2EC] rounded-xl p-0.5 text-xs font-medium text-gray-600 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)]"
+            >
+              {RANGES.map((r) => {
+                const isActive = range === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    className={`px-2.5 py-1 rounded-[9px] cursor-pointer active:scale-[0.96] transition-[background-color,color,box-shadow,transform] duration-150 ${
+                      isActive
+                        ? "bg-white shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC] font-bold text-gray-900"
+                        : "hover:text-gray-900 hover:bg-white/60"
+                    }`}
+                    onClick={() => setRange(r.id)}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
             </div>
           </>
         }
@@ -450,12 +548,12 @@ function TrendsContent() {
 
       <main className="relative z-10 max-w-[1180px] mx-auto w-full px-6 py-12 transition-all duration-500" id="mainLayout">
         {notFoundQuery ? (
-          <div className="bg-white border border-gray-100 rounded-2xl p-8 shadow-sm max-w-2xl">
-            <p className="text-xs font-bold uppercase tracking-widest text-amber-600 mb-2">No exact database match</p>
+          <div className="trends-paper-card-3d rounded-2xl p-8 max-w-2xl">
+            <p className="text-xs font-bold uppercase tracking-widest text-amber-700 mb-2">No exact database match</p>
             <h1 className="text-2xl font-bold text-gray-900 mb-2">
               No tracked trends or posts matched &ldquo;{notFoundQuery}&rdquo;
             </h1>
-            <p className="text-sm text-gray-500 mb-6">
+            <p className="text-sm text-gray-600 mb-6">
               Select one of your active trends stored in PostgreSQL below:
             </p>
             <div className="flex flex-wrap gap-2">
@@ -463,7 +561,7 @@ function TrendsContent() {
                 <button
                   key={t.id}
                   onClick={() => setTopicWithUrl(t.id)}
-                  className="px-3 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 text-[#1a73e8] text-xs font-semibold transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-full bg-[#EBF1FC] hover:bg-[#DCE7FB] border border-[#C8D8F5] text-[#2F65D9] text-xs font-semibold transition-colors cursor-pointer"
                 >
                   {t.name} ({t.vol})
                 </button>
@@ -479,19 +577,16 @@ function TrendsContent() {
           />
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gray-200/80 reveal in no-print">
+            <div className="flex flex-wrap items-center justify-between gap-1 pb-2">
               <button
-                onClick={() => router.push("/")}
-                className="explore-link text-xs font-medium text-gray-600 hover:text-[#1a73e8] transition-colors duration-200 flex items-center gap-1.5 w-fit cursor-pointer"
+                onClick={() => router.push("/desk")}
+                className="explore-link inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/95 hover:bg-white border border-[#D8DFEC] hover:border-[#2F65D9]/45 text-xs font-semibold text-gray-700 hover:text-[#2F65D9] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_1.5px_0_#D4DCEB] transition-all duration-200 w-fit cursor-pointer"
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M19 12H5M12 19l-7-7 7-7" />
                 </svg>
                 Explore All Trends
               </button>
-              <span className="text-xs font-medium text-gray-500 tnum">
-                {range} · {region}
-              </span>
             </div>
 
             <div className="flex flex-col lg:flex-row gap-8 lg:gap-9 mt-7" id="splitLayout">
@@ -511,8 +606,6 @@ function TrendsContent() {
                 setForecast={setForecast}
                 selectedState={selectedState}
                 setSelectedState={setSelectedState}
-                loadingDetail={loadingDetail}
-                syncLabel={formatSyncLabel((topic as LiveTrendSummary).lastSeenAt, (topic as LiveTrendSummary).isRealData)}
               />
             </div>
           </>

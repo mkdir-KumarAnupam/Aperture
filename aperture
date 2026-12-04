@@ -448,7 +448,8 @@ async function startStack({ needScraper, needNode, needWeb, withBlockchain, auto
   const children = new Map();
   let shuttingDown = false;
 
-  const spawnManaged = (tag, cmd, args, cwd, extraEnv = {}, maxRestarts = 3, attempt = 0) => {
+  const spawnManaged = (tag, cmd, args, cwd, extraEnv = {}, maxRestarts = 10, attempt = 0) => {
+    const startedAt = Date.now();
     const child = spawn(cmd, args, {
       cwd,
       env: { ...process.env, ...extraEnv },
@@ -460,12 +461,15 @@ async function startStack({ needScraper, needNode, needWeb, withBlockchain, auto
     child.on("exit", (code, sig) => {
       if (shuttingDown) return;
       logLine(tag, `${C.yellow}exited${C.reset} (code=${code}, signal=${sig || "none"})`);
-      if (code !== 0 && attempt < maxRestarts) {
-        const nextAttempt = attempt + 1;
-        logLine(tag, `restarting (${nextAttempt}/${maxRestarts})...`);
+      const uptimeMs = Date.now() - startedAt;
+      const effectiveAttempt = uptimeMs >= 60_000 ? 0 : attempt;
+      if (code !== 0 && effectiveAttempt < maxRestarts) {
+        const nextAttempt = effectiveAttempt + 1;
+        const delayMs = Math.min(30_000, 1500 * Math.pow(2, nextAttempt - 1));
+        logLine(tag, `restarting (${nextAttempt}/${maxRestarts}) in ${Math.round(delayMs / 1000)}s...`);
         setTimeout(() => {
           if (!shuttingDown) spawnManaged(tag, cmd, args, cwd, extraEnv, maxRestarts, nextAttempt);
-        }, 800);
+        }, delayMs);
       }
     });
     return child;

@@ -72,14 +72,17 @@ _oauth_expires_at: float = 0.0
 _oauth_lock = asyncio.Lock()
 
 _ARCTIC_SHIFT_LOCK = asyncio.Lock()
-_ARCTIC_SHIFT_MIN_INTERVAL = 1.2
+_ARCTIC_SHIFT_MIN_INTERVAL = 0.45
 _ARCTIC_SHIFT_CACHE_TTL = 180.0
+_ARCTIC_SHIFT_FAIL_TTL = 60.0
+_reddit_direct_blocked_until: float = 0.0
 _arctic_shift_last_call_at: float = 0.0
 _arctic_shift_cooldown_until: float = 0.0
 _arctic_shift_cache: dict[str, tuple[float, dict]] = {}
+_arctic_shift_fail_cache: dict[str, float] = {}
 
 _PULLPUSH_LOCK = asyncio.Lock()
-_PULLPUSH_MIN_INTERVAL = 1.0
+_PULLPUSH_MIN_INTERVAL = 0.4
 _PULLPUSH_CACHE_TTL = 180.0
 _pullpush_last_call_at: float = 0.0
 _pullpush_cooldown_until: float = 0.0
@@ -147,10 +150,13 @@ def _select_arctic_shift_subreddits(clean_kw: str) -> list[str]:
 async def _arctic_shift_get(
     client: httpx.AsyncClient,
     url: str,
+    *,
+    retry_422: bool = True,
 ) -> dict:
     """
     Rate-limited, TTL-cached HTTP GET helper for Arctic Shift.
-    Avoids 429 rate-limit bursts and 422 server query timeouts.
+    Schedules slot intervals cleanly under lock, then releases lock before I/O
+    so multiple requests can run in flight concurrently.
     """
     global _arctic_shift_last_call_at, _arctic_shift_cooldown_until
 
@@ -162,81 +168,88 @@ async def _arctic_shift_get(
             return payload
         _arctic_shift_cache.pop(url, None)
 
-    async with _ARCTIC_SHIFT_LOCK:
-        now = time.monotonic()
-        cached = _arctic_shift_cache.get(url)
-        if cached is not None and cached[0] > now:
-            return cached[1]
+    fail_until = _arctic_shift_fail_cache.get(url, 0.0)
+    if fail_until > now:
+        raise RedditUpstreamError("Arctic Shift negative-cache cooldown active")
 
-        if _arctic_shift_cooldown_until > now:
-            remaining = _arctic_shift_cooldown_until - now
-            if remaining > 5.0:
-                raise RedditRateLimitError(
-                    f"Arctic Shift rate limit cooldown ({remaining:.1f}s remaining)"
-                )
-            await asyncio.sleep(remaining)
+    last_exc: Exception | None = None
+    attempts = 2 if retry_422 else 1
+    for attempt in range(attempts):
+        async with _ARCTIC_SHIFT_LOCK:
             now = time.monotonic()
+            cached = _arctic_shift_cache.get(url)
+            if cached is not None and cached[0] > now:
+                return cached[1]
+            if _arctic_shift_cooldown_until > now:
+                remaining = _arctic_shift_cooldown_until - now
+                if remaining > 5.0:
+                    raise RedditRateLimitError(
+                        f"Arctic Shift rate limit cooldown ({remaining:.1f}s remaining)"
+                    )
+                await asyncio.sleep(remaining)
+                now = time.monotonic()
+            slot_time = max(now, _arctic_shift_last_call_at + _ARCTIC_SHIFT_MIN_INTERVAL)
+            _arctic_shift_last_call_at = slot_time
+            wait_gap = slot_time - now
 
-        wait_gap = _ARCTIC_SHIFT_MIN_INTERVAL - (now - _arctic_shift_last_call_at)
         if wait_gap > 0:
             await asyncio.sleep(wait_gap)
 
-        last_exc: Exception | None = None
-        for attempt in range(2):
-            _arctic_shift_last_call_at = time.monotonic()
-            try:
-                async with _SEMAPHORE:
-                    resp = await client.get(url, timeout=15.0)
-            except (httpx.TimeoutException, httpx.NetworkError) as exc:
-                last_exc = RedditUpstreamError(f"Arctic Shift network error: {exc}")
-                if attempt == 0:
-                    await asyncio.sleep(0.8)
-                    continue
-                raise last_exc
-
-            if resp.status_code == 200:
-                payload = resp.json() or {}
-                if len(_arctic_shift_cache) >= 200:
-                    expired_keys = [
-                        k for k, (exp, _) in _arctic_shift_cache.items() if exp <= time.monotonic()
-                    ]
-                    for k in expired_keys:
-                        _arctic_shift_cache.pop(k, None)
-                    if len(_arctic_shift_cache) >= 200:
-                        _arctic_shift_cache.clear()
-                _arctic_shift_cache[url] = (
-                    time.monotonic() + _ARCTIC_SHIFT_CACHE_TTL,
-                    payload,
-                )
-                return payload
-
-            if resp.status_code == 429:
-                reset_hdr = resp.headers.get("x-ratelimit-reset")
-                retry_hdr = resp.headers.get("retry-after")
-                cooldown = 30.0
-                for raw_hdr in (retry_hdr, reset_hdr):
-                    if raw_hdr:
-                        try:
-                            cooldown = max(1.0, float(raw_hdr))
-                            break
-                        except ValueError:
-                            pass
-                _arctic_shift_cooldown_until = time.monotonic() + min(cooldown, 60.0)
-                raise RedditRateLimitError(
-                    f"Arctic Shift rate limited (reset in {cooldown:.0f}s)"
-                )
-
-            if resp.status_code == 422 and attempt == 0:
-                await asyncio.sleep(1.5)
+        try:
+            async with _SEMAPHORE:
+                resp = await client.get(url, timeout=10.0)
+        except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            last_exc = RedditUpstreamError(f"Arctic Shift network error: {exc}")
+            if attempt == 0 and retry_422:
+                await asyncio.sleep(0.5)
                 continue
+            _arctic_shift_fail_cache[url] = time.monotonic() + _ARCTIC_SHIFT_FAIL_TTL
+            raise last_exc
 
-            raise RedditUpstreamError(
-                f"Arctic Shift returned HTTP {resp.status_code}: {resp.text[:160]}"
+        if resp.status_code == 200:
+            payload = resp.json() or {}
+            if len(_arctic_shift_cache) >= 200:
+                expired_keys = [
+                    k for k, (exp, _) in _arctic_shift_cache.items() if exp <= time.monotonic()
+                ]
+                for k in expired_keys:
+                    _arctic_shift_cache.pop(k, None)
+                if len(_arctic_shift_cache) >= 200:
+                    _arctic_shift_cache.clear()
+            _arctic_shift_cache[url] = (
+                time.monotonic() + _ARCTIC_SHIFT_CACHE_TTL,
+                payload,
+            )
+            return payload
+
+        if resp.status_code == 429:
+            reset_hdr = resp.headers.get("x-ratelimit-reset")
+            retry_hdr = resp.headers.get("retry-after")
+            cooldown = 30.0
+            for raw_hdr in (retry_hdr, reset_hdr):
+                if raw_hdr:
+                    try:
+                        cooldown = max(1.0, float(raw_hdr))
+                        break
+                    except ValueError:
+                        pass
+            _arctic_shift_cooldown_until = time.monotonic() + min(cooldown, 60.0)
+            raise RedditRateLimitError(
+                f"Arctic Shift rate limited (reset in {cooldown:.0f}s)"
             )
 
-        if last_exc is not None:
-            raise last_exc
-        raise RedditUpstreamError("Arctic Shift request failed")
+        if resp.status_code == 422 and retry_422 and attempt == 0:
+            await asyncio.sleep(0.8)
+            continue
+
+        _arctic_shift_fail_cache[url] = time.monotonic() + _ARCTIC_SHIFT_FAIL_TTL
+        raise RedditUpstreamError(
+            f"Arctic Shift returned HTTP {resp.status_code}: {resp.text[:160]}"
+        )
+
+    if last_exc is not None:
+        raise last_exc
+    raise RedditUpstreamError("Arctic Shift request failed")
 
 
 async def _get_oauth_token() -> str | None:
@@ -759,6 +772,7 @@ async def _get(
             httpx.WriteTimeout,
             httpx.PoolTimeout,
             httpx.NetworkError,
+            httpx.ProtocolError,
         ) as exc:
 
             if attempt >= _MAX_ATTEMPTS:
@@ -2208,6 +2222,9 @@ async def _fetch_pullpush_submissions(
         for item in data:
             if not isinstance(item, dict):
                 continue
+            created_utc = float(item.get("created_utc") or 0)
+            if created_utc > 0 and (time.time() - created_utc) > 90 * 86400:
+                continue
             if not _post_matches_query(item, clean_kw, allow_partial=True):
                 continue
             pid = item.get("id")
@@ -2240,90 +2257,118 @@ async def _fetch_arctic_shift_search(
     raw_posts: list[dict] = []
     pages_fetched = 0
     last_rate_limit_exc: RedditRateLimitError | None = None
-    deadline = time.monotonic() + 36.0
+    deadline = time.monotonic() + 18.0
 
-    # Stage 1: Check cached/recent 100 live posts per core Indian subreddit
-    for sub in subreddits:
-        if time.monotonic() >= deadline:
-            break
-        feed_url = (
-            f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
-            f"?subreddit={quote(sub, safe='')}&limit=100&sort=desc"
-        )
-        try:
-            payload = await _arctic_shift_get(client, feed_url)
-        except RedditRateLimitError as exc:
-            last_rate_limit_exc = exc
-            break
-        except RedditUpstreamError as exc:
-            logger.warning(
-                "arctic_shift_subreddit_feed_failed",
-                extra={"subreddit": sub, "error": str(exc)},
+    # Run Arctic Shift recent-100 Indian feeds (Stage 1) and PullPush global search (Stage 2)
+    # IN PARALLEL so PullPush doesn't wait 25-35s behind sequential feed calls.
+    async def _run_stage1_feeds() -> tuple[list[dict], int, RedditRateLimitError | None]:
+        feed_sem = asyncio.Semaphore(3)
+        feed_rl: RedditRateLimitError | None = None
+
+        async def _fetch_one_sub(sub: str) -> tuple[list[dict], int]:
+            nonlocal feed_rl
+            if time.monotonic() >= deadline or feed_rl is not None:
+                return [], 0
+            feed_url = (
+                f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
+                f"?subreddit={quote(sub, safe='')}&limit=100&sort=desc"
             )
-            continue
+            async with feed_sem:
+                if time.monotonic() >= deadline or feed_rl is not None:
+                    return [], 0
+                try:
+                    payload = await _arctic_shift_get(client, feed_url, retry_422=False)
+                except RedditRateLimitError as exc:
+                    feed_rl = exc
+                    return [], 0
+                except RedditUpstreamError as exc:
+                    logger.warning(
+                        "arctic_shift_subreddit_feed_failed",
+                        extra={"subreddit": sub, "error": str(exc)},
+                    )
+                    return [], 0
+            matched: list[dict] = []
+            data = payload.get("data")
+            if isinstance(data, list):
+                for item in data:
+                    if isinstance(item, dict) and _post_matches_query(
+                        item, clean_kw, allow_partial=True
+                    ):
+                        matched.append(item)
+            return matched, 1
 
-        pages_fetched += 1
-        data = payload.get("data")
-        if isinstance(data, list):
-            for item in data:
-                if not isinstance(item, dict) or not _post_matches_query(
-                    item, clean_kw, allow_partial=True
-                ):
-                    continue
-                pid = item.get("id")
-                if not pid or pid in seen_ids:
-                    continue
-                seen_ids.add(pid)
-                raw_posts.append(item)
+        batches = await asyncio.gather(*[_fetch_one_sub(sub) for sub in subreddits])
+        items: list[dict] = []
+        p_count = 0
+        for sub_items, p in batches:
+            items.extend(sub_items)
+            p_count += p
+        return items, p_count, feed_rl
 
-    # Stage 2: PullPush global Reddit submission search (works across all subreddits & Hindi)
-    if len(raw_posts) < limit and time.monotonic() < deadline:
-        pp_posts, pp_pages = await _fetch_pullpush_submissions(
+    pp_seen_ids: set[str] = set()
+    stage1_res, pullpush_res = await asyncio.gather(
+        _run_stage1_feeds(),
+        _fetch_pullpush_submissions(
             client=client,
             clean_kw=clean_kw,
-            limit=limit - len(raw_posts),
+            limit=limit,
             deadline=deadline,
-            seen_ids=seen_ids,
-        )
-        pages_fetched += pp_pages
-        raw_posts.extend(pp_posts)
+            seen_ids=pp_seen_ids,
+        ),
+    )
 
-    # Stage 3: Targeted Arctic Shift full-text query on top 3 subreddits only if still sparse
-    if len(raw_posts) < limit and last_rate_limit_exc is None:
+    s1_items, s1_pages, last_rate_limit_exc = stage1_res
+    pp_posts, pp_pages = pullpush_res
+    pages_fetched += s1_pages + pp_pages
+
+    for item in [*s1_items, *pp_posts]:
+        pid = item.get("id")
+        if not pid or pid in seen_ids:
+            continue
+        seen_ids.add(pid)
+        raw_posts.append(item)
+
+    # Stage 3: Targeted Arctic Shift full-text query on top 3 subreddits concurrently if still sparse
+    if len(raw_posts) < limit and last_rate_limit_exc is None and time.monotonic() < deadline:
         per_sub = max(5, min(20, limit))
-        for sub in subreddits[:3]:
-            if len(raw_posts) >= limit or time.monotonic() >= deadline:
-                break
+
+        async def _search_one_sub(sub: str) -> tuple[list[dict], int]:
+            if time.monotonic() >= deadline:
+                return [], 0
             # Omit sort=desc when query= is passed; Arctic Shift returns 422 Timeout otherwise.
             url = (
                 f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
                 f"?subreddit={quote(sub, safe='')}&query={encoded_kw}&limit={per_sub}"
             )
             try:
-                payload = await _arctic_shift_get(client, url)
+                payload = await _arctic_shift_get(client, url, retry_422=False)
             except RedditRateLimitError as exc:
-                last_rate_limit_exc = exc
-                break
+                return [], 0
             except RedditUpstreamError as exc:
                 logger.warning(
                     "arctic_shift_subreddit_search_failed",
                     extra={"subreddit": sub, "keyword": clean_kw, "error": str(exc)},
                 )
-                continue
-
-            pages_fetched += 1
+                return [], 0
+            matched: list[dict] = []
             data = payload.get("data")
             if isinstance(data, list):
                 for item in data:
-                    if not isinstance(item, dict) or not _post_matches_query(
+                    if isinstance(item, dict) and _post_matches_query(
                         item, clean_kw, allow_partial=True
                     ):
-                        continue
-                    pid = item.get("id")
-                    if not pid or pid in seen_ids:
-                        continue
-                    seen_ids.add(pid)
-                    raw_posts.append(item)
+                        matched.append(item)
+            return matched, 1
+
+        s3_batches = await asyncio.gather(*[_search_one_sub(sub) for sub in subreddits[:3]])
+        for sub_items, p in s3_batches:
+            pages_fetched += p
+            for item in sub_items:
+                pid = item.get("id")
+                if not pid or pid in seen_ids:
+                    continue
+                seen_ids.add(pid)
+                raw_posts.append(item)
 
     if not raw_posts and last_rate_limit_exc is not None:
         raise last_rate_limit_exc
@@ -2411,12 +2456,23 @@ async def fetch_reddit_search(
         "&raw_json=1"
     )
 
+    global _reddit_direct_blocked_until
+
+    if base_url == REDDIT_BASE_URL and _reddit_direct_blocked_until > time.monotonic():
+        return await _fetch_arctic_shift_search(
+            client,
+            keyword=keyword,
+            limit=limit,
+        )
+
     try:
         response = await _get(
             client,
             url
         )
     except (RedditPermissionError, RedditRateLimitError, RedditUpstreamError) as exc:
+        if isinstance(exc, RedditPermissionError) and base_url == REDDIT_BASE_URL:
+            _reddit_direct_blocked_until = time.monotonic() + 300.0
         logger.warning(
             "reddit_search_fallback_arctic_shift",
             extra={"keyword": keyword, "error": str(exc)},

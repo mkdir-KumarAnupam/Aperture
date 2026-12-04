@@ -99,16 +99,16 @@ function ActivitySparkline({
     >
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#2563eb" stopOpacity="0.28" />
-          <stop offset="65%" stopColor="#3b82f6" stopOpacity="0.08" />
-          <stop offset="100%" stopColor="#60a5fa" stopOpacity="0.0" />
+          <stop offset="0%" stopColor="#2F65D9" stopOpacity="0.28" />
+          <stop offset="65%" stopColor="#2F65D9" stopOpacity="0.08" />
+          <stop offset="100%" stopColor="#2F65D9" stopOpacity="0.0" />
         </linearGradient>
       </defs>
       <path d={area} fill={`url(#${gradientId})`} />
       <path
         d={line}
         fill="none"
-        stroke="#1a73e8"
+        stroke="#2F65D9"
         strokeWidth="1.8"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -337,7 +337,7 @@ export function NarrativeLandscape({
               </h2>
             </div>
           ) : (
-            <p className="text-sm text-gray-600 leading-relaxed max-w-md">
+            <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty max-w-md">
               Identified narrative storylines ranked by activity volume. Click any row for supporting posts.
             </p>
           )}
@@ -365,7 +365,7 @@ export function NarrativeLandscape({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search narratives"
-              className="w-full pl-8 sm:pl-9 pr-7 py-1.5 sm:py-2 bg-[#F4F5F7] hover:bg-white focus:bg-white border border-gray-200/90 rounded-xl text-xs sm:text-sm text-gray-800 placeholder-gray-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all"
+              className="w-full pl-8 sm:pl-9 pr-7 py-1.5 sm:py-2 bg-[#F4F6FA] hover:bg-[#FFFFFF] focus:bg-[#FFFFFF] border border-[#DCE2EC] rounded-xl text-xs sm:text-sm text-gray-800 placeholder-gray-500 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] focus:outline-none focus:border-[#2F65D9] focus:ring-2 focus:ring-[#EDF2FC] transition-all"
               aria-label="Search narratives"
             />
             {searchQuery && (
@@ -391,8 +391,8 @@ export function NarrativeLandscape({
               onClick={() => setIsFilterMenuOpen((prev) => !prev)}
               className={`relative p-2 sm:p-2.5 rounded-xl border transition-all duration-200 flex items-center justify-center cursor-pointer ${
                 isFilterMenuOpen || hasActiveFilters
-                  ? "bg-blue-50 text-blue-600 border-blue-200 shadow-xs ring-2 ring-blue-100"
-                  : "bg-white text-gray-600 border-gray-200/90 hover:bg-gray-50 hover:text-gray-900 shadow-2xs"
+                  ? "bg-[#EDF2FC] text-[#2F65D9] border-[#C8D8F5] shadow-xs ring-2 ring-[#EDF2FC]"
+                  : "bg-[#F4F6FA] text-gray-600 border-[#DCE2EC] hover:bg-[#FFFFFF] hover:text-gray-900 shadow-2xs"
               }`}
               aria-label="Filter narratives"
               aria-expanded={isFilterMenuOpen}
@@ -418,14 +418,9 @@ export function NarrativeLandscape({
             {isFilterMenuOpen && (
               <div className="absolute right-0 top-full mt-2 w-72 bg-white rounded-2xl shadow-xl border border-gray-200/90 p-4 z-40 animate-in fade-in zoom-in-95 duration-150">
                 <div className="flex items-center justify-between pb-2.5 border-b border-gray-100 mb-3">
-                  <div className="flex items-center gap-1.5">
-                    <svg className="w-3.5 h-3.5 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-                    </svg>
-                    <span className="text-xs font-bold text-gray-900 uppercase tracking-wider">
-                      Filter Options
-                    </span>
-                  </div>
+                  <span className="text-xs font-bold text-gray-900 uppercase tracking-wider">
+                    Filter Options
+                  </span>
                   {hasActiveFilters && (
                     <button
                       type="button"
@@ -613,7 +608,7 @@ export function NarrativeLandscape({
                     aria-label={`Narrative rank ${rankNumber}: ${narrative.title}. ${formattedPosts}. Sentiment: ${narrative.sentiment || "unspecified"}. Click to view details.`}
                   >
                     {/* 1. Rank Number */}
-                    <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-[#EEF4FF] text-[#1a73e8] font-bold text-xs flex items-center justify-center shrink-0 border border-blue-100/60 shadow-2xs">
+                    <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-[#EEF4FF] text-[#2F65D9] font-bold text-xs flex items-center justify-center shrink-0 border border-blue-100/60 shadow-2xs">
                       {rankNumber}
                     </div>
 
@@ -909,15 +904,15 @@ export function NarrativeLandscape({
                               · {post.timestamp}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2 text-xs font-medium text-gray-500">
+                          <div className="flex items-center gap-2 text-xs font-medium text-gray-500 tnum">
                             {post.likes && (
-                              <span className="flex items-center gap-1 bg-red-50/60 text-red-600 px-1.5 py-0.5 rounded text-[11px] font-semibold">
-                                ❤️ {post.likes}
+                              <span className="bg-[#F4F6FA] border border-[#DCE2EC] text-gray-700 px-2 py-0.5 rounded text-[11px] font-semibold">
+                                {post.likes} likes
                               </span>
                             )}
                             {post.reposts && (
-                              <span className="flex items-center gap-1 bg-blue-50/60 text-blue-600 px-1.5 py-0.5 rounded text-[11px] font-semibold">
-                                🔄 {post.reposts}
+                              <span className="bg-[#EDF2FC] border border-[#C8D8F5] text-[#2F65D9] px-2 py-0.5 rounded text-[11px] font-semibold">
+                                {post.reposts} reposts
                               </span>
                             )}
                           </div>

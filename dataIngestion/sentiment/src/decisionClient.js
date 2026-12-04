@@ -26,13 +26,19 @@ const clientCache = new Map();
 export function getGeminiDecisionKeys() {
   const raw =
     process.env.GEMINI_DECISION_API_KEYS ||
-    process.env.GEMINI_API_KEY ||
+    process.env.GEMINI_API_KEYS ||
     process.env.LLM_API_KEYS ||
+    process.env.GEMINI_API_KEY ||
     '';
-  return raw
-    .split(',')
-    .map((k) => k.trim())
-    .filter(Boolean);
+  const seen = new Set();
+  const keys = [];
+  for (const part of raw.split(',')) {
+    const k = part.trim().replace(/^["']|["']$/g, '');
+    if (!k || /^YOUR_|^REPLACE_/i.test(k) || seen.has(k)) continue;
+    seen.add(k);
+    keys.push(k);
+  }
+  return keys;
 }
 
 function getGenAIClient(apiKey) {
@@ -56,6 +62,51 @@ function sanitizeChoiceCriteria(criteriaMap = {}) {
     idLookup[safeKey] = safeKey;
   }
   return { cleaned, idLookup };
+}
+
+const TELEMETRY_DECISION_KEY = 'aperture:telemetry:decision';
+const TELEMETRY_ALERTS_KEY = 'aperture:telemetry:alerts';
+
+async function recordDecisionTelemetry(cacheRedis, { provider, ok = true, is429 = false, inTokens = 0, outTokens = 0, keyCount = 0, errorMsg = '' }) {
+  if (!cacheRedis || typeof cacheRedis.pipeline !== 'function') return;
+  try {
+    const nowIso = new Date().toISOString();
+    const pipe = cacheRedis.pipeline();
+    const prefix = provider === 'jev-1.13.0' ? 'jev' : 'gemini';
+    pipe.hincrby(TELEMETRY_DECISION_KEY, `${prefix}Calls`, 1);
+    if (!ok) {
+      pipe.hincrby(TELEMETRY_DECISION_KEY, is429 ? `${prefix}429s` : `${prefix}Errors`, 1);
+    }
+    if (inTokens > 0) pipe.hincrby(TELEMETRY_DECISION_KEY, `${prefix}TokensIn`, Math.round(inTokens));
+    if (outTokens > 0) pipe.hincrby(TELEMETRY_DECISION_KEY, `${prefix}TokensOut`, Math.round(outTokens));
+    const fields = {
+      model: GEMINI_DECISION_MODEL,
+      configuredKeys: String(keyCount),
+      lastProvider: provider,
+      updatedAt: nowIso,
+    };
+    if (!ok && errorMsg) fields.lastError = String(errorMsg).slice(0, 260);
+    pipe.hset(TELEMETRY_DECISION_KEY, fields);
+    pipe.expire(TELEMETRY_DECISION_KEY, 48 * 3600);
+
+    if (!ok) {
+      pipe.lpush(
+        TELEMETRY_ALERTS_KEY,
+        JSON.stringify({
+          ts: nowIso,
+          level: is429 ? 'warning' : 'error',
+          source: provider,
+          code: is429 ? 'DECISION_429_COOLDOWN' : 'DECISION_CALL_ERROR',
+          message: String(errorMsg || 'Decision call failed').slice(0, 220),
+        })
+      );
+      pipe.ltrim(TELEMETRY_ALERTS_KEY, 0, 79);
+      pipe.expire(TELEMETRY_ALERTS_KEY, 48 * 3600);
+    }
+    await pipe.exec();
+  } catch {
+    // Non-fatal telemetry
+  }
 }
 
 /**
@@ -93,12 +144,21 @@ export async function callGeminiDecision({ input, questions, cacheRedis, timeout
           },
           { signal: controller.signal }
         );
+        const inTok = res.usage?.total_input_tokens ?? 0;
+        const outTok = res.usage?.total_output_tokens ?? 0;
+        void recordDecisionTelemetry(cacheRedis, {
+          provider: 'gemini-decision-1',
+          ok: true,
+          inTokens: inTok,
+          outTokens: outTok,
+          keyCount: keys.length,
+        });
         return {
           provider: 'gemini-decision-1',
           answers: res.answers || {},
           usage: {
-            input_tokens: res.usage?.total_input_tokens ?? 0,
-            output_tokens: res.usage?.total_output_tokens ?? 0,
+            input_tokens: inTok,
+            output_tokens: outTok,
           },
         };
       } finally {
@@ -109,6 +169,13 @@ export async function callGeminiDecision({ input, questions, cacheRedis, timeout
       const status = err?.status || err?.code;
       const msg = String(err?.message || '').toLowerCase();
       if (status === 429 || status === 'RESOURCE_EXHAUSTED' || msg.includes('429') || msg.includes('quota')) {
+        void recordDecisionTelemetry(cacheRedis, {
+          provider: 'gemini-decision-1',
+          ok: false,
+          is429: true,
+          keyCount: keys.length,
+          errorMsg: err?.message || 'HTTP 429 quota exceeded',
+        });
         try {
           if (cacheRedis && typeof cacheRedis.set === 'function') {
             await cacheRedis.set(coolingKey, '1', 'EX', DECISION_COOLING_S);
@@ -120,6 +187,12 @@ export async function callGeminiDecision({ input, questions, cacheRedis, timeout
       }
       // For transient 5xx, try next key if available; otherwise surface failure for JEV failover
       if (Number(status) >= 500 || err?.name === 'AbortError') {
+        void recordDecisionTelemetry(cacheRedis, {
+          provider: 'gemini-decision-1',
+          ok: false,
+          keyCount: keys.length,
+          errorMsg: err?.message || `HTTP ${status || 'timeout'}`,
+        });
         continue;
       }
       throw err;
@@ -285,13 +358,22 @@ export async function evaluateBatchWithHybridRouter({
   const client = jevClient || new TypeSafeClient({ timeout: DECISION_TIMEOUT_MS, maxRetries: 0 });
   const runJev = () => client.systemOne({ state: batchState, questions: jevQuestions });
   const jevRes = withRetry ? await withRetry(runJev) : await runJev();
+  const jevIn = jevRes.usage?.input_tokens ?? 0;
+  const jevOut = jevRes.usage?.output_tokens ?? 0;
+  void recordDecisionTelemetry(cacheRedis, {
+    provider: 'jev-1.13.0',
+    ok: true,
+    inTokens: jevIn,
+    outTokens: jevOut,
+    keyCount: geminiKeys.length,
+  });
   return {
     provider: 'jev-1.13.0',
     usedProvider: 'jev-1.13.0',
     answers: jevRes.answers || {},
     usage: {
-      input_tokens: jevRes.usage?.input_tokens ?? 0,
-      output_tokens: jevRes.usage?.output_tokens ?? 0,
+      input_tokens: jevIn,
+      output_tokens: jevOut,
     },
   };
 }

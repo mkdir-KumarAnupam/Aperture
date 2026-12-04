@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { fmt, volOf, reachOf, hash } from "@/lib/data";
+import { hash } from "@/lib/data";
+import {
+  buildCompleteJsonExport,
+  buildCompleteMarkdownReport,
+  buildShortMarkdownBrief,
+  buildTrendDossierData,
+  downloadTextFile,
+  sanitizeFilenameSlug,
+} from "@/lib/trend-export";
 
 export type ReportPrinterStage = "processing" | "printing" | "complete";
 
@@ -78,6 +86,7 @@ export function ReportPrinter({
   const [stage, setStage] = useState<ReportPrinterStage>("complete");
   const [feedKey, setFeedKey] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [downloadedType, setDownloadedType] = useState<"md" | "json" | null>(null);
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
@@ -114,6 +123,7 @@ export function ReportPrinter({
     if (!dlg.open) dlg.showModal();
     setIsOpen(true);
     setCopied(false);
+    setDownloadedType(null);
     runPrintSequence();
   }, [runPrintSequence]);
 
@@ -158,48 +168,61 @@ export function ReportPrinter({
     if (!inside) closeModal();
   };
 
-  const vol = fmt(volOf(topic, selectedState, region));
-  const reach = fmt(reachOf(topic, selectedState, region));
-  const growth = `${topic?.growth >= 0 ? "+" : ""}${topic?.growth ?? 0}%`;
-  const ng = topic?.networkGraph;
-  const topSegs = Array.isArray(ng?.segments) ? ng.segments : [];
+  const dossier = useMemo(
+    () => buildTrendDossierData(topic, { range, region, selectedState }),
+    [topic, range, region, selectedState]
+  );
+
+  const vol = dossier.mentionsFormatted;
+  const reach = dossier.reachFormatted;
+  const growth = dossier.growthFormatted;
+  const topSegs = dossier.network.segments;
   const spreadPath =
     topSegs.length >= 2
       ? `${topSegs[0].label} → ${topSegs[topSegs.length - 1].label}`
-      : ng?.seedLabel || "Cross-channel";
-  const topNarrative =
-    Array.isArray(topic?.narratives) && topic.narratives[0] ? topic.narratives[0] : null;
-  const originState =
-    topic?.geoMeta?.originState || (Array.isArray(topic?.hubs) ? topic.hubs[0] : "National");
-  const dossierRef = `APT-${String((hash(String(topic?.id || "trend")) % 9000) + 1000)}`;
-  const issuedStamp = useMemo(() => {
-    const raw = topic?.lastSeenAt ? new Date(topic.lastSeenAt) : new Date();
-    const d = Number.isNaN(raw.getTime()) ? new Date() : raw;
-    return d
-      .toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
-      .toUpperCase();
-  }, [topic?.lastSeenAt]);
+      : dossier.network.seedLabel || "Cross-channel";
+  const topNarrative = dossier.narratives[0] || null;
+  const originState = dossier.geography.originState || "National";
+  const dossierRef = dossier.dossierRef;
+  const issuedStamp = dossier.issuedAtDisplay;
 
   const handleCopyBrief = async () => {
-    const md = [
-      `# Aperture Intelligence Dossier — ${topic?.name || "Trend"} (${dossierRef})`,
-      `- **Scope:** ${region}${selectedState ? ` (${selectedState})` : ""} · Window: ${range}`,
-      `- **Mentions:** ${vol} | **Total Reach:** ${reach} | **Velocity:** ${growth}`,
-      ng?.topHubLabel ? `- **Top KOL:** ${ng.topHubLabel}` : null,
-      `- **Segment Spread:** ${spreadPath}`,
-      topNarrative ? `- **Lead Narrative (${topNarrative.sentiment || "Mixed"}):** ${topNarrative.title}` : null,
-      originState ? `- **Origin Hub:** ${originState}` : null,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
+    const md = buildShortMarkdownBrief(dossier);
     try {
       await navigator.clipboard.writeText(md);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      const tid = window.setTimeout(() => setCopied(false), 1800);
+      timersRef.current.push(tid);
     } catch {
       // Clipboard blocked in non-HTTPS contexts
     }
+  };
+
+  const handleDownloadMarkdown = () => {
+    const slug = sanitizeFilenameSlug(dossier.name || dossierRef);
+    const md = buildCompleteMarkdownReport(dossier);
+    downloadTextFile(`${slug}-${dossierRef.toLowerCase()}.md`, md, "text/markdown;charset=utf-8");
+    setDownloadedType("md");
+    const tid = window.setTimeout(() => setDownloadedType(null), 1800);
+    timersRef.current.push(tid);
+  };
+
+  const handleDownloadJson = () => {
+    const slug = sanitizeFilenameSlug(dossier.name || dossierRef);
+    const json = buildCompleteJsonExport(topic, dossier);
+    downloadTextFile(`${slug}-${dossierRef.toLowerCase()}.json`, json, "application/json;charset=utf-8");
+    setDownloadedType("json");
+    const tid = window.setTimeout(() => setDownloadedType(null), 1800);
+    timersRef.current.push(tid);
+  };
+
+  const handlePrintPdf = () => {
+    closeModal();
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        window.print();
+      });
+    });
   };
 
   const isReceiptVisible = stage !== "processing";
@@ -209,7 +232,7 @@ export function ReportPrinter({
       <button
         type="button"
         onClick={openModal}
-        className="flex items-center gap-1.5 text-[12.5px] font-semibold text-gray-800 hover:text-[#1a73e8] bg-[#F4F5F7] hover:bg-white px-3 py-1.5 rounded-xl transition-all duration-200 border border-gray-200/80 hover:border-[#1a73e8]/40 shadow-2xs active:scale-[0.98] cursor-pointer no-print"
+        className="flex items-center gap-1.5 text-[12.5px] font-semibold text-gray-800 hover:text-[#2F65D9] bg-[#F4F6FA] hover:bg-[#FFFFFF] px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] hover:border-[#2F65D9]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1.5px_0_#D8DFEC] active:translate-y-px cursor-pointer no-print"
       >
         <svg
           width="14"
@@ -389,15 +412,21 @@ export function ReportPrinter({
                         <span>Velocity</span>
                         <span className="text-zinc-800">{growth}</span>
                       </div>
-                      {ng?.topHubLabel && (
+                      {dossier.network.topHubLabel && (
                         <div className="flex justify-between gap-2">
                           <span>Top KOL</span>
-                          <span className="text-zinc-800 truncate max-w-[175px]">{ng.topHubLabel}</span>
+                          <span className="text-zinc-800 truncate max-w-[175px]">{dossier.network.topHubLabel}</span>
                         </div>
                       )}
                       <div className="flex justify-between gap-2">
                         <span>Origin Hub</span>
                         <span className="text-zinc-800 truncate max-w-[175px]">{originState}</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span>Dossier Coverage</span>
+                        <span className="text-zinc-800">
+                          {dossier.narratives.length} Narratives · {dossier.posts.length} Posts
+                        </span>
                       </div>
                     </div>
 
@@ -456,21 +485,35 @@ export function ReportPrinter({
 
             {/* Subtle Floating Paper Actions */}
             <div
-              className={`flex flex-wrap items-center justify-center gap-2 transition-opacity duration-300 ${
+              className={`flex flex-wrap items-center justify-center gap-2 transition-opacity duration-300 max-w-[440px] ${
                 stage === "complete" ? "opacity-100" : "opacity-60 pointer-events-none"
               }`}
             >
               <button
                 type="button"
                 onClick={handleCopyBrief}
-                className="text-[11.5px] font-semibold text-zinc-700 bg-white/95 hover:bg-white border border-zinc-200/90 px-3.5 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
+                className="text-[11.5px] font-semibold text-zinc-700 bg-white/95 hover:bg-white border border-zinc-200/90 px-3 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
               >
-                {copied ? "Copied Markdown ✓" : "Copy Brief"}
+                {copied ? "Copied Brief ✓" : "Copy Brief"}
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="text-[11.5px] font-semibold text-white bg-[#1a73e8] hover:bg-blue-700 px-4 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
+                onClick={handleDownloadMarkdown}
+                className="text-[11.5px] font-semibold text-zinc-800 bg-white/95 hover:bg-white border border-zinc-200/90 px-3 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
+              >
+                {downloadedType === "md" ? "Saved .md ✓" : "Download (.md)"}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadJson}
+                className="text-[11.5px] font-semibold text-zinc-800 bg-white/95 hover:bg-white border border-zinc-200/90 px-3 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
+              >
+                {downloadedType === "json" ? "Saved .json ✓" : "Export (.json)"}
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintPdf}
+                className="text-[11.5px] font-semibold text-white bg-[#2F65D9] hover:bg-blue-700 px-3.5 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
               >
                 Save / Print PDF
               </button>

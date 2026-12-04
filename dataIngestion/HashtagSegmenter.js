@@ -1,6 +1,8 @@
 const fs = require('fs');
 const readline = require('readline');
 
+const { callGeminiText } = require('./geminiClient');
+
 class HashtagSegmenter {
   constructor({ groqApiKey, groqModel = 'llama-3.1-8b-instant' } = {}) {
     this.wordCost = new Map();
@@ -136,14 +138,36 @@ class HashtagSegmenter {
     return { confident: true, result: best.words.join(' ') };
   }
 
-  // ================= LAYER 3: Groq API fallback =================
-  async _layer3GroqSegment(hashtagRaw) {
+  // ================= LAYER 3: Rotated Gemini primary -> Groq worst-case fallback =================
+  async _layer3LLMSegment(hashtagRaw) {
+    const prompt = `Split this hashtag into readable words and give only the core subject/topic (drop filler words like "justice for", "save", "boycott", "support"). Handle Hindi/Hinglish transliteration if present. Respond with ONLY the final phrase, nothing else, no punctuation, no explanation.
+
+Hashtag: ${hashtagRaw}`;
+
+    try {
+      const geminiRes = await callGeminiText({
+        prompt,
+        maxOutputTokens: 60,
+        opLabel: 'segment_hashtag',
+      });
+      if (geminiRes.ok && geminiRes.text) {
+        return geminiRes.text;
+      }
+    } catch {
+      // Fall through to worst-case Groq fallback
+    }
+
+    return await this._layer3GroqSegment(hashtagRaw, prompt);
+  }
+
+  // ================= LAYER 3 FALLBACK: Groq API =================
+  async _layer3GroqSegment(hashtagRaw, prebuiltPrompt = null) {
     if (!this.groqApiKey) {
-      console.warn('No Groq API key set — skipping Layer 3, returning original hashtag.');
+      console.warn('No Gemini or Groq API key available — skipping Layer 3, returning original hashtag.');
       return hashtagRaw;
     }
 
-    const prompt = `Split this hashtag into readable words and give only the core subject/topic (drop filler words like "justice for", "save", "boycott", "support"). Handle Hindi/Hinglish transliteration if present. Respond with ONLY the final phrase, nothing else, no punctuation, no explanation.
+    const prompt = prebuiltPrompt || `Split this hashtag into readable words and give only the core subject/topic (drop filler words like "justice for", "save", "boycott", "support"). Handle Hindi/Hinglish transliteration if present. Respond with ONLY the final phrase, nothing else, no punctuation, no explanation.
 
 Hashtag: ${hashtagRaw}`;
 
@@ -198,7 +222,7 @@ Hashtag: ${hashtagRaw}`;
       if (layer2.confident) {
         result = layer2.result;
       } else {
-        result = await this._layer3GroqSegment(hashtagRaw);
+        result = await this._layer3LLMSegment(hashtagRaw);
       }
     }
 

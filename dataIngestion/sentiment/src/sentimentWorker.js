@@ -47,6 +47,7 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 import { randomUUID } from 'node:crypto';
 import { Worker, Queue } from 'bullmq';
+import { GoogleGenAI, ThinkingLevel, HarmCategory, HarmBlockThreshold } from '@google/genai';
 import { TypeSafeClient, choice, noul } from '@typesafe-ai/sdk';
 import { z } from 'zod';
 import Redis from 'ioredis';
@@ -124,7 +125,32 @@ const REDIS_NARRATIVE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY || '2', 10);
 
 /** Gemini model endpoint utilized for fallback narrative classification */
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const GEMINI_MODEL = process.env.GEMINI_TEXT_MODEL || process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
+const GEMINI_FALLBACK_MODEL = process.env.GEMINI_TEXT_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+const sentinelClientPool = new Map();
+function getSentimentGenAIClient(apiKey) {
+  if (!sentinelClientPool.has(apiKey)) {
+    sentinelClientPool.set(apiKey, new GoogleGenAI({ vertexai: false, apiKey }));
+  }
+  return sentinelClientPool.get(apiKey);
+}
+function getSentimentGeminiKeys() {
+  const raw =
+    process.env.GEMINI_TEXT_API_KEYS ||
+    process.env.GEMINI_API_KEYS ||
+    process.env.LLM_API_KEYS ||
+    process.env.GEMINI_API_KEY ||
+    '';
+  const seen = new Set();
+  const keys = [];
+  for (const part of String(raw).split(',')) {
+    const k = part.trim().replace(/^["']|["']$/g, '');
+    if (!k || /^YOUR_|^REPLACE_/i.test(k) || seen.has(k)) continue;
+    seen.add(k);
+    keys.push(k);
+  }
+  return keys;
+}
 
 /** Maximum number of posts included per batch evaluation context */
 const BATCH_POST_LIMIT = parseInt(process.env.BATCH_POST_LIMIT || '50', 10);
@@ -163,6 +189,10 @@ function getDefaultPool() {
     defaultPool = new Pool({
       connectionString: DATABASE_URL,
       max: 10,
+      connectionTimeoutMillis: 25_000,
+      query_timeout: 45_000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
     });
   }
   return defaultPool;
@@ -425,68 +455,59 @@ async function groqLLMFallback(pool, state, options = {}) {
   return raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 }
 
-async function mockLLMCall(activeKey, pool, state, options = {}) {
+async function mockLLMCall(activeKey, pool, state, options = {}, model = GEMINI_MODEL) {
   const { systemPrompt, userPrompt } = buildLLMFallbackPrompts(pool, state, options);
 
-  // 3. Dispatch POST request to Gemini API endpoint
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${activeKey}`;
-  
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: systemPrompt }]
-      },
-      contents: [{
-        parts: [{ text: userPrompt }]
-      }],
-      // Explicitly disable safety filters for raw social media discourse
-      safetySettings: [
-        { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
-        { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
-        { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
-        { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" }
-      ],
-      generationConfig: { 
-        responseMimeType: "application/json",
-        temperature: 0.1 
-      }
-    })
-  });
-
-  // 4. Capture HTTP errors (e.g. 429 rate limit or 503 capacity)
-  if (!response.ok) {
-    const errorData = await response.text();
-    console.error(`🚨 GEMINI API HTTP ${response.status} ERROR:`, errorData);
-    const error = new Error(`Gemini Error: ${response.status} - ${errorData}`);
-    error.status = response.status;
-    error.headers = Object.fromEntries(response.headers.entries());
-    throw error;
+  const ai = getSentimentGenAIClient(activeKey);
+  const config = {
+    systemInstruction: systemPrompt,
+    responseMimeType: 'application/json',
+    safetySettings: [
+      { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_NONE },
+      { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_NONE },
+      { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_NONE },
+      { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_NONE },
+    ],
+  };
+  if (/^gemini-(3\.[5678]|4)/i.test(String(model))) {
+    config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+  } else {
+    config.temperature = 0.1;
   }
 
-  // 5. Extract candidate text output
-  const data = await response.json();
-  return data.candidates[0].content.parts[0].text;
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents: userPrompt,
+      config,
+    });
+    const text = String(response?.text || '')
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .trim();
+    if (!text) {
+      throw new Error('Empty response text from Gemini');
+    }
+    return text;
+  } catch (err) {
+    const status = Number(err?.status || err?.code || 0) ||
+      (/\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(String(err?.message || '')) ? 429 : 500);
+    const wrapped = new Error(`Gemini Error (${model}): ${status} - ${err?.message || err}`);
+    wrapped.status = status;
+    wrapped.headers = err?.headers || {};
+    console.error(`🚨 GEMINI API HTTP ${status} ERROR:`, err?.message || err);
+    throw wrapped;
+  }
 }
 
+let sentimentRrCursor = 0;
+
 /**
- * Manages Gemini API calls across a rotation of multiple API keys.
- *
- * Cooldown Mechanism:
- *  - Checks Redis for `cooling_key:${key}` before making requests.
- *  - If an active key encounters an HTTP 429, it sets a cooling key in Redis with TTL.
- *  - Dynamically cycles to the next uncooled key in the pool.
- *
- * @param {Array} pool - Narrative pool
- * @param {string} state - Batch state string
- * @param {Redis} cacheRedis - Redis client for tracking key cooldown state
- * @returns {Promise<string>} Valid JSON string from Gemini
+ * Manages Gemini API calls across round-robin rotated API keys & model fallback
+ * (`gemini-4-hydrogen` -> `gemini-3.5-flash-lite`), rotating immediately on 429/503
+ * without sleeping inside per-key retries, using Groq only as last resort.
  */
 export async function executeLLMWithRotation(pool, state, cacheRedis, options = {}) {
-  const keys = (process.env.LLM_API_KEYS || '').split(',').map(k => k.trim()).filter(Boolean);
+  const keys = getSentimentGeminiKeys();
 
   if (keys.length === 0) {
     if (process.env.GROQ_API_KEY) {
@@ -495,40 +516,41 @@ export async function executeLLMWithRotation(pool, state, cacheRedis, options = 
     throw new Error("no_llm_keys_configured");
   }
 
-  let attempt = 0;
+  const modelsToTry =
+    GEMINI_FALLBACK_MODEL && GEMINI_FALLBACK_MODEL !== GEMINI_MODEL
+      ? [GEMINI_MODEL, GEMINI_FALLBACK_MODEL]
+      : [GEMINI_MODEL];
+  const startOffset = sentimentRrCursor++ % keys.length;
 
-  while (attempt < MAX_RETRIES) {
-    let activeKey = null;
-
-    // Locate the first key that is not currently in cooldown
-    for (const key of keys) {
-      const isCooling = await cacheRedis.get(`cooling_key:${key}`);
-      if (!isCooling) {
-        activeKey = key;
-        break;
+  for (const model of modelsToTry) {
+    const safeModel = String(model).replace(/[^a-z0-9._-]/gi, '_');
+    for (let step = 0; step < keys.length; step++) {
+      const idx = (startOffset + step) % keys.length;
+      const activeKey = keys[idx];
+      const coolKey = `cooling:gemini:${safeModel}:${idx}`;
+      try {
+        const isCooling = await cacheRedis.get(coolKey);
+        if (isCooling) continue;
+      } catch {
+        // ignore Redis check glitches
       }
-    }
 
-    // If all keys are cooling, pause briefly before retrying
-    if (!activeKey) {
-      attempt++;
-      await new Promise(res => setTimeout(res, LLM_KEY_WAIT_MS));
-      continue;
-    }
-
-    try {
-      return await withRetry(() => mockLLMCall(activeKey, pool, state, options));
-    } catch (error) {
-      if (error.status === 429) {
-        const retryAfter = error.headers?.['retry-after'] ? parseInt(error.headers['retry-after'], 10) : LLM_DEFAULT_COOLING_S;
-        // Mark key as cooling in Redis
-        await cacheRedis.set(`cooling_key:${activeKey}`, '1', 'EX', retryAfter);
-        attempt++;
-        continue;
+      try {
+        return await mockLLMCall(activeKey, pool, state, options, model);
+      } catch (error) {
+        if (error.status === 429 || error.status === 503 || error.status === 401 || error.status === 403) {
+          const ttl =
+            error.status === 503
+              ? 20
+              : error.headers?.['retry-after']
+                ? Math.max(15, Math.min(300, parseInt(error.headers['retry-after'], 10) || LLM_DEFAULT_COOLING_S))
+                : LLM_DEFAULT_COOLING_S;
+          await cacheRedis.set(coolKey, '1', 'EX', ttl).catch(() => {});
+        }
       }
-      attempt++;
     }
   }
+
   if (process.env.GROQ_API_KEY) {
     return await withRetry(() => groqLLMFallback(pool, state, options));
   }

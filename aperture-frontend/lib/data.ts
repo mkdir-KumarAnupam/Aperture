@@ -757,3 +757,16 @@ export function wavePath(s: number[]) {
   }
   return d;
 }
+
+/** Build a C1-continuous two-period SVG wave path spanning 0..2000 for seamless CSS drift. */
+export function seamlessWavePath(cyclePoints: number[]) {
+  const repeated = [...cyclePoints.slice(0, -1), ...cyclePoints];
+  const n = repeated.length;
+  const xAt = (i: number) => (i / (n - 1)) * 2000;
+  let d = `M0,${repeated[0] * 4}`;
+  for (let k = 1; k < n; k++) {
+    const cx = (xAt(k - 1) + xAt(k)) / 2;
+    d += ` C${cx},${repeated[k - 1] * 4} ${cx},${repeated[k] * 4} ${xAt(k)},${repeated[k] * 4}`;
+  }
+  return d;
+}

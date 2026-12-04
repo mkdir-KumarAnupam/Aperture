@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, useRef, useMemo, useCallback, useId } from "react";
-import { rng, hash } from "@/lib/data";
 import { PlatformIcon } from "./PlatformIcon";
 
 type CascadeTier = "origin" | "catalyst" | "hub";
@@ -76,6 +75,9 @@ interface SegmentFlow {
   toLabel: string;
   explicitLinks: number;
   step: number;
+  fromSentiment?: NodeSentiment;
+  toSentiment?: NodeSentiment;
+  firstTransitionAt?: string | null;
 }
 
 interface EdgeGeometry {
@@ -145,15 +147,15 @@ function roleBadgeMeta(role: KolRole, tier: CascadeTier) {
     return {
       label: "Key Opinion Leader",
       shortLabel: "KOL",
-      badgeClass: "bg-blue-50/90 text-[#1a73e8] border-blue-200/80",
-      fill: "#1a73e8",
+      badgeClass: "bg-blue-50/90 text-[#2F65D9] border-blue-200/80",
+      fill: "#2F65D9",
       stroke: "#1557b0",
       ring: "#bfdbfe",
       text: "#ffffff",
       selectedFill: "#0f4cbd",
       selectedStroke: "#0f4cbd",
       selectedText: "#ffffff",
-      halo: "#1a73e8",
+      halo: "#2F65D9",
     };
   }
   if (role === "bridge") {
@@ -197,14 +199,14 @@ function roleBadgeMeta(role: KolRole, tier: CascadeTier) {
     selectedFill: "#1e293b",
     selectedStroke: "#0f172a",
     selectedText: "#ffffff",
-    halo: "#1a73e8",
+    halo: "#2F65D9",
   };
 }
 
 function edgeColorForType(type: string, isHighlighted: boolean, crossSegment?: boolean): string {
-  if (isHighlighted) return "#1a73e8";
+  if (isHighlighted) return "#2F65D9";
   const t = (type || "").toLowerCase();
-  if (t === "reply") return "#1a73e8";
+  if (t === "reply") return "#2F65D9";
   if (t === "quote" || t === "repost") return "#16a34a";
   if (t === "follow") return "#7c3aed";
   if (crossSegment) return "#64748b";
@@ -500,99 +502,11 @@ export function TrendNetwork({
       return;
     }
 
-    // Deterministic preview fallback when API graph is absent
-    const r = rng(hash(String(topic?.id || "trend") + range));
-    const fallbackSegs: { id: string; label: string; x: number; rel: string; sMin: number; sMax: number; sent: NodeSentiment }[] = [
-      { id: "community", label: "Grassroots Community", x: 140, rel: "T+0m", sMin: 0, sMax: 24, sent: "mixed" },
-      { id: "creators", label: "Creators & Analysts", x: 380, rel: "T+3h", sMin: 32, sMax: 66, sent: "positive" },
-      { id: "media", label: "Media & News", x: 620, rel: "T+8h", sMin: 70, sMax: 95, sent: "positive" },
-    ];
-    const platNames = ["x", "reddit", "telegram"];
-    const mockNodes: NetworkNode[] = [];
-    fallbackSegs.forEach((cfg, sIdx) => {
-      const cnt = sIdx === 1 ? 6 : 5;
-      for (let i = 0; i < cnt; i++) {
-        const y = Math.round(70 + (i / Math.max(1, cnt - 1)) * 235);
-        const x = Math.round(cfg.x + (i % 2 === 0 ? -20 : 20));
-        const fol = sIdx === 2 ? Math.round(300_000 + r() * 4_000_000) : sIdx === 1 ? Math.round(12_000 + r() * 90_000) : Math.round(250 + r() * 2500);
-        const tier: CascadeTier = sIdx === 2 ? "hub" : sIdx === 0 ? "origin" : "catalyst";
-        const kolRole: KolRole = sIdx === 2 ? "kol" : sIdx === 1 && i < 2 ? "bridge" : sIdx === 0 && i === 0 ? "seed" : "participant";
-        const idx = mockNodes.length;
-        mockNodes.push({
-          id: `mock_${idx}`,
-          keyId: idx,
-          label: `${cfg.id}_${Math.floor(100 + r() * 899)}`,
-          avatarUrl: null,
-          verified: sIdx === 2 && fol > 1_000_000,
-          x,
-          y,
-          r: sIdx === 2 ? 15 : 11,
-          c: sIdx === 2 ? "#1a73e8" : sIdx === 0 ? "#fbbc04" : "#5f6368",
-          step: Math.round(cfg.sMin + (i / Math.max(1, cnt - 1)) * (cfg.sMax - cfg.sMin)),
-          platform: platNames[Math.floor(r() * platNames.length)],
-          tier,
-          kolRole,
-          segmentId: cfg.id,
-          segmentLabel: cfg.label,
-          sentiment: cfg.sent,
-          influenceScore: sIdx === 2 ? 78 : sIdx === 1 ? 52 : 28,
-          pagerank: Number((4 + r() * 8).toFixed(2)),
-          betweenness: sIdx === 1 ? 0.14 : 0,
-          followers: fol,
-          engagement: Math.round(40 + r() * 300),
-          degree: 2,
-          inDegree: sIdx === 0 ? 0 : 1,
-          outDegree: sIdx === 2 ? 0 : 1,
-          firstSeenAt: null,
-        });
-      }
-    });
-    const mockEdges: NetworkEdge[] = [];
-    for (let i = 0; i < 5; i++) {
-      mockEdges.push({
-        s: mockNodes[i],
-        tg: mockNodes[5 + i],
-        sIdx: i,
-        tIdx: 5 + i,
-        step: mockNodes[5 + i].step,
-        type: i % 2 === 0 ? "reply" : "mention",
-        isExplicit: true,
-        crossSegment: true,
-      });
-      mockEdges.push({
-        s: mockNodes[5 + i],
-        tg: mockNodes[11 + i],
-        sIdx: 5 + i,
-        tIdx: 11 + i,
-        step: mockNodes[11 + i].step,
-        type: "mention",
-        isExplicit: true,
-        crossSegment: true,
-      });
-    }
-    setNodes(mockNodes);
-    setEdges(mockEdges);
-    setSegments(
-      fallbackSegs.map((s) => ({
-        id: s.id,
-        label: s.label,
-        xCenter: s.x,
-        colWidth: 235,
-        firstSeenAt: null,
-        relativeTime: s.rel,
-        step: s.sMin,
-        nodeCount: 5,
-        kolCount: s.id === "media" ? 5 : 1,
-        totalFollowers: 0,
-        sentimentMix: { positive: 2, mixed: 2, negative: 0, neutral: 1 },
-        dominantSentiment: s.sent,
-        topKol: null,
-      }))
-    );
-    setSegmentFlows([
-      { fromId: "community", fromLabel: "Grassroots Community", toId: "creators", toLabel: "Creators & Analysts", explicitLinks: 5, step: 32 },
-      { fromId: "creators", fromLabel: "Creators & Analysts", toId: "media", toLabel: "Media & News", explicitLinks: 5, step: 70 },
-    ]);
+    // No silent synthetic fallback: reflect true empty network state when actors/links haven't formed yet
+    setNodes([]);
+    setEdges([]);
+    setSegments([]);
+    setSegmentFlows([]);
     setNetStep(100);
   }, [topic?.id, topic?.networkGraph, range]);
 
@@ -1052,8 +966,15 @@ export function TrendNetwork({
     if (activeVizSegmentIdx === 0) {
       return `Originating inside ${curSeg.label} (${curSeg.relativeTime}, ${curSeg.nodeCount} accounts, mostly ${domLabel.toLowerCase()} sentiment)${curSeg.topKol ? ` led by ${curSeg.topKol}` : ""}.`;
     }
-    const flow = segmentFlows[activeVizSegmentIdx - 1];
-    return `Propagated from ${firstSeg.label} into ${curSeg.label} (${curSeg.relativeTime}${flow?.explicitLinks ? ` · ${flow.explicitLinks} cross-segment links` : ""}) — ${domLabel.toLowerCase()} stance led by ${curSeg.topKol || "segment voices"}.`;
+    const flow =
+      segmentFlows.find((f) => f.toId === curSeg.id) ||
+      segmentFlows[activeVizSegmentIdx - 1];
+    const sourceLabel = flow?.fromLabel || firstSeg.label;
+    const sentimentTransition =
+      flow?.fromSentiment && flow?.toSentiment && flow.fromSentiment !== flow.toSentiment
+        ? ` · sentiment shift ${flow.fromSentiment} → ${flow.toSentiment}`
+        : "";
+    return `Propagated chronologically from ${sourceLabel} into ${curSeg.label} (${curSeg.relativeTime}${flow?.explicitLinks ? ` · ${flow.explicitLinks} directed links` : ""}${sentimentTransition}) — ${domLabel.toLowerCase()} stance led by ${curSeg.topKol || "segment voices"}.`;
   }, [segments, activeVizSegmentIdx, segmentFlows]);
 
   // Shared Hybrid Canvas: Native Google Sans HTML Headers & Node Discs + SVG Hairline/Dot Grid & Bezier Edges
@@ -1147,7 +1068,7 @@ export function TrendNetwork({
                     sIdx === 0
                       ? "text-[#b06000]"
                       : sIdx === graphSegments.length - 1
-                        ? "text-[#1a73e8]"
+                        ? "text-[#2F65D9]"
                         : "text-gray-700"
                   }`}
                 >
@@ -1193,15 +1114,15 @@ export function TrendNetwork({
                 <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#94a3b8" />
               </marker>
               <marker id={`${scope}-arrow-active`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">
-                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#1a73e8" />
+                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2F65D9" />
               </marker>
               <marker id={`${scope}-arrow-bridge`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#16a34a" />
               </marker>
               <radialGradient id={`${scope}-photon-blue`}>
-                <stop offset="0%" stopColor="#1a73e8" stopOpacity="0.85" />
-                <stop offset="55%" stopColor="#1a73e8" stopOpacity="0.25" />
-                <stop offset="100%" stopColor="#1a73e8" stopOpacity="0" />
+                <stop offset="0%" stopColor="#2F65D9" stopOpacity="0.85" />
+                <stop offset="55%" stopColor="#2F65D9" stopOpacity="0.25" />
+                <stop offset="100%" stopColor="#2F65D9" stopOpacity="0" />
               </radialGradient>
               <radialGradient id={`${scope}-photon-green`}>
                 <stop offset="0%" stopColor="#16a34a" stopOpacity="0.85" />
@@ -1243,7 +1164,7 @@ export function TrendNetwork({
               const isActivelyTraveling = drawFrac > 0.04 && drawFrac < 0.98;
               const strokeCol =
                 lens === "sentiment" && (isHighlighted || isActivelyTraveling)
-                  ? SENTIMENT_COLORS[e.s.sentiment]?.stroke || "#1a73e8"
+                  ? SENTIMENT_COLORS[e.s.sentiment]?.stroke || "#2F65D9"
                   : edgeColorForType(e.type, isHighlighted, e.crossSegment);
 
               const marker =
@@ -1389,7 +1310,7 @@ export function TrendNetwork({
                   onSelect(n.keyId);
                 }}
                 aria-label={`Inspect @${n.label}`}
-                className="group absolute rounded-full flex items-center justify-center cursor-pointer hover:scale-105 focus-visible:outline-2 focus-visible:outline-[#1a73e8] focus-visible:outline-offset-2"
+                className="group absolute rounded-full flex items-center justify-center cursor-pointer hover:scale-105 focus-visible:outline-2 focus-visible:outline-[#2F65D9] focus-visible:outline-offset-2"
                 style={{
                   left: `${(n.x / vbWidth) * 100}%`,
                   top: `${(n.y / vbHeight) * 100}%`,
@@ -1451,7 +1372,7 @@ export function TrendNetwork({
                 {showVerified && (
                   <span
                     title="Verified Hub"
-                    className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#1a73e8] ring-[1.5px] ring-white flex items-center justify-center pointer-events-none"
+                    className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#2F65D9] ring-[1.5px] ring-white flex items-center justify-center pointer-events-none"
                   >
                     <svg width="8" height="8" viewBox="0 0 12 12" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                       <polyline points="2.5 6.2 5 8.6 9.5 3.6" />
@@ -1483,7 +1404,7 @@ export function TrendNetwork({
           {hoveredEdgeObj && (
             <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 z-40 bg-white/95 backdrop-blur-xs border border-gray-200/90 shadow-sm rounded-full px-3 py-1 flex items-center gap-1.5 text-[11px] font-medium text-gray-700 whitespace-nowrap">
               <strong className="text-gray-900">@{hoveredEdgeObj.s.label}</strong>
-              <span className="text-[#1a73e8] font-semibold">→ {hoveredEdgeObj.type} →</span>
+              <span className="text-[#2F65D9] font-semibold">→ {hoveredEdgeObj.type} →</span>
               <strong className="text-gray-900">@{hoveredEdgeObj.tg.label}</strong>
               {hoveredEdgeObj.crossSegment && (
                 <span className="text-gray-400 border-l border-gray-200 pl-1.5">
@@ -1503,19 +1424,19 @@ export function TrendNetwork({
         <div className="max-w-xl">
           <div className="flex items-center gap-2.5">
             {sectionPrefix}
-            <h2 className="text-xl font-bold text-gray-900 tracking-tight">How it spread</h2>
+            <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">How it spread</h2>
           </div>
-          <p className="text-sm text-gray-600 leading-relaxed mt-1.5">
+          <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mt-1.5">
             Maps key interaction links, highlights Key Opinion Leaders, and traces how conversation and sentiment move across user segments.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center bg-gray-50 border border-gray-100 rounded-lg p-0.5 text-xs font-medium text-gray-600">
+          <div className="flex items-center bg-[#F4F6FA] border border-[#DCE2EC] rounded-lg p-0.5 text-xs font-medium text-gray-600 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]">
             <button
               type="button"
               onClick={() => setLens("segments")}
               className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                lens === "segments" ? "bg-white shadow-sm font-bold text-gray-900" : "hover:bg-gray-100"
+                lens === "segments" ? "bg-[#FFFFFF] shadow-xs font-bold text-gray-900" : "hover:bg-[#FFFFFF]/60"
               }`}
             >
               Segments
@@ -1524,7 +1445,7 @@ export function TrendNetwork({
               type="button"
               onClick={() => setLens("sentiment")}
               className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                lens === "sentiment" ? "bg-white shadow-sm font-bold text-gray-900" : "hover:bg-gray-100"
+                lens === "sentiment" ? "bg-[#FFFFFF] shadow-xs font-bold text-gray-900" : "hover:bg-[#FFFFFF]/60"
               }`}
             >
               Sentiment
@@ -1533,8 +1454,9 @@ export function TrendNetwork({
 
           <button
             type="button"
+            disabled={nodes.length === 0}
             onClick={openVisualizeMode}
-            className="text-xs font-semibold text-[#1a73e8] bg-blue-50/80 hover:bg-blue-100 border border-blue-100 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="text-xs font-semibold text-[#2F65D9] bg-[#EDF2FC] hover:bg-[#DCE7FB] disabled:opacity-45 disabled:pointer-events-none border border-[#C8D8F5] px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
@@ -1547,27 +1469,38 @@ export function TrendNetwork({
       {/* Quiet Single-Line Topology Summary */}
       <div className="flex items-center gap-3 text-xs text-gray-500 mb-3.5 h-5 overflow-hidden whitespace-nowrap">
         <span className="inline-flex items-center gap-1.5 shrink-0">
-          <span className="w-2 h-2 rounded-full bg-[#1a73e8]" />
+          <span className="w-2 h-2 rounded-full bg-[#2F65D9]" />
           Top KOL <strong className="font-semibold text-gray-900 tnum">{topKolNode ? `@${topKolNode.label} (${fmtCount(topKolNode.followers)})` : "Pending"}</strong>
         </span>
         {originSegment && peakSegment && (
           <>
-            <span className="text-gray-200 shrink-0">|</span>
+            <span className="text-[#D8DFEC] shrink-0">|</span>
             <span className="truncate min-w-0">
               Spread <strong className="font-semibold text-gray-900">{originSegment.label} → {peakSegment.label}</strong>
             </span>
           </>
         )}
-        <span className="text-gray-200 shrink-0">|</span>
+        <span className="text-[#D8DFEC] shrink-0">|</span>
         <span className="tnum shrink-0">
           <strong className="font-semibold text-gray-900">{relationshipSummaryText}</strong>
           {formattedLiftLabel && (
-            <> · <strong className="font-semibold text-[#1a73e8]">{formattedLiftLabel}</strong></>
+            <> · <strong className="font-semibold text-[#2F65D9]">{formattedLiftLabel}</strong></>
           )}
         </span>
       </div>
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200/80 relative overflow-hidden interactive-card trend-network-card">
+      <div className="trends-plate-3d rounded-2xl relative overflow-hidden interactive-card trend-network-card">
+        {nodes.length === 0 ? (
+          <div className="px-6 py-12 text-center bg-[#FAFBFD]">
+            <p className="text-[13px] font-bold text-[#0F172A]">
+              No explicit interaction links observed yet
+            </p>
+            <p className="text-[12px] text-[#5B6472] mt-1 max-w-md mx-auto leading-relaxed">
+              This trend currently lacks connected reply, quote, mention, or shared-thread links across authors—Aperture leaves this state blank instead of synthesizing mock accounts.
+            </p>
+          </div>
+        ) : (
+          <>
         {renderTopologyStage({
           mode: "inline",
           graphNodes: inlineBackbone.nodes,
@@ -1624,7 +1557,7 @@ export function TrendNetwork({
                 </div>
                 <div className="shrink-0 whitespace-nowrap flex items-center gap-2.5 text-[11px] text-gray-500 font-medium tnum">
                   <span><strong className="text-gray-900">{fmtCount(activeNode.followers)}</strong> fol.</span>
-                  <span>KOL <strong className="text-[#1a73e8]">{activeNode.influenceScore}</strong></span>
+                  <span>KOL <strong className="text-[#2F65D9]">{activeNode.influenceScore}</strong></span>
                   <span className="hidden sm:inline">PR <strong className="text-gray-900">{activeNode.pagerank.toFixed(1)}%</strong></span>
                   <span className="hidden md:inline">Links <strong className="text-gray-900">{activeNode.inDegree}→{activeNode.outDegree}</strong></span>
                 </div>
@@ -1648,10 +1581,10 @@ export function TrendNetwork({
               onClick={handlePlay}
               aria-label={isPlaying ? "Playing spread" : "Replay spread animation"}
               title="Replay spread"
-              className="w-7 h-7 rounded-full bg-white border border-gray-200/90 hover:border-gray-300 text-gray-600 hover:text-[#1a73e8] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-full bg-white border border-gray-200/90 hover:border-gray-300 text-gray-600 hover:text-[#2F65D9] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               {isPlaying ? (
-                <span className="w-2 h-2 rounded-full bg-[#1a73e8] animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-[#2F65D9] animate-pulse" />
               ) : (
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <polygon points="6 4 20 12 6 20 6 4" />
@@ -1676,7 +1609,7 @@ export function TrendNetwork({
             {lens === "segments" ? (
               <div className="flex items-center gap-3.5 shrink-0">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#1a73e8] inline-block" /> Key Opinion Leader
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#2F65D9] inline-block" /> Key Opinion Leader
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-white border-2 border-[#16a34a] inline-block" /> Bridge
@@ -1704,12 +1637,14 @@ export function TrendNetwork({
             <button
               type="button"
               onClick={openVisualizeMode}
-              className="text-[11px] font-medium text-[#1a73e8] hover:underline cursor-pointer truncate"
+              className="text-[11px] font-medium text-[#2F65D9] hover:underline cursor-pointer truncate"
             >
               Showing {inlineBackbone.nodes.length} key accounts · Full {nodes.length}-node map in Visualize →
             </button>
           </div>
         </div>
+          </>
+        )}
       </div>
 
       {/* Aperture-Native Visualize Mode Dialog */}
@@ -1726,8 +1661,8 @@ export function TrendNetwork({
           <div className="flex flex-wrap items-start justify-between gap-4 px-5 sm:px-7 py-4 border-b border-gray-100 bg-white">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-blue-50/90 border border-blue-100 text-[#1a73e8] text-[10.5px] font-bold uppercase tracking-wider">
-                  <span className={`w-1.5 h-1.5 rounded-full bg-[#1a73e8] ${isVizPlaying ? "animate-pulse" : ""}`} />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-blue-50/90 border border-blue-100 text-[#2F65D9] text-[10.5px] font-bold uppercase tracking-wider">
+                  <span className={`w-1.5 h-1.5 rounded-full bg-[#2F65D9] ${isVizPlaying ? "animate-pulse" : ""}`} />
                   Visualize Mode
                 </span>
                 <span className="text-[11px] font-medium text-gray-500 bg-gray-50 border border-gray-200/70 px-2.5 py-0.5 rounded-full tnum">
@@ -1776,7 +1711,7 @@ export function TrendNetwork({
                     setIsVizPlaying((p) => !p);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#1a73e8] hover:bg-blue-700 text-white transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#2F65D9] hover:bg-blue-700 text-white transition-colors cursor-pointer"
               >
                 {isVizPlaying ? (
                   <>
@@ -1855,7 +1790,7 @@ export function TrendNetwork({
                     }}
                     className={`pb-2 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
                       active
-                        ? "border-[#1a73e8] text-gray-900"
+                        ? "border-[#2F65D9] text-gray-900"
                         : reached
                           ? "border-transparent text-gray-600 hover:text-gray-900"
                           : "border-transparent text-gray-400 hover:text-gray-700"
@@ -1868,7 +1803,7 @@ export function TrendNetwork({
             </div>
             <div className="pb-2 text-[11px] font-medium text-gray-500 tnum">
               <strong className="text-gray-900">{activatedNodesSorted.length}</strong> / {nodes.length} accounts ·{" "}
-              <strong className="text-[#1a73e8]">{Math.round(vizProgress)}%</strong> complete
+              <strong className="text-[#2F65D9]">{Math.round(vizProgress)}%</strong> complete
             </div>
           </div>
 
@@ -1920,7 +1855,7 @@ export function TrendNetwork({
                       </span>
                     </div>
                     <div className="shrink-0 whitespace-nowrap text-[11px] font-medium text-gray-500 tnum flex items-center gap-2.5">
-                      <span>KOL <strong className="text-[#1a73e8]">{latestActiveNode.influenceScore}</strong></span>
+                      <span>KOL <strong className="text-[#2F65D9]">{latestActiveNode.influenceScore}</strong></span>
                       <span>PR <strong className="text-gray-900">{latestActiveNode.pagerank.toFixed(1)}%</strong></span>
                       <span><strong className="text-gray-900">{fmtCount(latestActiveNode.followers)}</strong> fol.</span>
                     </div>

@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
     const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(200, parsedLimit) : undefined;
 
     const cacheHeaders = {
-      "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=120",
+      "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600",
     };
 
     if (keysOnly) {

@@ -9,7 +9,7 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
-    const range = request.nextUrl.searchParams.get("range") || "30D";
+    const range = request.nextUrl.searchParams.get("range") || "1H";
     const region = request.nextUrl.searchParams.get("region") || "All India";
 
     const trend = await getLiveTrendDetail(id, range, region);
@@ -27,7 +27,7 @@ export async function GET(
       },
       {
         headers: {
-          "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=120",
+          "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600",
         },
       }
     );
