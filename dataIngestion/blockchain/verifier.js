@@ -17,6 +17,10 @@ require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
 
 const { Client } = require("pg");
 const { getAnchorer } = require("./anchorer");
+const {
+  findLatestSnapshotAnchor,
+  loadSnapshotVerificationContext,
+} = require("./snapshotContext");
 
 class TrendIntegrityVerifier {
   constructor(opts = {}) {
@@ -48,19 +52,10 @@ class TrendIntegrityVerifier {
 
     const client = await this._getDbClient();
     try {
-      const isNumeric =
-        !isNaN(Number(identifier)) && String(identifier).trim() !== "";
+      // 1. Fetch blockchain anchor record (supports UUID snapshot_id, numeric snapshot_id, or trend label)
+      const anchor = await findLatestSnapshotAnchor(client, identifier);
 
-      // 1. Fetch blockchain anchor record
-      const anchorQuery = isNumeric
-        ? `SELECT * FROM blockchain_anchors WHERE snapshot_id = $1 ORDER BY created_at DESC LIMIT 1`
-        : `SELECT * FROM blockchain_anchors WHERE trend_label = $1 ORDER BY created_at DESC LIMIT 1`;
-
-      const anchorRes = await client.query(anchorQuery, [
-        isNumeric ? Number(identifier) : String(identifier),
-      ]);
-
-      if (anchorRes.rows.length === 0) {
+      if (!anchor) {
         return {
           verified: false,
           status: "NOT_ANCHORED",
@@ -69,59 +64,30 @@ class TrendIntegrityVerifier {
         };
       }
 
-      const anchor = anchorRes.rows[0];
-
-      // 2. Fetch current analytics record from canonical snapshot tables
-      const analyticsRes = await client.query(
-        `
-        SELECT
-          ts.id,
-          ts.captured_at,
-          t.canonical_label AS trend_label,
-          jsonb_build_object(
-            'trend', ts.analytics,
-            'sentiment', tss.data,
-            'network', tns.data
-          ) AS analytics
-        FROM trend_snapshots ts
-        JOIN trends t ON t.id = ts.trend_id
-        LEFT JOIN trend_sentiment_snapshots tss ON tss.snapshot_id = ts.id
-        LEFT JOIN trend_network_snapshots tns ON tns.snapshot_id = ts.id
-        WHERE ts.id::text = $1 OR LOWER(t.canonical_label) = LOWER($2)
-        ORDER BY ts.captured_at DESC
-        LIMIT 1
-        `,
-        [String(anchor.snapshot_id ?? identifier), String(anchor.trend_label || identifier)],
-      );
-
-      // If snapshot tables have no matching row, fall back to snapshot payload stored in anchor
-      const dbRow = analyticsRes.rows[0];
-
-      let analyticsObj = dbRow?.analytics || {};
-      let trendObj = { canonical_label: anchor.trend_label };
-      let snapshotObj = { id: anchor.snapshot_id || dbRow?.id || 0 };
-      let collectionObj = { observed_at: anchor.captured_at || new Date() };
-
-      // 3. Ensure anchorer instance is available
+      // 2. Ensure anchorer instance is available
       if (!this._anchorer) {
         this._anchorer = getAnchorer();
       }
+      if (!this._anchorer) {
+        throw new Error(
+          "Blockchain verification is disabled (set BLOCKCHAIN_ENABLED=true and RPC/contract env vars in dataIngestion/.env).",
+        );
+      }
 
-      const configHash =
-        process.env.CURRENT_CONFIG_HASH ||
-        "0x54642dde57e228615bf92a2353519264de307402e23dfb07fe0f082837e9dcfa";
+      // 3. Reconstruct snapshot payload from canonical snapshot tables
+      const ctx = await loadSnapshotVerificationContext(client, anchor);
 
       // 4. Run cryptographic verification
       const result = await this._anchorer.verifyIntegrity(
-        snapshotObj,
-        trendObj,
-        analyticsObj,
-        collectionObj,
-        configHash,
+        ctx.snapshotObj,
+        ctx.trendObj,
+        ctx.analyticsObj,
+        ctx.collectionObj,
+        ctx.configHash,
         {
-          merkleProof: anchor.merkle_proof,
-          merkleRoot:  anchor.merkle_root,
-          fieldProofs: anchor.field_proofs,
+          merkleProof: ctx.merkleProof,
+          merkleRoot:  ctx.merkleRoot,
+          fieldProofs: ctx.fieldProofs,
         },
       );
 

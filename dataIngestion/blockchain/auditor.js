@@ -23,6 +23,7 @@ require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
 
 const { Client } = require("pg");
 const { getAnchorer } = require("./anchorer");
+const { loadSnapshotVerificationContext } = require("./snapshotContext");
 
 const DEFAULT_AUDIT_INTERVAL_SEC = parseInt(
   process.env.AUDIT_INTERVAL_SEC || "60",
@@ -59,12 +60,25 @@ class CronAuditor {
     let totalTampered = 0;
 
     try {
-      // Fetch recent records from blockchain_anchors
+      if (!this._anchorer) {
+        this._anchorer = getAnchorer();
+      }
+      if (!this._anchorer) {
+        throw new Error(
+          "[Auditor] Blockchain anchorer unavailable (ensure BLOCKCHAIN_ENABLED=true and RPC/contract env vars are set).",
+        );
+      }
+
+      // Fetch recent snapshot anchor records from blockchain_anchors
       const anchorsRes = await client.query(
         `
-        SELECT id, snapshot_id, trend_label, merkle_root, merkle_proof, snapshot_root, field_proofs, tx_hash, block_number, captured_at
+        SELECT id, snapshot_id, trend_label, merkle_root, merkle_proof, snapshot_root, field_proofs, tx_hash, block_number, captured_at, created_at
         FROM blockchain_anchors
         WHERE merkle_root IS NOT NULL
+          AND (
+            anchor_type IN ('snapshot_anchored', 'snapshot')
+            OR snapshot_root IS NOT NULL
+          )
         ORDER BY created_at DESC
         LIMIT $1;
       `,
@@ -79,49 +93,19 @@ class CronAuditor {
       for (const anchor of anchorsRes.rows) {
         totalChecked++;
 
-        // Fetch corresponding active database record from canonical snapshot tables
-        const analyticsRes = await client.query(
-          `
-          SELECT
-            ts.id,
-            ts.captured_at,
-            t.canonical_label AS trend_label,
-            jsonb_build_object(
-              'trend', ts.analytics,
-              'sentiment', tss.data,
-              'network', tns.data
-            ) AS analytics
-          FROM trend_snapshots ts
-          JOIN trends t ON t.id = ts.trend_id
-          LEFT JOIN trend_sentiment_snapshots tss ON tss.snapshot_id = ts.id
-          LEFT JOIN trend_network_snapshots tns ON tns.snapshot_id = ts.id
-          WHERE LOWER(t.canonical_label) = LOWER($1) OR ts.id::text = $2
-          ORDER BY ts.captured_at DESC
-          LIMIT 1
-          `,
-          [anchor.trend_label || "", String(anchor.snapshot_id ?? "")],
-        );
-
-        const dbRow = analyticsRes.rows[0];
-        const analyticsObj = dbRow?.analytics || {};
-        const snapshotObj = { id: anchor.snapshot_id || dbRow?.id || 0 };
-        const trendObj = { canonical_label: anchor.trend_label };
-        const collectionObj = { observed_at: anchor.captured_at || new Date() };
-        const configHash =
-          process.env.CURRENT_CONFIG_HASH ||
-          "0x54642dde57e228615bf92a2353519264de307402e23dfb07fe0f082837e9dcfa";
+        const ctx = await loadSnapshotVerificationContext(client, anchor);
 
         // Cryptographically recompute and verify directly against Polygon
         const result = await this._anchorer.verifyIntegrity(
-          snapshotObj,
-          trendObj,
-          analyticsObj,
-          collectionObj,
-          configHash,
+          ctx.snapshotObj,
+          ctx.trendObj,
+          ctx.analyticsObj,
+          ctx.collectionObj,
+          ctx.configHash,
           {
-            merkleProof: anchor.merkle_proof,
-            merkleRoot:  anchor.merkle_root,
-            fieldProofs: anchor.field_proofs,
+            merkleProof: ctx.merkleProof,
+            merkleRoot:  ctx.merkleRoot,
+            fieldProofs: ctx.fieldProofs,
           },
         );
 
@@ -151,30 +135,50 @@ class CronAuditor {
             }
           }
 
-          // Persist alert to PostgreSQL integrity_alerts table
-          await client.query(
+          // Persist alert to PostgreSQL integrity_alerts table (deduplicate active alerts for same root mismatch)
+          const existingAlert = await client.query(
             `
-            INSERT INTO integrity_alerts
-              (snapshot_id, trend_label, alert_type, severity, tampered_fields, intact_fields, on_chain_root, computed_root, details)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-          `,
+            SELECT id FROM integrity_alerts
+            WHERE resolved = false
+              AND snapshot_id IS NOT DISTINCT FROM $1
+              AND on_chain_root IS NOT DISTINCT FROM $2
+              AND computed_root IS NOT DISTINCT FROM $3
+            LIMIT 1
+            `,
             [
-              anchor.snapshot_id,
-              anchor.trend_label,
-              "TAMPER_DETECTED",
-              "CRITICAL",
-              JSON.stringify(result.tamperedFields || []),
-              JSON.stringify(result.intactFields || []),
+              anchor.snapshot_id != null ? String(anchor.snapshot_id) : null,
               anchor.merkle_root,
               result.batchRoot || null,
-              JSON.stringify({
-                method: result.method,
-                detectedAt: new Date().toISOString(),
-                txHash: anchor.tx_hash,
-              }),
             ],
           );
-          console.error(`   ✓ Alert logged into 'integrity_alerts' table for dashboard review.\n`);
+
+          if (existingAlert.rows.length === 0) {
+            await client.query(
+              `
+              INSERT INTO integrity_alerts
+                (snapshot_id, trend_label, alert_type, severity, tampered_fields, intact_fields, on_chain_root, computed_root, details)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            `,
+              [
+                anchor.snapshot_id != null ? String(anchor.snapshot_id) : null,
+                anchor.trend_label,
+                "TAMPER_DETECTED",
+                "CRITICAL",
+                JSON.stringify(result.tamperedFields || []),
+                JSON.stringify(result.intactFields || []),
+                anchor.merkle_root,
+                result.batchRoot || null,
+                JSON.stringify({
+                  method: result.method,
+                  detectedAt: new Date().toISOString(),
+                  txHash: anchor.tx_hash,
+                }),
+              ],
+            );
+            console.error(`   ✓ Alert logged into 'integrity_alerts' table for dashboard review.\n`);
+          } else {
+            console.error(`   ℹ️ Active alert #${existingAlert.rows[0].id} already logged for this mismatch.\n`);
+          }
         }
       }
 
