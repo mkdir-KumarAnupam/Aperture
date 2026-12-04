@@ -322,6 +322,20 @@ function getPlatformCounts(events) {
   }, {});
 }
 
+function resolvePrimaryPlatform(canonical) {
+  if (canonical?.platform) {
+    return canonical.platform;
+  }
+  const counts = getPlatformCounts(canonical?.events ?? []);
+  const entries = Object.entries(counts).filter(([k]) => Boolean(k));
+  if (entries.length > 0) {
+    entries.sort((a, b) => b[1] - a[1]);
+    return entries[0][0];
+  }
+  const platformKeys = Object.keys(canonical?.platforms ?? {});
+  return platformKeys[0] ?? "unknown";
+}
+
 // ============================================================================
 // SAFE NUMERIC HELPERS
 // ============================================================================
@@ -4589,14 +4603,15 @@ function createDatabaseWorker() {
         {
           const anchorer = getAnchorer();
           if (anchorer && analytics.network?.suspectedCIB && analytics.network?.behaviorPattern) {
+            const primaryPlatform = resolvePrimaryPlatform(canonical);
             anchorer
               .reportCIB(
                 analytics.network.behaviorPattern,
                 trend.canonical_label,
-                canonical.platform ?? "unknown",
+                primaryPlatform,
               )
               .then((behaviorHash) => {
-                log("Blockchain", `CIB reported | hash=${behaviorHash} | trend=${trend.canonical_label}`);
+                log("Blockchain", `CIB reported | hash=${behaviorHash} | trend=${trend.canonical_label} | platform=${primaryPlatform}`);
               })
               .catch((err) => {
                 error("Blockchain", `CIB report failed (non-fatal): ${err.message}`);

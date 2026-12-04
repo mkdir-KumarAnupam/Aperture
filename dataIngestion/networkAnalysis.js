@@ -428,7 +428,7 @@ function analyzeNetwork(canonical) {
     // suspectedCIB: true when the cluster shows coordinated inauthentic signals.
     // behaviorPattern: statistical fingerprint of the pattern — no user data.
     suspectedCIB:    _detectCIB(summary, topInfluencers, events),
-    behaviorPattern: _extractBehaviorPattern(summary, events),
+    behaviorPattern: _extractBehaviorPattern(summary, topInfluencers, events),
     // ─────────────────────────────────────────────────────────────────────────
   };
 }
@@ -438,30 +438,65 @@ function analyzeNetwork(canonical) {
 // CIB DETECTION HELPERS (used by blockchain layer only)
 // ===========================================================================
 
+function _extractEventTimestampsMs(events) {
+  return (events || [])
+    .map((e) =>
+      new Date(
+        e?.time?.publishedAt ??
+          e?.time?.observedAt ??
+          e?.publishedAt ??
+          e?.observedAt ??
+          0,
+      ).getTime(),
+    )
+    .filter((t) => Number.isFinite(t) && t > 0)
+    .sort((a, b) => a - b);
+}
+
+function _getInfluencerBetweenness(influencer) {
+  return Number(
+    influencer?.centrality?.betweennessCentrality ??
+      influencer?.betweennessCentrality ??
+      influencer?.betweenness ??
+      0,
+  );
+}
+
+function _computeAvgBetweenness(topInfluencers) {
+  if (!Array.isArray(topInfluencers) || topInfluencers.length === 0) {
+    return 0;
+  }
+  const sum = topInfluencers.reduce(
+    (s, i) => s + _getInfluencerBetweenness(i),
+    0,
+  );
+  return sum / topInfluencers.length;
+}
+
+function _computeMaxBetweenness(topInfluencers) {
+  if (!Array.isArray(topInfluencers) || topInfluencers.length === 0) {
+    return 0;
+  }
+  return Math.max(0, ...topInfluencers.map(_getInfluencerBetweenness));
+}
+
 /**
  * Detect coordinated inauthentic behaviour based on network topology signals.
- * Returns true when the cluster is unusually dense AND highly centralised —
- * the hallmark of a coordinated bot network.
+ * Flags clusters that combine tight automated posting cadence with either
+ * extreme cluster density (bot echo chamber) or extreme hub centralization
+ * (hub-and-spoke amplifier network).
  *
- * @param {object}   summary       — Network summary from computeNetworkSummary()
+ * @param {object}   summary        — Network summary from buildGraphSummary()
  * @param {object[]} topInfluencers — Top influencer list
  * @param {object[]} events         — Raw canonical events
  * @returns {boolean}
  */
 function _detectCIB(summary, topInfluencers, events) {
   const density = Number(summary?.density ?? 0);
-
-  const avgBetweenness =
-    topInfluencers.length > 0
-      ? topInfluencers.reduce((s, i) => s + Number(i.betweenness ?? 0), 0) /
-        topInfluencers.length
-      : 0;
+  const maxBetweenness = _computeMaxBetweenness(topInfluencers);
 
   // Timing coordination: compute inter-post delay std deviation
-  const timestamps = events
-    .map((e) => new Date(e.publishedAt ?? e.observedAt ?? 0).getTime())
-    .filter((t) => t > 0)
-    .sort((a, b) => a - b);
+  const timestamps = _extractEventTimestampsMs(events);
 
   let timingCoordination = false;
   if (timestamps.length >= 3) {
@@ -474,23 +509,20 @@ function _detectCIB(summary, topInfluencers, events) {
     timingCoordination = stddev < 500 && mean < 2000;
   }
 
-  // All three signals must fire to flag as suspected CIB
-  return density > 0.75 && avgBetweenness > 0.65 && timingCoordination;
+  return timingCoordination && (density > 0.75 || maxBetweenness > 0.65);
 }
 
 /**
  * Extract a behavioral fingerprint of the cluster.
  * Contains ONLY statistical patterns — no user identifiers, handles, or IDs.
  *
- * @param {object}   summary — Network summary
- * @param {object[]} events  — Raw canonical events
+ * @param {object}   summary        — Network summary
+ * @param {object[]} topInfluencers — Top influencer list
+ * @param {object[]} events         — Raw canonical events
  * @returns {object}
  */
-function _extractBehaviorPattern(summary, events) {
-  const timestamps = events
-    .map((e) => new Date(e.publishedAt ?? e.observedAt ?? 0).getTime())
-    .filter((t) => t > 0)
-    .sort((a, b) => a - b);
+function _extractBehaviorPattern(summary, topInfluencers, events) {
+  const timestamps = _extractEventTimestampsMs(events);
 
   let medianDelay = 0;
   let stddev      = 0;
@@ -507,21 +539,33 @@ function _extractBehaviorPattern(summary, events) {
 
   // Hashtag overlap: ratio of events sharing the most common hashtag
   const hashtagCounts = {};
-  for (const event of events) {
-    for (const tag of (event.hashtags ?? [])) {
-      hashtagCounts[tag] = (hashtagCounts[tag] ?? 0) + 1;
+  for (const event of (events || [])) {
+    const rawTags = event?.content?.hashtags ?? event?.hashtags ?? [];
+    const seenInEvent = new Set();
+    for (const tag of rawTags) {
+      const norm = normalizeHashtag(tag) || String(tag || "").trim().toLowerCase();
+      if (norm && !seenInEvent.has(norm)) {
+        seenInEvent.add(norm);
+        hashtagCounts[norm] = (hashtagCounts[norm] ?? 0) + 1;
+      }
     }
   }
   const maxHashtagCount  = Math.max(0, ...Object.values(hashtagCounts));
+  const eventCount       = Array.isArray(events) ? events.length : 0;
   const hashtagOverlap   =
-    events.length > 0 ? maxHashtagCount / events.length : 0;
+    eventCount > 0 ? maxHashtagCount / eventCount : 0;
+
+  const avgBetweenness =
+    summary?.avgBetweenness !== undefined && summary?.avgBetweenness !== null
+      ? Number(summary.avgBetweenness)
+      : round(_computeAvgBetweenness(topInfluencers), 6);
 
   return {
     median_inter_post_delay_ms: Math.round(medianDelay),
     inter_post_delay_stddev:    Math.round(stddev),
-    cluster_size:               Number(summary?.nodes ?? events.length),
+    cluster_size:               Number(summary?.nodes ?? eventCount),
     cluster_density:            Number(summary?.density ?? 0),
-    avg_betweenness:            Number(summary?.avgBetweenness ?? 0),
+    avg_betweenness:            avgBetweenness,
     top_hashtag_overlap_ratio:  Math.round(hashtagOverlap * 1000) / 1000,
   };
 }
@@ -3516,6 +3560,18 @@ function buildGraphSummary(
       possibleEdges
       : 0;
 
+  const avgBetweenness =
+    realNodes.length > 0
+      ? realNodes.reduce(
+          (sum, node) =>
+            sum +
+            toNonNegativeNumber(
+              node.centrality?.betweennessCentrality
+            ),
+          0
+        ) / realNodes.length
+      : 0;
+
   return {
     nodes:
       nodeCount,
@@ -3535,6 +3591,12 @@ function buildGraphSummary(
     density:
       round(
         density,
+        6
+      ),
+
+    avgBetweenness:
+      round(
+        avgBetweenness,
         6
       ),
 
