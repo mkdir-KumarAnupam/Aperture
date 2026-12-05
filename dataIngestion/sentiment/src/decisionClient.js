@@ -18,10 +18,12 @@ import { TypeSafeClient, choice as jevChoice, noul as jevNoul } from '@typesafe-
 
 const DECISION_MODE = String(process.env.DECISION_MODE || 'hybrid').toLowerCase();
 const GEMINI_DECISION_MODEL = process.env.GEMINI_DECISION_MODEL || 'gemini-decision-1';
-const DECISION_TIMEOUT_MS = parseInt(process.env.DECISION_TIMEOUT_MS || process.env.JEV_TIMEOUT_MS || '30000', 10);
+const DECISION_TIMEOUT_MS = parseInt(process.env.DECISION_TIMEOUT_MS || process.env.JEV_TIMEOUT_MS || '15000', 10);
 const DECISION_COOLING_S = parseInt(process.env.DECISION_COOLING_S || process.env.LLM_DEFAULT_COOLING_S || '60', 10);
+const DECISION_TRANSIENT_COOLING_S = parseInt(process.env.DECISION_TRANSIENT_COOLING_S || '20', 10);
 
 const clientCache = new Map();
+let decisionRrCursor = 0;
 
 export function getGeminiDecisionKeys() {
   const raw =
@@ -109,9 +111,18 @@ async function recordDecisionTelemetry(cacheRedis, { provider, ok = true, is429 
   }
 }
 
+function parseRetryDelaySeconds(err, fallbackSeconds) {
+  const msg = String(err?.message || '');
+  const match = msg.match(/retry(?:\s+in|Delay)?["':\s]+(\d+(?:\.\d+)?)s/i);
+  if (match) {
+    return Math.min(300, Math.max(15, Math.ceil(Number(match[1])) + 2));
+  }
+  return fallbackSeconds;
+}
+
 /**
- * Executes a calibrated decision call against `gemini-decision-1` with Redis
- * multi-key rotation on HTTP 429 / quota exhaustion.
+ * Executes a calibrated decision call against `gemini-decision-1` using round-robin
+ * multi-key rotation, Redis cooldowns on 429/timeout/5xx, and fast JEV failover.
  */
 export async function callGeminiDecision({ input, questions, cacheRedis, timeoutMs = DECISION_TIMEOUT_MS }) {
   const keys = getGeminiDecisionKeys();
@@ -119,8 +130,13 @@ export async function callGeminiDecision({ input, questions, cacheRedis, timeout
     throw new Error('no_gemini_decision_keys');
   }
 
+  const startOffset = decisionRrCursor++ % keys.length;
   let lastError = null;
-  for (let idx = 0; idx < keys.length; idx++) {
+  let transientFailures = 0;
+  const maxTransientAttempts = Math.min(2, keys.length);
+
+  for (let step = 0; step < keys.length; step++) {
+    const idx = (startOffset + step) % keys.length;
     const coolingKey = `cooling:decision:${idx}`;
     try {
       if (cacheRedis && typeof cacheRedis.get === 'function') {
@@ -168,7 +184,9 @@ export async function callGeminiDecision({ input, questions, cacheRedis, timeout
       lastError = err;
       const status = err?.status || err?.code;
       const msg = String(err?.message || '').toLowerCase();
-      if (status === 429 || status === 'RESOURCE_EXHAUSTED' || msg.includes('429') || msg.includes('quota')) {
+      const is429 = status === 429 || status === 'RESOURCE_EXHAUSTED' || msg.includes('429') || msg.includes('quota');
+      if (is429) {
+        const cooldownS = parseRetryDelaySeconds(err, DECISION_COOLING_S);
         void recordDecisionTelemetry(cacheRedis, {
           provider: 'gemini-decision-1',
           ok: false,
@@ -178,21 +196,34 @@ export async function callGeminiDecision({ input, questions, cacheRedis, timeout
         });
         try {
           if (cacheRedis && typeof cacheRedis.set === 'function') {
-            await cacheRedis.set(coolingKey, '1', 'EX', DECISION_COOLING_S);
+            await cacheRedis.set(coolingKey, '1', 'EX', cooldownS);
           }
         } catch {
           // non-fatal
         }
         continue;
       }
-      // For transient 5xx, try next key if available; otherwise surface failure for JEV failover
-      if (Number(status) >= 500 || err?.name === 'AbortError') {
+
+      const isTimeout = err?.name === 'AbortError' || msg.includes('gemini_decision_timeout') || msg.includes('timeout') || msg.includes('aborted');
+      const isServerErr = Number(status) >= 500 || isTimeout;
+      if (isServerErr) {
+        transientFailures += 1;
         void recordDecisionTelemetry(cacheRedis, {
           provider: 'gemini-decision-1',
           ok: false,
           keyCount: keys.length,
           errorMsg: err?.message || `HTTP ${status || 'timeout'}`,
         });
+        try {
+          if (cacheRedis && typeof cacheRedis.set === 'function') {
+            await cacheRedis.set(coolingKey, '1', 'EX', DECISION_TRANSIENT_COOLING_S);
+          }
+        } catch {
+          // non-fatal
+        }
+        if (transientFailures >= maxTransientAttempts) {
+          break;
+        }
         continue;
       }
       throw err;

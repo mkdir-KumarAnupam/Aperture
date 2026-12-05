@@ -762,7 +762,7 @@ export default function Home() {
             </div>
             <p className="text-[14px] text-[#5B6472] leading-relaxed">
               {infoModal === "methodology"
-                ? "Aperture monitors public posts matching tracked India trends across X, Reddit, and Telegram. Summaries, emotion breakdowns, and demographic signals are inferred from sampled posts and do not represent all of India."
+                ? "Aperture monitors public posts matching tracked India trends across X, Reddit, Telegram, and YouTube. Summaries, emotion breakdowns, and demographic signals are inferred from sampled posts and do not represent all of India."
                 : "Aperture helps analysts go straight from a rising topic or keyword to the underlying public posts, sentiment velocity, and cross-platform narratives in one report."}
             </p>
             <div className="mt-5 flex justify-end">

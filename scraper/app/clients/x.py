@@ -14,13 +14,16 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import random
 import time
+from types import SimpleNamespace
 from urllib.parse import urlparse
 import re
 
 from fastapi import HTTPException
+import httpx
 from twikit import Client
 import twikit.client.gql as twikit_gql
 from twikit.errors import (
+    AccountLocked as TwikitAccountLocked,
     AccountSuspended as TwikitAccountSuspended,
     Forbidden as TwikitForbidden,
     NotFound as TwikitNotFound,
@@ -33,9 +36,12 @@ twikit_gql.Endpoint.SEARCH_TIMELINE = "https://x.com/i/api/graphql/vLHjqbDv7TPFM
 _last_gql_refresh_at: float = 0.0
 
 from app.config import (
+    TWITTERAPI_IO_BASE_URL,
+    TWITTERAPI_IO_KEYS,
     X_ACCOUNTS_POOL,
     X_AUTH_TOKEN,
     X_CT0,
+    X_PROVIDER,
     X_SEARCH_MIN_INTERVAL,
     logger,
 )
@@ -65,6 +71,51 @@ class XAccountSlot:
 
 _x_slots: list[XAccountSlot] | None = None
 _x_slot_cursor: int = 0
+
+
+_TWITTERAPI_IO_MIN_INTERVAL_S = 5.5
+
+
+@dataclass
+class TwitterApiIoSlot:
+    label: str
+    api_key: str
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    last_request_at: float = 0.0
+    cooldown_until: float = 0.0
+    cooldown_reason: str = ""
+    exhausted: bool = False
+    requests_ok: int = 0
+    requests_err: int = 0
+
+
+_twitterapi_slots: list[TwitterApiIoSlot] | None = None
+_twitterapi_cursor: int = 0
+
+
+def _ensure_twitterapi_slots() -> list[TwitterApiIoSlot]:
+    global _twitterapi_slots
+    if _twitterapi_slots is not None:
+        return _twitterapi_slots
+    _twitterapi_slots = [
+        TwitterApiIoSlot(label=f"key-{idx + 1}", api_key=key)
+        for idx, key in enumerate(TWITTERAPI_IO_KEYS)
+    ]
+    if _twitterapi_slots:
+        logger.info(
+            "twitterapi_io_pool_initialized",
+            extra={"keys": len(_twitterapi_slots)},
+        )
+    return _twitterapi_slots
+
+
+def _resolve_x_backend() -> str:
+    """Resolve active X tweets/author backend ('twitterapi_io' or 'twikit')."""
+    if X_PROVIDER == "twitterapi_io":
+        return "twitterapi_io"
+    if X_PROVIDER == "twikit":
+        return "twikit"
+    return "twitterapi_io" if _ensure_twitterapi_slots() else "twikit"
 
 
 def _ensure_x_slots() -> list[XAccountSlot]:
@@ -145,10 +196,34 @@ def _get_slot_client(slot: XAccountSlot) -> Client:
     client.client_transaction.init = _safe_tx_init
     client.client_transaction.generate_transaction_id = _safe_tx_gen
 
+    def _dedupe_cookie_jar():
+        jar = getattr(client.http.cookies, "jar", None)
+        if jar is None:
+            return
+        by_name: dict[str, object] = {}
+        for c in list(jar):
+            if c.name not in by_name or "x.com" in (getattr(c, "domain", "") or ""):
+                by_name[c.name] = c
+        if len(by_name) < len(list(jar)):
+            jar.clear()
+            for c in by_name.values():
+                jar.set_cookie(c)
+
+    def _safe_get_cookies() -> dict:
+        _dedupe_cookie_jar()
+        jar = getattr(client.http.cookies, "jar", None)
+        if jar is None:
+            return {}
+        return {c.name: c.value for c in list(jar)}
+
+    client.get_cookies = _safe_get_cookies
+
     orig_request = client.http.request
 
     async def _request_with_error_capture(*args, **kwargs):
+        _dedupe_cookie_jar()
         resp = await orig_request(*args, **kwargs)
+        _dedupe_cookie_jar()
         try:
             ctype = resp.headers.get("content-type", "")
             if "json" in ctype and b'"errors"' in resp.content:
@@ -204,13 +279,47 @@ def get_x_pool_status() -> dict:
             "hasProxy": bool(slot.proxy),
             "reason": slot.cooldown_reason or None,
         })
+    api_slots = _ensure_twitterapi_slots()
+    api_healthy = 0
+    api_cooling = 0
+    api_exhausted = 0
+    api_slot_summaries = []
+    for api_slot in api_slots:
+        rem = max(0, round(api_slot.cooldown_until - now))
+        if api_slot.exhausted and rem > 0:
+            astate = "exhausted"
+            api_exhausted += 1
+        elif rem > 0:
+            astate = "cooling"
+            api_cooling += 1
+        else:
+            api_slot.exhausted = False
+            astate = "healthy"
+            api_healthy += 1
+        api_slot_summaries.append({
+            "label": api_slot.label,
+            "state": astate,
+            "ok": api_slot.requests_ok,
+            "err": api_slot.requests_err,
+            "cooldownSec": rem,
+            "reason": api_slot.cooldown_reason or None,
+        })
+
     return {
+        "providerMode": X_PROVIDER,
+        "activeProvider": _resolve_x_backend(),
         "total": len(slots),
         "healthy": healthy,
         "cooling": cooling,
         "suspended": suspended,
         "minIntervalSec": X_SEARCH_MIN_INTERVAL,
         "slots": slot_summaries,
+        "twitterApiConfigured": len(api_slots) > 0,
+        "twitterApiTotal": len(api_slots),
+        "twitterApiHealthy": api_healthy,
+        "twitterApiCooling": api_cooling,
+        "twitterApiExhausted": api_exhausted,
+        "apiSlots": api_slot_summaries,
     }
 
 
@@ -272,10 +381,11 @@ async def _run_with_x_rotation(operation: str, call_fn, *, enforce_spacing: bool
                 slot.cooldown_reason = ""
                 slot.suspended = False
                 return result
-        except TwikitAccountSuspended as exc:
-            reason = f"[{slot.label}] account suspended ({exc})"
+        except (TwikitAccountSuspended, TwikitAccountLocked) as exc:
+            is_locked = isinstance(exc, TwikitAccountLocked)
+            reason = f"[{slot.label}] account {'locked' if is_locked else 'suspended'} ({exc})"
             _mark_slot_cooldown(slot, 1800.0, reason, suspended=True)
-            logger.warning("x_slot_suspended", extra={"slot": slot.label, "op": operation, "reason": reason})
+            logger.warning("x_slot_suspended", extra={"slot": slot.label, "op": operation, "locked": is_locked, "reason": reason})
             last_exc = exc
         except (TwikitUnauthorized, TwikitForbidden) as exc:
             reason = f"[{slot.label}] unauthorized/expired ({exc})"
@@ -292,6 +402,16 @@ async def _run_with_x_rotation(operation: str, call_fn, *, enforce_spacing: bool
                 extra={"slot": slot.label, "op": operation, "suspended": is_susp, "reason": gql_err},
             )
             last_exc = TwikitTooManyRequests(reason)
+        except TwikitNotFound:
+            if slot.client is not None:
+                try:
+                    if await slot.client._get_user_state() == "suspended":
+                        reason = f"[{slot.label}] account suspended by X SearchTimeline gate"
+                        _mark_slot_cooldown(slot, 1800.0, reason, suspended=True)
+                        logger.warning("x_slot_search_suspended", extra={"slot": slot.label, "op": operation})
+                except Exception:
+                    pass
+            raise
         except TwikitTooManyRequests as rl_exc:
             hdrs = getattr(rl_exc, "headers", None) or {}
             reset_ts = hdrs.get("x-rate-limit-reset") if hasattr(hdrs, "get") else None
@@ -1468,6 +1588,7 @@ async def fetch_x_trends() -> dict:
         trends = await _run_with_x_rotation(
             "get_trends",
             lambda client, _slot: client.get_trends("trending", count=20),
+            enforce_spacing=True,
         )
 
         if not isinstance(
@@ -1599,6 +1720,269 @@ async def _refresh_x_graphql_endpoints() -> bool:
     return False
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# TwitterAPI.io Provider (Key-Based / Zero X Cookies)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _adapt_twitterapi_io_user(author: dict | None) -> SimpleNamespace | None:
+    if not isinstance(author, dict) or not author:
+        return None
+    pinned = author.get("pinnedTweetIds")
+    if not pinned and author.get("pinnedTweetId"):
+        pinned = [str(author["pinnedTweetId"])]
+    followers = author.get("followers") if author.get("followers") is not None else author.get("followersCount")
+    following = author.get("following") if author.get("following") is not None else author.get("followingCount")
+    statuses = author.get("statusesCount") if author.get("statusesCount") is not None else author.get("tweetsCount")
+    verified = (
+        author.get("isBlueVerified")
+        if isinstance(author.get("isBlueVerified"), bool)
+        else author.get("isVerified")
+    )
+    return SimpleNamespace(
+        id=author.get("id") or author.get("userId"),
+        screen_name=author.get("userName") or author.get("username") or author.get("screen_name"),
+        name=author.get("name"),
+        description=author.get("description"),
+        location=author.get("location"),
+        followers_count=followers,
+        following_count=following,
+        statuses_count=statuses,
+        verified=verified,
+        created_at=author.get("createdAt"),
+        profile_image_url=author.get("profilePicture") or author.get("profileImageUrl"),
+        url=author.get("url"),
+        pinned_tweet_ids=pinned,
+    )
+
+
+def _adapt_twitterapi_io_tweet(raw: dict) -> SimpleNamespace:
+    entities = raw.get("entities") if isinstance(raw.get("entities"), dict) else {}
+    ext_entities = (
+        raw.get("extendedEntities")
+        or raw.get("extended_entities")
+        or {}
+    )
+    if not isinstance(ext_entities, dict):
+        ext_entities = {}
+
+    quoted_raw = raw.get("quoted_tweet")
+    quoted_obj = (
+        _adapt_twitterapi_io_tweet(quoted_raw)
+        if isinstance(quoted_raw, dict) and quoted_raw.get("id")
+        else None
+    )
+    retweeted_raw = raw.get("retweeted_tweet")
+    retweeted_obj = (
+        _adapt_twitterapi_io_tweet(retweeted_raw)
+        if isinstance(retweeted_raw, dict) and retweeted_raw.get("id")
+        else None
+    )
+
+    legacy = {
+        "in_reply_to_status_id_str": raw.get("inReplyToId") or raw.get("in_reply_to_status_id_str"),
+        "in_reply_to_user_id_str": raw.get("inReplyToUserId") or raw.get("in_reply_to_user_id_str"),
+        "conversation_id_str": raw.get("conversationId") or raw.get("conversation_id_str"),
+        "entities": entities,
+        "extended_entities": ext_entities,
+    }
+    return SimpleNamespace(
+        id=raw.get("id"),
+        text=raw.get("text") or raw.get("fullText") or "",
+        full_text=raw.get("fullText") or raw.get("text") or "",
+        lang=raw.get("lang"),
+        created_at=raw.get("createdAt"),
+        favorite_count=raw.get("likeCount"),
+        reply_count=raw.get("replyCount"),
+        retweet_count=raw.get("retweetCount"),
+        quote_count=raw.get("quoteCount"),
+        bookmark_count=raw.get("bookmarkCount"),
+        view_count=raw.get("viewCount"),
+        impression_count=raw.get("impressionCount"),
+        possibly_sensitive=raw.get("possiblySensitive"),
+        conversation_id=raw.get("conversationId"),
+        user=_adapt_twitterapi_io_user(raw.get("author")),
+        quoted_tweet=quoted_obj,
+        retweeted_tweet=retweeted_obj,
+        _data={
+            "entities": entities,
+            "extended_entities": ext_entities,
+            "legacy": legacy,
+        },
+    )
+
+
+async def _twitterapi_io_get(path: str, params: dict) -> dict:
+    global _twitterapi_cursor
+    slots = _ensure_twitterapi_slots()
+    if not slots:
+        raise ValueError("No TWITTERAPI_IO_KEY configured")
+
+    now = time.monotonic()
+    for slot in slots:
+        if slot.cooldown_until <= now:
+            slot.exhausted = False
+
+    n = len(slots)
+    rotated = [slots[(_twitterapi_cursor + i) % n] for i in range(n)]
+    ready = [s for s in rotated if not s.exhausted and s.cooldown_until <= now]
+    if not ready:
+        soonest = min(rotated, key=lambda s: s.cooldown_until)
+        rem = max(0, round(soonest.cooldown_until - now))
+        raise RuntimeError(
+            f"All {n} TwitterAPI.io key(s) unavailable ({soonest.cooldown_reason or f'cooldown {rem}s'})"
+        )
+
+    url = f"{TWITTERAPI_IO_BASE_URL}{path}"
+    last_exc: Exception | None = None
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        for slot in ready:
+            _twitterapi_cursor = (slots.index(slot) + 1) % n
+            try:
+                async with slot.lock:
+                    for attempt in range(2):
+                        gap = _TWITTERAPI_IO_MIN_INTERVAL_S - (time.monotonic() - slot.last_request_at)
+                        if gap > 0:
+                            await asyncio.sleep(gap)
+                        slot.last_request_at = time.monotonic()
+
+                        resp = await client.get(
+                            url,
+                            params=params,
+                            headers={"X-API-Key": slot.api_key, "Accept": "application/json"},
+                        )
+                        if resp.status_code == 429:
+                            if attempt == 0 and len(ready) == 1:
+                                await asyncio.sleep(5.8)
+                                continue
+                            slot.cooldown_until = time.monotonic() + 30.0
+                            slot.cooldown_reason = f"[{slot.label}] 429 rate-limit"
+                            slot.requests_err += 1
+                            last_exc = RuntimeError(slot.cooldown_reason)
+                            break
+                        if resp.status_code in (401, 402, 403):
+                            msg = resp.text[:160].strip() or f"HTTP {resp.status_code}"
+                            slot.exhausted = True
+                            slot.cooldown_until = time.monotonic() + 1800.0
+                            slot.cooldown_reason = f"[{slot.label}] key rejected/out-of-credits ({msg})"
+                            slot.requests_err += 1
+                            logger.warning("twitterapi_io_key_exhausted", extra={"slot": slot.label, "status": resp.status_code})
+                            last_exc = RuntimeError(slot.cooldown_reason)
+                            break
+                        resp.raise_for_status()
+                        payload = resp.json()
+                        if isinstance(payload, dict) and str(payload.get("status", "")).lower() == "error":
+                            msg = str(payload.get("msg") or payload.get("message") or "TwitterAPI.io error")
+                            if "credit" in msg.lower() or "balance" in msg.lower() or "unauthorized" in msg.lower():
+                                slot.exhausted = True
+                                slot.cooldown_until = time.monotonic() + 1800.0
+                                slot.cooldown_reason = f"[{slot.label}] {msg[:140]}"
+                                slot.requests_err += 1
+                                last_exc = RuntimeError(slot.cooldown_reason)
+                                break
+                            raise RuntimeError(msg)
+                        slot.requests_ok += 1
+                        slot.cooldown_reason = ""
+                        slot.exhausted = False
+                        return payload if isinstance(payload, dict) else {}
+            except httpx.HTTPError as exc:
+                slot.requests_err += 1
+                slot.cooldown_reason = f"[{slot.label}] {type(exc).__name__}"
+                last_exc = exc
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("TwitterAPI.io request failed")
+
+
+async def _fetch_twitterapi_io_tweets(keyword: str, limit: int) -> dict:
+    raw_primary: list[dict] = []
+    cursor: str | None = None
+    pages_fetched = 0
+    max_pages = max(1, (limit + 19) // 20)
+    has_more = False
+
+    while len(raw_primary) < limit and pages_fetched < max_pages:
+        params: dict[str, str] = {
+            "query": keyword,
+            "queryType": "Latest",
+        }
+        if cursor:
+            params["cursor"] = cursor
+        data = await _twitterapi_io_get("/twitter/tweet/advanced_search", params)
+        pages_fetched += 1
+        batch = data.get("tweets") if isinstance(data.get("tweets"), list) else []
+        if not batch:
+            has_more = False
+            break
+        raw_primary.extend(t for t in batch if isinstance(t, dict))
+        has_more = bool(data.get("has_next_page"))
+        next_cursor = data.get("next_cursor")
+        if not has_more or not next_cursor or len(raw_primary) >= limit:
+            break
+        cursor = str(next_cursor)
+
+    raw_primary = raw_primary[:limit]
+    formatted: list[dict] = []
+    referenced_events: list[dict] = []
+    seen_ref_ids: set[str] = set()
+
+    for raw in raw_primary:
+        adapted = _adapt_twitterapi_io_tweet(raw)
+        formatted.append(_normalize_tweet(adapted, keyword, "twitterapi_io_search"))
+        for nested_key in ("quoted_tweet", "retweeted_tweet"):
+            nested_raw = raw.get(nested_key)
+            if not isinstance(nested_raw, dict) or not nested_raw.get("id"):
+                continue
+            nid = str(nested_raw["id"])
+            if nid in seen_ref_ids:
+                continue
+            seen_ref_ids.add(nid)
+            referenced_events.append(
+                _normalize_tweet(_adapt_twitterapi_io_tweet(nested_raw), keyword, "relationship_resolution")
+            )
+
+    events: list[dict] = []
+    seen_event_ids: set[str] = set()
+    for ev in formatted + referenced_events:
+        eid = ev.get("eventId")
+        if eid:
+            if eid in seen_event_ids:
+                continue
+            seen_event_ids.add(eid)
+        events.append(ev)
+
+    primary_ids = {ev.get("eventId") for ev in formatted if ev.get("eventId")}
+    relationship_count = sum(1 for ev in events if ev.get("eventId") not in primary_ids)
+
+    return {
+        "status": "success",
+        "events": events,
+        "pagination": {
+            "requestedLimit": limit,
+            "primaryResultsReturned": len(formatted),
+            "relationshipRecordsCollected": relationship_count,
+            "recordsCollected": len(events),
+            "pagesFetched": max(1, pages_fetched),
+            "hasMore": has_more or len(formatted) >= limit,
+            "stoppedBecause": (
+                "limit_reached"
+                if len(formatted) >= limit
+                else "no_more_results"
+            ),
+        },
+    }
+
+
+async def _fetch_twitterapi_io_author(clean_handle: str) -> dict:
+    payload = await _twitterapi_io_get("/twitter/user/info", {"userName": clean_handle})
+    user_data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    user = _adapt_twitterapi_io_user(user_data)
+    if not user or user.id is None:
+        raise ValueError(f"TwitterAPI.io returned no user for @{clean_handle}")
+    return _build_x_author_profile_payload(user)
+
+
 async def fetch_x_tweets(
     keyword: str,
     limit: int = 30,
@@ -1634,6 +2018,9 @@ async def fetch_x_tweets(
                 "X tweet search limit must be >= 1"
             )
 
+        if _resolve_x_backend() == "twitterapi_io":
+            return await _fetch_twitterapi_io_tweets(keyword, limit)
+
         async def _search_with_retry(q: str):
             for attempt in range(2):
                 try:
@@ -1655,7 +2042,13 @@ async def fetch_x_tweets(
 
         try:
             tweets = await _search_with_retry(keyword)
-        except TwikitTooManyRequests:
+        except (
+            TwikitTooManyRequests,
+            TwikitAccountLocked,
+            TwikitAccountSuspended,
+            TwikitUnauthorized,
+            TwikitForbidden,
+        ):
             raise
         except Exception as search_exc:
             stripped_kw = keyword.strip()
@@ -1877,181 +2270,99 @@ _X_AUTHOR_CACHE_MAX = 1000
 _x_author_cache: dict[str, tuple[float, dict]] = {}
 
 
+def _build_x_author_profile_payload(user) -> dict:
+    from app.processing.schema import parse_twitter_date
+
+    bio = getattr(user, "description", None)
+    bio = str(bio).strip() if bio else None
+    location = getattr(user, "location", None)
+    location = str(location).strip() if location else None
+
+    pinned = None
+    pinned_ids = getattr(user, "pinned_tweet_ids", None)
+    if pinned_ids:
+        pinned = str(pinned_ids[0])
+
+    follower_count = _optional_int(getattr(user, "followers_count", None))
+    verified = _optional_bool(getattr(user, "verified", None))
+    created_at = getattr(user, "created_at", None)
+    account_created = parse_twitter_date(created_at) if created_at else None
+
+    profile = {
+        "authorId": _x_id(user.id),
+        "platform": "x",
+        "authorHandle": getattr(user, "screen_name", None),
+        "authorName": getattr(user, "name", None),
+        "authorBio": bio,
+        "authorLocation": location,
+        "createdAt": account_created,
+        "followerCount": follower_count,
+        "verified": verified,
+        "profileImageUrl": getattr(user, "profile_image_url", None),
+        "observedAt": _utc_now(),
+        "platformData": {
+            "pinnedTweetId": pinned,
+            "url": (
+                str(getattr(user, "url")).strip()
+                if getattr(user, "url", None)
+                else None
+            ),
+            "followingCount": _optional_int(getattr(user, "following_count", None)),
+            "tweetCount": _optional_int(getattr(user, "statuses_count", None)),
+        },
+    }
+
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "platforms": {
+            "x": {
+                "status": "success",
+                "pagination": {
+                    "requestedLimit": 1,
+                    "primaryResultsReturned": 1,
+                    "relationshipRecordsCollected": 0,
+                    "recordsCollected": 0,
+                    "pagesFetched": 1,
+                    "hasMore": False,
+                    "stoppedBecause": "no_more_results",
+                },
+            }
+        },
+        "events": [],
+        "authorProfiles": [profile],
+        "communities": [],
+        "quality": {
+            "recordsCollected": 0,
+            "warnings": [],
+            "errors": [],
+        },
+    }
+
+
 async def fetch_x_author(
     handle: str,
 ) -> dict:
     """
-    Fetch a real X user profile (6h in-memory cache to conserve account quota).
+    Fetch a real X user profile (6h in-memory cache to conserve account/API quota).
 
     No mock fallback.
     """
-
-    from app.processing.schema import (
-        parse_twitter_date,
-    )
-
     clean_handle = str(handle or "").lstrip("@").strip().lower()
     cached = _x_author_cache.get(clean_handle)
     if cached and (time.monotonic() - cached[0]) < _X_AUTHOR_CACHE_TTL_S:
         return cached[1]
 
     try:
-
-        user = await _run_with_x_rotation(
-            "get_user_by_screen_name",
-            lambda client, _slot: client.get_user_by_screen_name(handle),
-        )
-
-        bio = getattr(
-            user,
-            "description",
-            None,
-        )
-
-        bio = (
-            str(bio).strip()
-            if bio
-            else None
-        )
-
-        location = getattr(
-            user,
-            "location",
-            None,
-        )
-
-        location = (
-            str(location).strip()
-            if location
-            else None
-        )
-
-        pinned = None
-
-        pinned_ids = getattr(
-            user,
-            "pinned_tweet_ids",
-            None,
-        )
-
-        if pinned_ids:
-
-            pinned = str(
-                pinned_ids[0]
+        if _resolve_x_backend() == "twitterapi_io":
+            payload = await _fetch_twitterapi_io_author(clean_handle)
+        else:
+            user = await _run_with_x_rotation(
+                "get_user_by_screen_name",
+                lambda client, _slot: client.get_user_by_screen_name(handle),
+                enforce_spacing=True,
             )
+            payload = _build_x_author_profile_payload(user)
 
-        follower_count = _optional_int(
-            getattr(
-                user,
-                "followers_count",
-                None,
-            )
-        )
-
-        verified = _optional_bool(
-            getattr(
-                user,
-                "verified",
-                None,
-            )
-        )
-
-        created_at = getattr(
-            user,
-            "created_at",
-            None,
-        )
-
-        account_created = (
-            parse_twitter_date(
-                created_at
-            )
-            if created_at
-            else None
-        )
-
-        profile = {
-            "authorId": _x_id(user.id),
-            "platform": "x",
-            "authorHandle": user.screen_name,
-            "authorName": getattr(
-                user,
-                "name",
-                None,
-            ),
-            "authorBio": bio,
-            "authorLocation": location,
-            "createdAt": account_created,
-            "followerCount": follower_count,
-            "verified": verified,
-            "profileImageUrl": getattr(
-                user,
-                "profile_image_url",
-                None,
-            ),
-            "observedAt": _utc_now(),
-            "platformData": {
-                "pinnedTweetId": pinned,
-                "url": (
-                    str(
-                        getattr(
-                            user,
-                            "url",
-                        )
-                    ).strip()
-                    if getattr(
-                        user,
-                        "url",
-                        None,
-                    )
-                    else None
-                ),
-                "followingCount": (
-                    _optional_int(
-                        getattr(
-                            user,
-                            "following_count",
-                            None,
-                        )
-                    )
-                ),
-                "tweetCount": (
-                    _optional_int(
-                        getattr(
-                            user,
-                            "statuses_count",
-                            None,
-                        )
-                    )
-                ),
-            },
-        }
-
-        payload = {
-            "schemaVersion": SCHEMA_VERSION,
-            "platforms": {
-                "x": {
-                    "status": "success",
-                    "pagination": {
-                        "requestedLimit": 1,
-                        "primaryResultsReturned": 1,
-                        "relationshipRecordsCollected": 0,
-                        "recordsCollected": 0,
-                        "pagesFetched": 1,
-                        "hasMore": False,
-                        "stoppedBecause": "no_more_results",
-                    },
-                }
-            },
-            "events": [],
-            "authorProfiles": [profile],
-            "communities": [],
-            "quality": {
-                "recordsCollected": 0,
-                "warnings": [],
-                "errors": [],
-            },
-        }
         if len(_x_author_cache) >= _X_AUTHOR_CACHE_MAX:
             _x_author_cache.pop(next(iter(_x_author_cache)), None)
         if clean_handle:

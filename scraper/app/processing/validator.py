@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 SCHEMA_VERSION = "1.0.0"
 
-VALID_PLATFORMS = {"x", "reddit", "telegram"}
+VALID_PLATFORMS = {"x", "reddit", "telegram", "youtube"}
 
 VALID_STATUSES = {
     "success",
@@ -142,6 +142,12 @@ def validate_event(event: dict) -> list[str]:
                 errors,
             )
 
+        elif platform == "youtube":
+            if not event_id.startswith("youtube:"):
+                errors.append(
+                    f"YouTube eventId must retain youtube: prefix, got {event_id!r}"
+                )
+
     # ------------------------------------------------------------------
     # Platform post ID sanity
     # ------------------------------------------------------------------
@@ -157,9 +163,16 @@ def validate_event(event: dict) -> list[str]:
                 )
 
         elif platform == "reddit":
-            if platform_post_id.startswith("telegram:"):
+            if platform_post_id.startswith(("telegram:", "youtube:")):
                 errors.append(
                     "Invalid Reddit platformPostId: "
+                    f"{platform_post_id!r}"
+                )
+
+        elif platform == "youtube":
+            if platform_post_id.startswith(("x:", "t3_", "t1_", "telegram:")):
+                errors.append(
+                    "Invalid YouTube platformPostId: "
                     f"{platform_post_id!r}"
                 )
 

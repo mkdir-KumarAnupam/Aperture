@@ -8,6 +8,10 @@ const PRIMARY_TEXT_MODEL =
   process.env.GEMINI_TEXT_MODEL || "gemini-4-hydrogen";
 const FALLBACK_TEXT_MODEL =
   process.env.GEMINI_TEXT_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+const EMBEDDING_MODEL =
+  process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
+const EMBEDDING_DIMENSIONS =
+  parseInt(process.env.GEMINI_EMBEDDING_DIMENSIONS || "768", 10) || 768;
 const KEY_COOLDOWN_S = Math.max(
   15,
   parseInt(process.env.GEMINI_COOLING_S || process.env.DECISION_COOLING_S || "65", 10) || 65
@@ -283,9 +287,137 @@ async function callGeminiText({
   };
 }
 
+function l2Normalize(vec) {
+  if (!Array.isArray(vec) || vec.length === 0) return [];
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    const v = Number(vec[i]) || 0;
+    sumSq += v * v;
+  }
+  const norm = Math.sqrt(sumSq);
+  if (!norm || !Number.isFinite(norm)) return vec.map(() => 0);
+  return vec.map((v) => (Number(v) || 0) / norm);
+}
+
+/**
+ * Generates L2-normalized embeddings via `gemini-embedding-001` (768-dim)
+ * with round-robin key rotation and Redis cooldown protection on 429/503/401/403.
+ */
+async function embedTextsWithGemini({
+  texts = [],
+  taskType = "CLUSTERING",
+  dimensions = EMBEDDING_DIMENSIONS,
+  opLabel = "embed_narratives",
+} = {}) {
+  const inputList = Array.isArray(texts)
+    ? texts.map((t) => String(t || "").trim()).filter(Boolean)
+    : [];
+  if (inputList.length === 0) {
+    return { ok: true, embeddings: [], model: EMBEDDING_MODEL, dimensions };
+  }
+
+  const keys = getGeminiTextKeys();
+  if (keys.length === 0) {
+    return { ok: false, reason: "no_gemini_keys", embeddings: [], model: EMBEDDING_MODEL, dimensions };
+  }
+
+  const redis = getSharedRedis();
+  const model = EMBEDDING_MODEL;
+  const startOffset = rrCursor++ % keys.length;
+  let lastErrorText = null;
+  let lastStatus = 0;
+
+  for (let step = 0; step < keys.length; step++) {
+    const idx = (startOffset + step) % keys.length;
+    const key = keys[idx];
+    const coolKey = coolingRedisKey(model, idx);
+
+    if (redis) {
+      try {
+        const isCooling = await redis.get(coolKey);
+        if (isCooling) continue;
+      } catch {
+        // Ignore Redis hiccups
+      }
+    }
+
+    try {
+      const ai = getGenAIClient(key);
+      const config = { outputDimensionality: dimensions };
+      if (taskType) config.taskType = taskType;
+
+      const response = await ai.models.embedContent({
+        model,
+        contents: inputList,
+        config,
+      });
+
+      const rawEmbeddings = Array.isArray(response?.embeddings)
+        ? response.embeddings
+        : response?.embedding
+        ? [response.embedding]
+        : [];
+
+      if (rawEmbeddings.length !== inputList.length) {
+        throw new Error(`Expected ${inputList.length} embeddings, got ${rawEmbeddings.length}`);
+      }
+
+      const normalized = rawEmbeddings.map((e) => {
+        const vals = Array.isArray(e?.values) ? e.values : [];
+        if (vals.length !== dimensions) {
+          throw new Error(`Unexpected embedding dim ${vals.length} !== ${dimensions}`);
+        }
+        return l2Normalize(vals);
+      });
+
+      return {
+        ok: true,
+        embeddings: normalized,
+        model,
+        keyIndex: idx,
+        dimensions,
+      };
+    } catch (err) {
+      const status = parseErrorStatus(err);
+      lastStatus = status;
+      lastErrorText = String(err?.message || err);
+
+      void recordGeminiTextTelemetry({
+        model,
+        keyCount: keys.length,
+        status,
+        ok: false,
+        errorText: lastErrorText,
+        opLabel,
+      });
+
+      if (redis && (status === 429 || status === 503 || status === 401 || status === 403)) {
+        const ttl = parseCooldownSeconds(err, status);
+        try {
+          await redis.set(coolKey, "1", "EX", ttl);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    reason: lastErrorText || `gemini_embed_exhausted_${lastStatus || "cooling"}`,
+    embeddings: [],
+    model,
+    dimensions,
+  };
+}
+
 module.exports = {
   PRIMARY_TEXT_MODEL,
   FALLBACK_TEXT_MODEL,
+  EMBEDDING_MODEL,
+  EMBEDDING_DIMENSIONS,
+  l2Normalize,
   getGeminiTextKeys,
   callGeminiText,
+  embedTextsWithGemini,
 };

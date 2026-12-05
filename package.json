@@ -9,6 +9,7 @@
     "dev": "node ./aperture",
     "start": "node ./aperture",
     "dev:open": "node ./aperture --open",
+    "dev:docker": "node ./aperture --docker --open",
     "backend": "node ./aperture backend",
     "status": "node ./aperture status",
     "stop": "node ./aperture stop",

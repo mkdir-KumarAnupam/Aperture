@@ -347,8 +347,13 @@ export default function ResearchDeskPage() {
   }, [topic]);
 
   const platformMix = useMemo(() => {
-    if (!topic || !topic.platformMix) return { X: 0, Reddit: 0, Telegram: 0 };
-    return topic.platformMix;
+    if (!topic || !topic.platformMix) return { X: 0, Reddit: 0, Telegram: 0, YouTube: 0 };
+    return {
+      X: Number(topic.platformMix.X ?? 0),
+      Reddit: Number(topic.platformMix.Reddit ?? 0),
+      Telegram: Number(topic.platformMix.Telegram ?? 0),
+      YouTube: Number(topic.platformMix.YouTube ?? 0),
+    };
   }, [topic]);
 
   const hasLowVolume = !topic || (topic.sampleSize ?? topic.vol ?? 0) < 10;
@@ -481,7 +486,7 @@ export default function ResearchDeskPage() {
               is posting right now
             </h1>
             <p className="mt-2.5 text-[14px] text-[#5B6472] leading-relaxed">
-              Cross-platform monitoring across X, Reddit, and Telegram with cited source posts and sample metadata.
+              Cross-platform monitoring across X, Reddit, Telegram, and YouTube with cited source posts and sample metadata.
             </p>
           </div>
 
@@ -646,7 +651,7 @@ export default function ResearchDeskPage() {
                     >
                       <div>
                         <p className="font-semibold text-[#111827] text-[14px]">Search posts for &ldquo;{searchTerm}&rdquo;</p>
-                        <p className="text-[12px] text-[#5B6472]">Query collected X, Reddit &amp; Telegram posts</p>
+                        <p className="text-[12px] text-[#5B6472]">Query collected X, Reddit, Telegram &amp; YouTube posts</p>
                       </div>
                       <span className="font-semibold text-[#2F65D9] text-[12px]">Search →</span>
                     </button>
@@ -773,35 +778,66 @@ export default function ResearchDeskPage() {
             {/* Quiet Source Mix & Geographic Coverage */}
             {topic && (
               <div className="px-7 sm:px-8 py-3.5 bg-[#FAFBFD] border-y border-[#EEF0F4] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex flex-wrap items-center gap-3.5 text-[11.5px]">
-                  <span className="font-semibold uppercase tracking-[0.07em] text-[#6B7280]">
-                    Source mix
-                  </span>
-                  {hasLowVolume ? (
-                    <span className="text-[#6B7280] font-medium">Low sample (n = {sampleSizeCount})</span>
-                  ) : (
-                    <>
-                      <div className="flex items-center gap-3.5 text-[#374151] tnum">
+                <div className="min-w-0 flex-1 text-[11.5px]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-semibold uppercase tracking-[0.07em] text-[#6B7280] shrink-0">
+                      Source mix
+                    </span>
+                    {hasLowVolume ? (
+                      <span className="text-[#6B7280] font-medium">Low sample (n = {sampleSizeCount})</span>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#374151] tnum">
                         {(
                           [
                             ["X", platformMix.X, "#111827"],
                             ["Reddit", platformMix.Reddit, "#FF4500"],
                             ["Telegram", platformMix.Telegram, "#0088CC"],
+                            ["YouTube", platformMix.YouTube, "#FF0000"],
                           ] as const
                         ).map(([plat, pct, color]) => (
-                          <span key={plat} className="inline-flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-xs" style={{ backgroundColor: color }} />
+                          <span key={plat} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                            <span className="w-1.5 h-1.5 rounded-xs shrink-0" style={{ backgroundColor: color }} />
                             <span className="text-[#6B7280]">{plat}</span>
                             <span className="font-semibold text-[#111827]">{pct}%</span>
                           </span>
                         ))}
                       </div>
-                      <div className="w-24 h-1.5 rounded bg-[#E4E7EC] overflow-hidden flex" aria-hidden="true">
-                        <div className="h-full bg-[#111827]" style={{ width: `${platformMix.X}%` }} />
-                        <div className="h-full bg-[#FF4500]" style={{ width: `${platformMix.Reddit}%` }} />
-                        <div className="h-full bg-[#0088CC]" style={{ width: `${platformMix.Telegram}%` }} />
-                      </div>
-                    </>
+                    )}
+                  </div>
+                  {!hasLowVolume && (
+                    <div
+                      className="mt-2 w-full max-w-[340px] h-1.5 rounded-full bg-[#E4E7EC] overflow-hidden flex"
+                      aria-hidden="true"
+                    >
+                      {platformMix.X > 0 && (
+                        <div
+                          className="h-full bg-[#111827] transition-[width] duration-300"
+                          style={{ width: `${platformMix.X}%` }}
+                          title={`X: ${platformMix.X}%`}
+                        />
+                      )}
+                      {platformMix.Reddit > 0 && (
+                        <div
+                          className="h-full bg-[#FF4500] transition-[width] duration-300"
+                          style={{ width: `${platformMix.Reddit}%` }}
+                          title={`Reddit: ${platformMix.Reddit}%`}
+                        />
+                      )}
+                      {platformMix.Telegram > 0 && (
+                        <div
+                          className="h-full bg-[#0088CC] transition-[width] duration-300"
+                          style={{ width: `${platformMix.Telegram}%` }}
+                          title={`Telegram: ${platformMix.Telegram}%`}
+                        />
+                      )}
+                      {platformMix.YouTube > 0 && (
+                        <div
+                          className="h-full bg-[#FF0000] transition-[width] duration-300"
+                          style={{ width: `${platformMix.YouTube}%` }}
+                          title={`YouTube: ${platformMix.YouTube}%`}
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -978,7 +1014,7 @@ export default function ResearchDeskPage() {
             {/* Quiet Methodology Note */}
             <div className="px-7 sm:px-8 py-3.5 border-t border-[#EEF0F4] bg-[#FAFBFD]">
               <p className="text-[11.5px] text-[#6B7280] leading-relaxed">
-                <span className="font-semibold text-[#4B5563]">Methodology &amp; limits:</span> Sampled from public X, Reddit, and Telegram posts matching tracked topics — these platforms do not represent all of India. Summaries, emotions, and audience demographics are inferred by AI.
+                <span className="font-semibold text-[#4B5563]">Methodology &amp; limits:</span> Sampled from public X, Reddit, Telegram, and YouTube posts matching tracked topics — these platforms do not represent all of India. Summaries, emotions, and audience demographics are inferred by AI.
               </p>
             </div>
           </section>

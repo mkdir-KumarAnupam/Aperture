@@ -49,6 +49,14 @@ from app.clients.telegram import (
     fetch_telegram_search,
 )
 
+from app.clients.youtube import (
+    fetch_youtube_search,
+)
+
+from app.clients.trends_discovery import (
+    discover_trends,
+)
+
 
 # ============================================================================
 # Configuration
@@ -815,6 +823,82 @@ async def get_x_trends():
         },
         events=[],
         errors=errors,
+    )
+
+
+# ============================================================================
+# Cookie-Free / Hybrid Trend Discovery
+# ============================================================================
+
+@app.get("/scrape/trends/discover")
+async def get_discovered_trends(
+    mode: str = Query("auto", pattern="^(auto|cookie_free|x_only)$"),
+    limit: int = Query(20, ge=1, le=50),
+):
+    started_at = utc_now()
+    collection = {
+        "collectionId": "trends:discover",
+        "platformsRequested": ["x", "reddit", "telegram"],
+        "startedAt": started_at,
+        "completedAt": None,
+    }
+    try:
+        result = await discover_trends(mode=mode, limit=limit)
+    except Exception as exc:
+        logger.exception("trends_discover_failed")
+        collection["completedAt"] = utc_now()
+        return canonical_collection(
+            collection=collection,
+            platforms={
+                "discovery": {
+                    "status": "error",
+                    "trends": [],
+                    "sources": [],
+                    "mode": mode,
+                    "pagination": {
+                        "requestedLimit": limit,
+                        "primaryResultsReturned": 0,
+                        "relationshipRecordsCollected": 0,
+                        "recordsCollected": 0,
+                        "pagesFetched": 0,
+                        "hasMore": None,
+                        "stoppedBecause": "platform_error",
+                    },
+                }
+            },
+            errors=[{
+                "platform": "discovery",
+                "operation": "trends_discover",
+                "errorType": type(exc).__name__,
+                "message": str(exc),
+            }],
+        )
+
+    collection["completedAt"] = utc_now()
+    trends = result.get("trends") or []
+    return canonical_collection(
+        collection=collection,
+        trend={},
+        platforms={
+            "discovery": {
+                "status": result.get("status", "success" if trends else "success_empty"),
+                "trends": trends,
+                "sources": result.get("sources") or [],
+                "mode": result.get("mode", mode),
+                "pagination": {
+                    "requestedLimit": limit,
+                    "primaryResultsReturned": len(trends),
+                    "relationshipRecordsCollected": 0,
+                    "recordsCollected": len(trends),
+                    "pagesFetched": len(result.get("sources") or []),
+                    "hasMore": False,
+                    "stoppedBecause": "limit_reached" if len(trends) >= limit else "no_more_results",
+                },
+            }
+        },
+        events=[],
+        warnings=result.get("warnings") or [],
+        errors=[],
     )
 
 
@@ -1726,6 +1810,77 @@ async def get_telegram_search(
         collection=collection,
         trend=trend,
         platform="telegram",
+        operation="search",
+        requested_limit=limit,
+    )
+
+
+@app.get("/scrape/youtube/search")
+async def get_youtube_search(
+    keyword: str = Query(
+        ...,
+        min_length=1,
+        max_length=200,
+    ),
+    limit: int = Query(
+        30,
+        ge=1,
+        le=100,
+    ),
+):
+    started_at = utc_now()
+    collection = {
+        "collectionId": f"youtube:search:{keyword}",
+        "platformsRequested": ["youtube"],
+        "startedAt": started_at,
+        "completedAt": None,
+    }
+    trend = {
+        "trendId": f"trend:{keyword}",
+        "label": keyword,
+        "query": keyword,
+        "rank": None,
+        "volume": None,
+        "volumeSource": None,
+        "discoveredAt": None,
+    }
+    try:
+        result = await fetch_youtube_search(keyword, limit)
+    except Exception as exc:
+        logger.exception("youtube_search_failed")
+        collection["completedAt"] = utc_now()
+        return canonical_collection(
+            collection=collection,
+            trend=trend,
+            platforms={
+                "youtube": {
+                    "status": "error",
+                    "pagination": {
+                        "requestedLimit": limit,
+                        "primaryResultsReturned": 0,
+                        "relationshipRecordsCollected": 0,
+                        "recordsCollected": 0,
+                        "pagesFetched": 0,
+                        "hasMore": None,
+                        "stoppedBecause": "platform_error",
+                    },
+                }
+            },
+            events=[],
+            errors=[{
+                "platform": "youtube",
+                "operation": "search",
+                "errorType": type(exc).__name__,
+                "message": str(exc),
+            }],
+        )
+
+    collection["completedAt"] = utc_now()
+    return wrap_platform_result(
+        result=result,
+        collection=collection,
+        trend=trend,
+        platform="youtube",
         operation="search",
         requested_limit=limit,
     )

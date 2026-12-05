@@ -139,6 +139,7 @@ export function TrendChart({
       { id: "X (Twitter)", c: "#0f1419", slug: "X" },
       { id: "Reddit", c: "#FF4500", slug: "Reddit" },
       { id: "Telegram", c: "#24A1DE", slug: "Telegram" },
+      { id: "YouTube", c: "#FF0000", slug: "YouTube" },
     ];
 
     const focusedIdx = focusedPlatform ? platforms.findIndex((pl) => pl.slug === focusedPlatform) : -1;
@@ -739,6 +740,7 @@ export function TrendChart({
     { slug: "X", label: "X (Twitter)", color: "#0f1419" },
     { slug: "Reddit", label: "Reddit", color: "#FF4500" },
     { slug: "Telegram", label: "Telegram", color: "#24A1DE" },
+    { slug: "YouTube", label: "YouTube", color: "#FF0000" },
   ];
 
   const focusedRawArr: Array<number | null> | null =

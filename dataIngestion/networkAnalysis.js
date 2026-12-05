@@ -55,13 +55,13 @@
 
 const SUPPORTED_SCHEMA_VERSION = "1.0.0";
 
-const TOP_INFLUENCER_COUNT = 10;
+const TOP_INFLUENCER_COUNT = Math.max(1, Number(process.env.NETWORK_TOP_INFLUENCERS || 10));
 
 // ---------------------------------------------------------------------------
 // PageRank configuration
 // ---------------------------------------------------------------------------
 
-const PAGERANK_DAMPING = 0.85;
+const PAGERANK_DAMPING = Math.min(0.99, Math.max(0.1, Number(process.env.PAGERANK_DAMPING || 0.85)));
 
 const PAGERANK_MAX_ITERATIONS = 100;
 
@@ -448,6 +448,11 @@ function analyzeNetwork(canonical) {
  * @param {object[]} events         — Raw canonical events
  * @returns {boolean}
  */
+const CIB_DENSITY_THRESHOLD = Math.min(1, Math.max(0.1, Number(process.env.CIB_DENSITY_THRESHOLD || 0.75)));
+const CIB_BETWEENNESS_THRESHOLD = Math.min(1, Math.max(0.1, Number(process.env.CIB_BETWEENNESS_THRESHOLD || 0.65)));
+const CIB_TIMING_STDDEV_MS = Math.max(50, Number(process.env.CIB_TIMING_STDDEV_MS || 500));
+const CIB_TIMING_MEAN_MS = Math.max(100, Number(process.env.CIB_TIMING_MEAN_MS || 2000));
+
 function _detectCIB(summary, topInfluencers, events) {
   const density = Number(summary?.density ?? 0);
 
@@ -470,12 +475,12 @@ function _detectCIB(summary, topInfluencers, events) {
     const stddev = Math.sqrt(
       delays.reduce((s, d) => s + (d - mean) ** 2, 0) / delays.length
     );
-    // Extremely tight timing (stddev < 500ms) = coordinated posting
-    timingCoordination = stddev < 500 && mean < 2000;
+    // Extremely tight timing (stddev < threshold) = coordinated posting
+    timingCoordination = stddev < CIB_TIMING_STDDEV_MS && mean < CIB_TIMING_MEAN_MS;
   }
 
   // All three signals must fire to flag as suspected CIB
-  return density > 0.75 && avgBetweenness > 0.65 && timingCoordination;
+  return density > CIB_DENSITY_THRESHOLD && avgBetweenness > CIB_BETWEENNESS_THRESHOLD && timingCoordination;
 }
 
 /**

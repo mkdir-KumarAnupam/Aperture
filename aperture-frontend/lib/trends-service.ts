@@ -8,6 +8,12 @@ import {
   setCachedJson,
   setSwrJson,
 } from "./redis-cache";
+import {
+  analyzeDomainIntelligenceFromDbEvents,
+  type DomainIntelligenceData,
+  getOrFetchPressIntel,
+  type PressIntelData,
+} from "./press-domain-intel";
 import { Narrative, NarrativePlatformShare, NarrativePost, NarrativeSentiment, Platform } from "./types";
 
 export interface LiveTrendSummary {
@@ -42,7 +48,7 @@ export interface LiveTrendSummary {
   lastSeenAt: string | null;
   status: string;
   isRealData: boolean;
-  platformMix?: { X: number; Reddit: number; Telegram: number };
+  platformMix?: { X: number; Reddit: number; Telegram: number; YouTube: number };
   sampleSize?: number;
   uniqueAuthors?: number;
   snapshotCount?: number;
@@ -57,11 +63,13 @@ export interface LiveTrendDetail extends LiveTrendSummary {
     X: (number | null)[];
     Reddit: (number | null)[];
     Telegram: (number | null)[];
+    YouTube: (number | null)[];
     total: (number | null)[];
     rawCounts?: {
       X: (number | null)[];
       Reddit: (number | null)[];
       Telegram: (number | null)[];
+      YouTube: (number | null)[];
       total: (number | null)[];
     };
     coverageStartLabel?: string | null;
@@ -69,6 +77,7 @@ export interface LiveTrendDetail extends LiveTrendSummary {
       X: number[];
       Reddit: number[];
       Telegram: number[];
+      YouTube: number[];
       total: number[];
     };
   };
@@ -210,6 +219,11 @@ export interface LiveTrendDetail extends LiveTrendSummary {
     projectedPeakIndex: number;
     projectedDailyMentions: number;
   } | null;
+  allTimeVol?: number;
+  allTimeReach?: number;
+  activeRange?: string;
+  pressIntel?: PressIntelData | null;
+  domainIntelligence?: DomainIntelligenceData | null;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -223,6 +237,23 @@ export interface LiveTrendKeySummary {
   status: string;
   lastSeenAt: string | null;
 }
+
+export interface WindowMetricBucket {
+  vol: number;
+  reach: number;
+  eventCount: number;
+}
+export type WindowStatsMap = Record<string, WindowMetricBucket>;
+
+const DETAIL_WINDOW_SPECS = [
+  { key: "1H", col: "1h", ms: 1 * 3600_000 },
+  { key: "3H", col: "3h", ms: 3 * 3600_000 },
+  { key: "6H", col: "6h", ms: 6 * 3600_000 },
+  { key: "12H", col: "12h", ms: 12 * 3600_000 },
+  { key: "1D", col: "1d", ms: 24 * 3600_000 },
+  { key: "7D", col: "7d", ms: 7 * 86400_000 },
+  { key: "30D", col: "30d", ms: 30 * 86400_000 },
+] as const;
 
 interface RawTrendDetailBundle {
   id: string;
@@ -242,7 +273,8 @@ interface RawTrendDetailBundle {
   uniqueAuthors?: number;
   earliestPostAt?: string | null;
   latestPostAt?: string | null;
-  platformTotals?: { X: number; Reddit: number; Telegram: number };
+  platformTotals?: { X: number; Reddit: number; Telegram: number; YouTube: number };
+  windowStats?: WindowStatsMap;
 }
 
 interface TrendsMemoryCache {
@@ -259,8 +291,8 @@ interface TrendsMemoryCache {
   refreshingDetails: Set<string>;
 }
 
-const LIST_SOFT_TTL_MS = 3 * 60_000;
-const DETAIL_SOFT_TTL_MS = 4 * 60_000;
+const LIST_SOFT_TTL_MS = Math.max(10_000, Number(process.env.LIST_SOFT_TTL_MS || 3 * 60_000));
+const DETAIL_SOFT_TTL_MS = Math.max(10_000, Number(process.env.DETAIL_SOFT_TTL_MS || 4 * 60_000));
 const SERVER_CACHE_TTL_MS = LIST_SOFT_TTL_MS;
 const DETAIL_CACHE_TTL_MS = DETAIL_SOFT_TTL_MS;
 const REDIS_HARD_TTL_SEC = 24 * 3600;
@@ -271,12 +303,12 @@ const MAX_DETAIL_CACHE_ENTRIES = 40;
 const MAX_BUILT_DETAIL_ENTRIES = 60;
 
 const globalForTrendsCache = globalThis as typeof globalThis & {
-  __apertureTrendsCacheV6?: TrendsMemoryCache;
+  __apertureTrendsCacheV9?: TrendsMemoryCache;
 };
 
 function getTrendsCache(): TrendsMemoryCache {
-  if (!globalForTrendsCache.__apertureTrendsCacheV6) {
-    globalForTrendsCache.__apertureTrendsCacheV6 = {
+  if (!globalForTrendsCache.__apertureTrendsCacheV9) {
+    globalForTrendsCache.__apertureTrendsCacheV9 = {
       keys: null,
       keysInFlight: null,
       keysRefreshing: false,
@@ -290,7 +322,7 @@ function getTrendsCache(): TrendsMemoryCache {
       refreshingDetails: new Set(),
     };
   }
-  return globalForTrendsCache.__apertureTrendsCacheV6;
+  return globalForTrendsCache.__apertureTrendsCacheV9;
 }
 
 function resolveSourcePostUrl(ev: any): string | null {
@@ -322,6 +354,19 @@ function resolveSourcePostUrl(ev: any): string | null {
       (handle && !handle.includes(" ") && !/^\d+$/.test(handle) ? handle : "");
     if (tgMatch && channelUser) {
       return `https://t.me/${encodeURIComponent(channelUser)}/${tgMatch[2]}`;
+    }
+  }
+
+  if (plat === "youtube" || plat === "yt") {
+    const ytMatch = postId.match(/^youtube:comment:([^:]+):/);
+    const videoId =
+      (typeof ev?.youtube_video_id === "string" && ev.youtube_video_id.trim()) ||
+      (ytMatch ? ytMatch[1] : "");
+    if (videoId) {
+      const cid = postId.split(":").pop();
+      return cid && cid !== videoId
+        ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&lc=${encodeURIComponent(cid)}`
+        : `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
     }
   }
 
@@ -441,6 +486,9 @@ function normalizePlatformDisplay(platform?: string | null): {
   if (p === "telegram" || p === "tg") {
     return { name: "Telegram", src: "Telegram", tag: "TG", color: "#0088cc" };
   }
+  if (p === "youtube" || p === "yt") {
+    return { name: "YouTube", src: "YouTube", tag: "YT", color: "#ff0000" };
+  }
   return { name: "X", src: "X (Twitter)", tag: "X", color: "#000000" };
 }
 
@@ -484,7 +532,15 @@ function isPostRelevantToTrend(ev: any, trendLabel: string): boolean {
     tokens.every((tok) => new RegExp(`(?<![a-z0-9])${tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "i").test(lowerText));
 
   const plat = String(ev.platform || "").toLowerCase();
-  if ((plat === "reddit" || plat === "rd") && tokens.length >= 2 && !hasCompactMatch && !hasAllTokens) {
+  const matchedTerms: string[] = Array.isArray(ev?.matched_terms)
+    ? ev.matched_terms.map((t: any) => String(t || "").trim()).filter(Boolean)
+    : [];
+  const hasBilingualTermHit = matchedTerms.some((term) => {
+    const tNorm = term.replace(/^#/, "").replace(/_/g, " ").trim().toLowerCase();
+    return tNorm.length >= 3 && (lowerText.includes(tNorm) || tNorm.split(/\s+/).filter((w) => w.length >= 3).every((w) => lowerText.includes(w)));
+  });
+
+  if ((plat === "reddit" || plat === "rd") && tokens.length >= 2 && !hasCompactMatch && !hasAllTokens && !hasBilingualTermHit) {
     return false;
   }
 
@@ -865,7 +921,7 @@ const STATE_DIGITAL_WEIGHT: Record<string, number> = {
 
 function buildRegionalBaselineScores(
   events: any[],
-  platformMix: { X: number; Reddit: number; Telegram: number }
+  platformMix: { X: number; Reddit: number; Telegram: number; YouTube?: number }
 ): Record<string, number> {
   const langTallies: Record<string, number> = {};
   for (const ev of events) {
@@ -911,7 +967,7 @@ function buildRegionalBaselineScores(
 function resolveGeoScoresAndOrigin(params: {
   googleRegions: any[];
   events: any[];
-  platformMix: { X: number; Reddit: number; Telegram: number };
+  platformMix: { X: number; Reddit: number; Telegram: number; YouTube?: number };
 }): {
   stateScores: Record<string, number>;
   hubs: string[];
@@ -1326,6 +1382,7 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
       COALESCE(ev_stats.x_count, 0)::int AS x_count,
       COALESCE(ev_stats.reddit_count, 0)::int AS reddit_count,
       COALESCE(ev_stats.telegram_count, 0)::int AS telegram_count,
+      COALESCE(ev_stats.youtube_count, 0)::int AS youtube_count,
       COALESCE(ev_stats.follower_reach, 0)::bigint AS follower_reach,
       COALESCE(ev_stats.unique_authors, 0)::int AS unique_authors,
       ev_stats.earliest_post_at,
@@ -1344,6 +1401,7 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
         COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('x', 'twitter')) AS x_count,
         COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('reddit', 'rd')) AS reddit_count,
         COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('telegram', 'tg')) AS telegram_count,
+        COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('youtube', 'yt')) AS youtube_count,
         COALESCE(SUM(COALESCE(a.follower_count, 0)), 0) AS follower_reach,
         COUNT(DISTINCT e.author_id) AS unique_authors,
         MIN(COALESCE(e.published_at, e.observed_at)) AS earliest_post_at,
@@ -1410,6 +1468,7 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
         urls,
         reddit_permalink,
         telegram_channel,
+        youtube_video_id,
         content_text,
         title,
         published_at,
@@ -1433,6 +1492,7 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
           e.urls,
           (e.platform_data->>'permalink') AS reddit_permalink,
           (e.platform_data->>'channelUsername') AS telegram_channel,
+          (e.platform_data->>'videoId') AS youtube_video_id,
           LEFT(e.content_text, 400) AS content_text,
           LEFT(e.title, 200) AS title,
           e.published_at,
@@ -1526,18 +1586,18 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
       X: Number(r.x_count || 0),
       Reddit: Number(r.reddit_count || 0),
       Telegram: Number(r.telegram_count || 0),
+      YouTube: Number(r.youtube_count || 0),
     };
     const platformMix =
       totalEvents > 0
-        ? {
-            X: Math.round((platCounts.X / totalEvents) * 100),
-            Reddit: Math.round((platCounts.Reddit / totalEvents) * 100),
-            Telegram: Math.max(
-              0,
-              100 - Math.round((platCounts.X / totalEvents) * 100) - Math.round((platCounts.Reddit / totalEvents) * 100)
-            ),
-          }
-        : { X: 50, Reddit: 25, Telegram: 25 };
+        ? (() => {
+            const xPct = Math.round((platCounts.X / totalEvents) * 100);
+            const rPct = Math.round((platCounts.Reddit / totalEvents) * 100);
+            const tPct = Math.round((platCounts.Telegram / totalEvents) * 100);
+            const yPct = Math.max(0, 100 - xPct - rPct - tPct);
+            return { X: xPct, Reddit: rPct, Telegram: tPct, YouTube: yPct };
+          })()
+        : { X: 40, Reddit: 20, Telegram: 20, YouTube: 20 };
 
     const vol = Math.max(totalEvents, Number(r.total_snap_posts || 0));
     const reach = Math.max(Number(r.max_reach || 0), Number(r.follower_reach || 0), vol * 120);
@@ -1558,7 +1618,13 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
 
     const topPosts = trendEvents.slice(0, 3).map((ev) => {
       const p = normalizePlatformDisplay(ev.platform);
-      const rawText = (ev.title || ev.content_text || r.canonical_label).replace(/\s+/g, " ").trim();
+      const rawText = (
+        p.name === "YouTube"
+          ? ev.content_text || ev.title || r.canonical_label
+          : ev.title || ev.content_text || r.canonical_label
+      )
+        .replace(/\s+/g, " ")
+        .trim();
       const snippet = rawText.length > 130 ? rawText.slice(0, 127) + "..." : rawText;
       const rawHandle = ev.handle ? String(ev.handle).trim() : "";
       const author =
@@ -1590,7 +1656,7 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
     const desc =
       r.description ||
       r.sentiment_data?.narrative?.text ||
-      `Live tracked topic with ${vol} collected posts across X, Reddit, and Telegram${kw.length ? ` — related tags: #${kw.slice(0, 3).join(", #")}` : ""}.`;
+      `Live tracked topic with ${vol} collected posts across X, Reddit, Telegram, and YouTube${kw.length ? ` — related tags: #${kw.slice(0, 3).join(", #")}` : ""}.`;
 
     const cleanLabel = r.canonical_label;
     return {
@@ -1674,13 +1740,13 @@ async function persistBundleAndBuiltToRedis(
   extraBuilt?: { range: string; detail: LiveTrendDetail }
 ) {
   const tasks: Promise<void>[] = [
-    setSwrJson(`${REDIS_CACHE_PREFIX}detail2:${bundle.id}`, bundle, REDIS_HARD_TTL_SEC, fetchedAt),
-    setSwrJson(`${REDIS_CACHE_PREFIX}built2:${bundle.id}:1H`, built1H, REDIS_HARD_TTL_SEC, fetchedAt),
+    setSwrJson(`${REDIS_CACHE_PREFIX}detail3:${bundle.id}`, bundle, REDIS_HARD_TTL_SEC, fetchedAt),
+    setSwrJson(`${REDIS_CACHE_PREFIX}built3:${bundle.id}:1H`, built1H, REDIS_HARD_TTL_SEC, fetchedAt),
   ];
   if (extraBuilt && extraBuilt.range !== "1H") {
     tasks.push(
       setSwrJson(
-        `${REDIS_CACHE_PREFIX}built2:${bundle.id}:${extraBuilt.range}`,
+        `${REDIS_CACHE_PREFIX}built3:${bundle.id}:${extraBuilt.range}`,
         extraBuilt.detail,
         REDIS_HARD_TTL_SEC,
         fetchedAt
@@ -1759,6 +1825,24 @@ function scheduleBackgroundDetailRefresh(
   });
 }
 
+async function ensurePressAndDomainIntel(detail: LiveTrendDetail): Promise<LiveTrendDetail> {
+  if (detail.pressIntel && detail.pressIntel.articles?.length >= 0) {
+    return detail;
+  }
+  try {
+    const livePress = await getOrFetchPressIntel(detail.name, {
+      snapshotPressIntel: detail.pressIntel,
+      socialEmo: detail.emo,
+    });
+    if (livePress) {
+      detail.pressIntel = livePress;
+    }
+  } catch {
+    // non-fatal press fetch
+  }
+  return detail;
+}
+
 export async function getLiveTrendDetail(
   idOrQuery: string,
   range: string = "1H",
@@ -1789,7 +1873,7 @@ export async function getLiveTrendDetail(
         const memBundle = cache.detailBundles.get(candidateId)?.data;
         scheduleBackgroundDetailRefresh(pool, cache, candidateId, range, memBuilt.fetchedAt, memBundle, memBuilt.data);
       }
-      return memBuilt.data;
+      return ensurePressAndDomainIntel(memBuilt.data);
     }
 
     const memBundle = cache.detailBundles.get(candidateId);
@@ -1799,13 +1883,13 @@ export async function getLiveTrendDetail(
       if (memBundle.expiresAt <= now) {
         scheduleBackgroundDetailRefresh(pool, cache, candidateId, range, memBundle.fetchedAt, memBundle.data, built);
       }
-      return built;
+      return ensurePressAndDomainIntel(built);
     }
 
-    const redisBuilt = await getSwrJson<LiveTrendDetail>(`${REDIS_CACHE_PREFIX}built2:${candidateId}:${range}`);
+    const redisBuilt = await getSwrJson<LiveTrendDetail>(`${REDIS_CACHE_PREFIX}built3:${candidateId}:${range}`);
     if (redisBuilt?.data) {
       // Only reuse pre-built cache if its timestamp matches latest cached raw bundle
-      const redisBundleCheck = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail2:${candidateId}`);
+      const redisBundleCheck = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail3:${candidateId}`);
       if (!redisBundleCheck || redisBundleCheck.fetchedAt <= redisBuilt.fetchedAt) {
         const expiresAt = Math.max(now + 15_000, redisBuilt.fetchedAt + DETAIL_SOFT_TTL_MS);
         setBoundedBuiltCache(cache, builtKey, redisBuilt.data, expiresAt, redisBuilt.fetchedAt);
@@ -1823,18 +1907,18 @@ export async function getLiveTrendDetail(
             redisBuilt.data
           );
         }
-        return redisBuilt.data;
+        return ensurePressAndDomainIntel(redisBuilt.data);
       }
     }
 
-    const redisBundle = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail2:${candidateId}`);
+    const redisBundle = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail3:${candidateId}`);
     if (redisBundle?.data && redisBundle.data.id) {
       const expiresAt = Math.max(now + 15_000, redisBundle.fetchedAt + DETAIL_SOFT_TTL_MS);
       cacheBundleAndAliasesInMemory(cache, redisBundle.data, redisBundle.fetchedAt, expiresAt, aliasKey);
       const built = buildTrendDetailFromEvents({ ...redisBundle.data, range });
       setBoundedBuiltCache(cache, builtKey, built, expiresAt, redisBundle.fetchedAt);
       void setSwrJson(
-        `${REDIS_CACHE_PREFIX}built2:${candidateId}:${range}`,
+        `${REDIS_CACHE_PREFIX}built3:${candidateId}:${range}`,
         built,
         REDIS_HARD_TTL_SEC,
         redisBundle.fetchedAt
@@ -1850,7 +1934,7 @@ export async function getLiveTrendDetail(
           built
         );
       }
-      return built;
+      return ensurePressAndDomainIntel(built);
     }
   }
 
@@ -1888,11 +1972,228 @@ export async function getLiveTrendDetail(
 
   const builtKey = `${bundle.id}::${range}`;
   const cachedBuilt = cache.builtDetails.get(builtKey);
-  if (cachedBuilt) return cachedBuilt.data;
+  if (cachedBuilt) return ensurePressAndDomainIntel(cachedBuilt.data);
 
   const built = buildTrendDetailFromEvents({ ...bundle, range });
   setBoundedBuiltCache(cache, builtKey, built, Date.now() + DETAIL_SOFT_TTL_MS, Date.now());
-  return built;
+  return ensurePressAndDomainIntel(built);
+}
+
+const WINDOW_INTERVAL_DEFS = [
+  { key: "1H", col: "1h", sql: "1 hour", ms: 1 * 3600_000 },
+  { key: "3H", col: "3h", sql: "3 hours", ms: 3 * 3600_000 },
+  { key: "6H", col: "6h", sql: "6 hours", ms: 6 * 3600_000 },
+  { key: "12H", col: "12h", sql: "12 hours", ms: 12 * 3600_000 },
+  { key: "1D", col: "1d", sql: "24 hours", ms: 24 * 3600_000 },
+  { key: "7D", col: "7d", sql: "7 days", ms: 7 * 86400_000 },
+  { key: "30D", col: "30d", sql: "30 days", ms: 30 * 86400_000 },
+] as const;
+
+function buildWindowStatsFromRow(row: any, allTimeVol: number): WindowStatsMap {
+  const out: WindowStatsMap = {};
+  let prevVol = 0;
+  let prevReach = 0;
+
+  for (const w of DETAIL_WINDOW_SPECS) {
+    const evCount = Number(row?.[`ev_${w.col}`] || 0);
+    const snapPosts = Number(row?.[`sp_${w.col}`] || 0);
+    const snapReach = Number(row?.[`sr_${w.col}`] || 0);
+    const followerReach = Number(row?.[`fr_${w.col}`] || 0);
+
+    const rawVol = Math.max(evCount, snapPosts);
+    prevVol = Math.max(prevVol, rawVol);
+    if (allTimeVol > 0) prevVol = Math.min(allTimeVol, prevVol);
+
+    const rawReach = Math.max(snapReach, followerReach, prevVol * 120);
+    prevReach = Math.max(prevReach, rawReach);
+
+    out[w.key] = {
+      vol: prevVol,
+      reach: prevReach,
+      eventCount: evCount,
+    };
+  }
+  return out;
+}
+
+function computeWindowStatsFromArrays(
+  events: any[],
+  snapshots: any[],
+  allTimeVol: number
+): WindowStatsMap {
+  const datedEvents = events
+    .map((ev) => ({
+      ts: new Date(ev?.published_at || ev?.observed_at || 0).getTime(),
+      authorKey: String(ev?.author_external_id || ev?.handle || ev?.id || ""),
+      followers: Number(ev?.follower_count || 0),
+    }))
+    .filter((e) => Number.isFinite(e.ts) && e.ts > 0);
+
+  const datedSnaps = snapshots
+    .map((s) => ({
+      ts: new Date(s?.captured_at || s?.created_at || 0).getTime(),
+      posts: Number(s?.post_count || 0),
+      reach: Number(s?.reach || 0),
+    }))
+    .filter((s) => Number.isFinite(s.ts) && s.ts > 0);
+
+  const maxEvTs = datedEvents.reduce((m, e) => Math.max(m, e.ts), 0);
+  const maxSnapTs = datedSnaps.reduce((m, s) => (s.posts > 0 ? Math.max(m, s.ts) : m), 0);
+  const refTs = Math.max(maxEvTs, maxSnapTs) || Date.now();
+
+  const authorMap = new Map<string, { latestTs: number; followers: number }>();
+  for (const ev of datedEvents) {
+    const prev = authorMap.get(ev.authorKey);
+    if (!prev) {
+      authorMap.set(ev.authorKey, { latestTs: ev.ts, followers: ev.followers });
+    } else {
+      prev.latestTs = Math.max(prev.latestTs, ev.ts);
+      prev.followers = Math.max(prev.followers, ev.followers);
+    }
+  }
+  const uniqueAuthors = Array.from(authorMap.values());
+
+  const out: WindowStatsMap = {};
+  let prevVol = 0;
+  let prevReach = 0;
+
+  for (const w of DETAIL_WINDOW_SPECS) {
+    const cutoff = refTs - w.ms;
+    const evCount = datedEvents.filter((e) => e.ts >= cutoff).length;
+    const snapInWin = datedSnaps.filter((s) => s.ts >= cutoff);
+    const snapPosts = snapInWin.reduce((sum, s) => sum + s.posts, 0);
+    const snapReach = snapInWin.reduce((mx, s) => Math.max(mx, s.reach), 0);
+    const followerReach = uniqueAuthors.reduce(
+      (sum, a) => (a.latestTs >= cutoff ? sum + a.followers : sum),
+      0
+    );
+
+    const rawVol = Math.max(evCount, snapPosts);
+    prevVol = Math.max(prevVol, rawVol);
+    if (allTimeVol > 0) prevVol = Math.min(allTimeVol, prevVol);
+
+    const rawReach = Math.max(snapReach, followerReach, prevVol * 120);
+    prevReach = Math.max(prevReach, rawReach);
+
+    out[w.key] = {
+      vol: prevVol,
+      reach: prevReach,
+      eventCount: evCount,
+    };
+  }
+  return out;
+}
+
+async function fetchTrendRowWithWindowStats(
+  pool: NonNullable<ReturnType<typeof getDbPool>>,
+  matchByUuid: boolean,
+  raw: string,
+  stripped: string
+): Promise<any | null> {
+  const evWindowSelect = WINDOW_INTERVAL_DEFS.map(
+    (w) =>
+      `COUNT(*) FILTER (WHERE COALESCE(e.published_at, e.observed_at) >= a.ref_ts - interval '${w.sql}')::int AS ev_${w.col}`
+  ).join(",\n        ");
+  const snapWindowSelect = WINDOW_INTERVAL_DEFS.map(
+    (w) =>
+      `COALESCE(SUM(ts.post_count) FILTER (WHERE ts.captured_at >= a.ref_ts - interval '${w.sql}'), 0)::int AS sp_${w.col},\n        ` +
+      `COALESCE(MAX(ts.reach) FILTER (WHERE ts.captured_at >= a.ref_ts - interval '${w.sql}'), 0)::bigint AS sr_${w.col}`
+  ).join(",\n        ");
+  const frWindowSelect = WINDOW_INTERVAL_DEFS.map(
+    (w) =>
+      `COALESCE(SUM(follower_count) FILTER (WHERE latest_ts >= a.ref_ts - interval '${w.sql}'), 0)::bigint AS fr_${w.col}`
+  ).join(",\n        ");
+
+  const whereAndOrder = matchByUuid
+    ? `WHERE t.id = $1 LIMIT 1`
+    : `WHERE LOWER(t.trend_key) = LOWER($1)
+         OR LOWER(t.trend_key) = LOWER('trend:' || $1)
+         OR LOWER(t.trend_key) = LOWER('trend:#' || $2)
+         OR LOWER(t.canonical_label) = LOWER($1)
+         OR REPLACE(LOWER(t.canonical_label), '#', '') = $2
+         OR LOWER(t.canonical_label) LIKE '%' || $2 || '%'
+       ORDER BY
+         CASE
+           WHEN LOWER(t.canonical_label) = LOWER($1) OR REPLACE(LOWER(t.canonical_label), '#', '') = $2 THEN 0
+           ELSE 1
+         END,
+         ev_cnt DESC
+       LIMIT 1`;
+
+  const sql = `
+    SELECT
+      t.id,
+      t.trend_key,
+      t.canonical_label,
+      t.description,
+      t.status,
+      t.last_seen_at,
+      COALESCE(ev_stats.event_count, 0)::int AS ev_cnt,
+      COALESCE(ev_stats.x_count, 0)::int AS x_count,
+      COALESCE(ev_stats.reddit_count, 0)::int AS reddit_count,
+      COALESCE(ev_stats.telegram_count, 0)::int AS telegram_count,
+      COALESCE(ev_stats.youtube_count, 0)::int AS youtube_count,
+      COALESCE(ev_stats.unique_authors, 0)::int AS unique_authors,
+      ev_stats.earliest_post_at,
+      ev_stats.latest_post_at,
+      COALESCE(snap_stats.total_snap_posts, 0)::int AS total_snap_posts,
+      COALESCE(snap_stats.max_snap_reach, 0)::bigint AS max_snap_reach,
+      COALESCE(fr_stats.fr_all, 0)::bigint AS fr_all,
+      ${WINDOW_INTERVAL_DEFS.map((w) => `COALESCE(ev_stats.ev_${w.col}, 0)::int AS ev_${w.col}`).join(", ")},
+      ${WINDOW_INTERVAL_DEFS.map((w) => `COALESCE(snap_stats.sp_${w.col}, 0)::int AS sp_${w.col}`).join(", ")},
+      ${WINDOW_INTERVAL_DEFS.map((w) => `COALESCE(snap_stats.sr_${w.col}, 0)::bigint AS sr_${w.col}`).join(", ")},
+      ${WINDOW_INTERVAL_DEFS.map((w) => `COALESCE(fr_stats.fr_${w.col}, 0)::bigint AS fr_${w.col}`).join(", ")}
+    FROM trends t
+    LEFT JOIN LATERAL (
+      SELECT GREATEST(
+        (SELECT MAX(COALESCE(e.published_at, e.observed_at)) FROM trend_events te JOIN events e ON e.id = te.event_id WHERE te.trend_id = t.id),
+        (SELECT MAX(ts.captured_at) FROM trend_snapshots ts WHERE ts.trend_id = t.id AND COALESCE(ts.post_count, 0) > 0)
+      ) AS ref_ts
+    ) a ON true
+    LEFT JOIN LATERAL (
+      SELECT
+        COUNT(*) AS event_count,
+        COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('x', 'twitter')) AS x_count,
+        COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('reddit', 'rd')) AS reddit_count,
+        COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('telegram', 'tg')) AS telegram_count,
+        COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('youtube', 'yt')) AS youtube_count,
+        COUNT(DISTINCT e.author_id) AS unique_authors,
+        MIN(COALESCE(e.published_at, e.observed_at)) AS earliest_post_at,
+        MAX(COALESCE(e.published_at, e.observed_at)) AS latest_post_at,
+        ${evWindowSelect}
+      FROM trend_events te
+      JOIN events e ON e.id = te.event_id
+      WHERE te.trend_id = t.id
+    ) ev_stats ON true
+    LEFT JOIN LATERAL (
+      SELECT
+        COALESCE(SUM(ts.post_count), 0)::int AS total_snap_posts,
+        COALESCE(MAX(ts.reach), 0)::bigint AS max_snap_reach,
+        ${snapWindowSelect}
+      FROM trend_snapshots ts
+      WHERE ts.trend_id = t.id
+    ) snap_stats ON true
+    LEFT JOIN LATERAL (
+      SELECT
+        COALESCE(SUM(follower_count), 0)::bigint AS fr_all,
+        ${frWindowSelect}
+      FROM (
+        SELECT
+          COALESCE(e.author_id::text, e.id::text) AS author_key,
+          MAX(COALESCE(au.follower_count, 0)) AS follower_count,
+          MAX(COALESCE(e.published_at, e.observed_at)) AS latest_ts
+        FROM trend_events te
+        JOIN events e ON e.id = te.event_id
+        LEFT JOIN authors au ON au.id = e.author_id
+        WHERE te.trend_id = t.id
+        GROUP BY COALESCE(e.author_id::text, e.id::text)
+      ) dedup_authors
+    ) fr_stats ON true
+    ${whereAndOrder}
+  `;
+
+  const res = await pool.query(sql, matchByUuid ? [raw] : [raw, stripped]);
+  return res.rows[0] || null;
 }
 
 async function fetchDetailBundleFromDb(
@@ -1904,96 +2205,13 @@ async function fetchDetailBundleFromDb(
   const cache = getTrendsCache();
   let trendRow: any = null;
 
-      if (UUID_REGEX.test(raw)) {
-        const res = await pool.query(
-          `
-          SELECT
-            t.id,
-            t.trend_key,
-            t.canonical_label,
-            t.description,
-            t.status,
-            t.last_seen_at,
-            COALESCE(ev_stats.event_count, 0)::int AS ev_cnt,
-            COALESCE(ev_stats.x_count, 0)::int AS x_count,
-            COALESCE(ev_stats.reddit_count, 0)::int AS reddit_count,
-            COALESCE(ev_stats.telegram_count, 0)::int AS telegram_count,
-            COALESCE(ev_stats.unique_authors, 0)::int AS unique_authors,
-            ev_stats.earliest_post_at,
-            ev_stats.latest_post_at,
-            COALESCE((SELECT SUM(ts.post_count) FROM trend_snapshots ts WHERE ts.trend_id = t.id), 0)::int AS total_snap_posts
-          FROM trends t
-          LEFT JOIN LATERAL (
-            SELECT
-              COUNT(*) AS event_count,
-              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('x', 'twitter')) AS x_count,
-              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('reddit', 'rd')) AS reddit_count,
-              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('telegram', 'tg')) AS telegram_count,
-              COUNT(DISTINCT e.author_id) AS unique_authors,
-              MIN(COALESCE(e.published_at, e.observed_at)) AS earliest_post_at,
-              MAX(COALESCE(e.published_at, e.observed_at)) AS latest_post_at
-            FROM trend_events te
-            JOIN events e ON e.id = te.event_id
-            WHERE te.trend_id = t.id
-          ) ev_stats ON true
-          WHERE t.id = $1
-          LIMIT 1
-          `,
-          [raw]
-        );
-        trendRow = res.rows[0] || null;
-      }
+  if (UUID_REGEX.test(raw)) {
+    trendRow = await fetchTrendRowWithWindowStats(pool, true, raw, stripped);
+  }
 
-      if (!trendRow && raw) {
-        const res = await pool.query(
-          `
-          SELECT
-            t.id,
-            t.trend_key,
-            t.canonical_label,
-            t.description,
-            t.status,
-            t.last_seen_at,
-            COALESCE(ev_stats.event_count, 0)::int AS ev_cnt,
-            COALESCE(ev_stats.x_count, 0)::int AS x_count,
-            COALESCE(ev_stats.reddit_count, 0)::int AS reddit_count,
-            COALESCE(ev_stats.telegram_count, 0)::int AS telegram_count,
-            COALESCE(ev_stats.unique_authors, 0)::int AS unique_authors,
-            ev_stats.earliest_post_at,
-            ev_stats.latest_post_at,
-            COALESCE((SELECT SUM(ts.post_count) FROM trend_snapshots ts WHERE ts.trend_id = t.id), 0)::int AS total_snap_posts
-          FROM trends t
-          LEFT JOIN LATERAL (
-            SELECT
-              COUNT(*) AS event_count,
-              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('x', 'twitter')) AS x_count,
-              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('reddit', 'rd')) AS reddit_count,
-              COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('telegram', 'tg')) AS telegram_count,
-              COUNT(DISTINCT e.author_id) AS unique_authors,
-              MIN(COALESCE(e.published_at, e.observed_at)) AS earliest_post_at,
-              MAX(COALESCE(e.published_at, e.observed_at)) AS latest_post_at
-            FROM trend_events te
-            JOIN events e ON e.id = te.event_id
-            WHERE te.trend_id = t.id
-          ) ev_stats ON true
-          WHERE LOWER(t.trend_key) = LOWER($1)
-             OR LOWER(t.trend_key) = LOWER('trend:' || $1)
-             OR LOWER(t.trend_key) = LOWER('trend:#' || $2)
-             OR LOWER(t.canonical_label) = LOWER($1)
-             OR REPLACE(LOWER(t.canonical_label), '#', '') = $2
-             OR LOWER(t.canonical_label) LIKE '%' || $2 || '%'
-          ORDER BY
-            CASE
-              WHEN LOWER(t.canonical_label) = LOWER($1) OR REPLACE(LOWER(t.canonical_label), '#', '') = $2 THEN 0
-              ELSE 1
-            END,
-            ev_cnt DESC
-          LIMIT 1
-          `,
-          [raw, stripped]
-        );
-        trendRow = res.rows[0] || null;
-      }
+  if (!trendRow && raw) {
+    trendRow = await fetchTrendRowWithWindowStats(pool, false, raw, stripped);
+  }
 
       // Fallback: search inside events content_text or hashtags if query didn't match trend name
       if (!trendRow && raw) {
@@ -2125,8 +2343,11 @@ async function fetchDetailBundleFromDb(
             platform,
             platform_post_id,
             urls,
+            matched_terms,
+            retrieval_query,
             reddit_permalink,
             telegram_channel,
+            youtube_video_id,
             content_text,
             title,
             published_at,
@@ -2159,8 +2380,11 @@ async function fetchDetailBundleFromDb(
               e.platform,
               e.platform_post_id,
               e.urls,
+              (e.retrieval->'matchedTerms') AS matched_terms,
+              (e.source->>'retrievalQuery') AS retrieval_query,
               (e.platform_data->>'permalink') AS reddit_permalink,
               (e.platform_data->>'channelUsername') AS telegram_channel,
+              (e.platform_data->>'videoId') AS youtube_video_id,
               LEFT(e.content_text, 600) AS content_text,
               LEFT(e.title, 220) AS title,
               e.published_at,
@@ -2253,9 +2477,17 @@ async function fetchDetailBundleFromDb(
               ntl.batch_count,
               ntl.relevant_event_count,
               ntl.latest_sentiment,
-              ntl.latest_stance
+              ntl.latest_stance,
+              np.id AS cluster_id,
+              np.label AS cluster_label,
+              np.status AS cluster_status,
+              np.narrative_count AS cluster_narrative_count
             FROM narrative_trend_links ntl
             JOIN narratives n ON n.id = ntl.narrative_id
+            LEFT JOIN narrative_pool_memberships npm
+              ON npm.narrative_id = n.id AND npm.is_active = TRUE
+            LEFT JOIN narrative_pools np
+              ON np.id = npm.pool_id AND np.status IN ('established', 'provisional')
             WHERE ntl.trend_id = $1
             ORDER BY ntl.relevant_event_count DESC, ntl.last_seen_at DESC
             LIMIT 40
@@ -2311,6 +2543,10 @@ async function fetchDetailBundleFromDb(
         if (!mergedPoolMap.has(key)) mergedPoolMap.set(key, item);
       }
 
+      const totalEventCount = Number(trendRow.ev_cnt || eventsRes.rows.length);
+      const totalSnapPosts = Number(trendRow.total_snap_posts || 0);
+      const allTimeVol = Math.max(totalEventCount, totalSnapPosts, eventsRes.rows.length);
+
       return {
         id: trendRow.id,
         trendKey: trendRow.trend_key,
@@ -2324,8 +2560,8 @@ async function fetchDetailBundleFromDb(
         narrativeEventLinks: narEventsRes.rows,
         narrativeSnapshots: narSnapsRes.rows,
         networkRels: netRes.rows,
-        totalEventCount: Number(trendRow.ev_cnt || eventsRes.rows.length),
-        totalSnapPosts: Number(trendRow.total_snap_posts || 0),
+        totalEventCount,
+        totalSnapPosts,
         uniqueAuthors: Number(trendRow.unique_authors || 0),
         earliestPostAt: trendRow.earliest_post_at ? new Date(trendRow.earliest_post_at).toISOString() : null,
         latestPostAt: trendRow.latest_post_at ? new Date(trendRow.latest_post_at).toISOString() : null,
@@ -2333,7 +2569,9 @@ async function fetchDetailBundleFromDb(
           X: Number(trendRow.x_count || 0),
           Reddit: Number(trendRow.reddit_count || 0),
           Telegram: Number(trendRow.telegram_count || 0),
+          YouTube: Number(trendRow.youtube_count || 0),
         },
+        windowStats: buildWindowStatsFromRow(trendRow, allTimeVol),
       };
 }
 
@@ -2355,7 +2593,8 @@ function buildTrendDetailFromEvents(params: {
   uniqueAuthors?: number;
   earliestPostAt?: string | null;
   latestPostAt?: string | null;
-  platformTotals?: { X: number; Reddit: number; Telegram: number };
+  platformTotals?: { X: number; Reddit: number; Telegram: number; YouTube: number };
+  windowStats?: WindowStatsMap;
   range: string;
 }): LiveTrendDetail {
   const {
@@ -2377,6 +2616,7 @@ function buildTrendDetailFromEvents(params: {
     earliestPostAt,
     latestPostAt,
     platformTotals,
+    windowStats,
     range,
   } = params;
 
@@ -2389,7 +2629,7 @@ function buildTrendDetailFromEvents(params: {
 
   // Keywords, platform mix, languages, reach
   const tagCounts = new Map<string, number>();
-  const platCounts = { X: 0, Reddit: 0, Telegram: 0 };
+  const platCounts = { X: 0, Reddit: 0, Telegram: 0, YouTube: 0 };
   const langCounts: Record<string, number> = { English: 0, Hindi: 0, Hinglish: 0, Regional: 0 };
   let followerReach = 0;
 
@@ -2418,21 +2658,22 @@ function buildTrendDetailFromEvents(params: {
 
   const totalEvents = events.length;
   const effectivePlatTotal =
-    platformTotals && platformTotals.X + platformTotals.Reddit + platformTotals.Telegram > 0
+    platformTotals &&
+    platformTotals.X + platformTotals.Reddit + platformTotals.Telegram + platformTotals.YouTube > 0
       ? platformTotals
       : platCounts;
-  const platDenom = effectivePlatTotal.X + effectivePlatTotal.Reddit + effectivePlatTotal.Telegram;
+  const platDenom =
+    effectivePlatTotal.X + effectivePlatTotal.Reddit + effectivePlatTotal.Telegram + effectivePlatTotal.YouTube;
   const platformMix =
     platDenom > 0
-      ? {
-          X: Math.round((effectivePlatTotal.X / platDenom) * 100),
-          Reddit: Math.round((effectivePlatTotal.Reddit / platDenom) * 100),
-          Telegram: Math.max(
-            0,
-            100 - Math.round((effectivePlatTotal.X / platDenom) * 100) - Math.round((effectivePlatTotal.Reddit / platDenom) * 100)
-          ),
-        }
-      : { X: 50, Reddit: 25, Telegram: 25 };
+      ? (() => {
+          const xPct = Math.round((effectivePlatTotal.X / platDenom) * 100);
+          const rPct = Math.round((effectivePlatTotal.Reddit / platDenom) * 100);
+          const tPct = Math.round((effectivePlatTotal.Telegram / platDenom) * 100);
+          const yPct = Math.max(0, 100 - xPct - rPct - tPct);
+          return { X: xPct, Reddit: rPct, Telegram: tPct, YouTube: yPct };
+        })()
+      : { X: 40, Reddit: 20, Telegram: 20, YouTube: 20 };
 
   const langTotal = Object.values(langCounts).reduce((a, b) => a + b, 0) || 1;
   const languages = Object.entries(langCounts).map(([label, cnt]) => ({
@@ -2444,13 +2685,23 @@ function buildTrendDetailFromEvents(params: {
 
   const totalSnapPosts = snapshots.reduce((sum, s) => sum + Number(s.post_count || 0), 0);
   const maxReach = Math.max(...snapshots.map((s) => Number(s.reach || 0)), 0);
-  const vol = Math.max(
+  const allTimeVol = Math.max(
     totalEvents,
     Number(totalEventCount || 0),
     totalSnapPosts,
     Number(totalSnapPostsFromDb || 0)
   );
-  const reach = Math.max(maxReach, followerReach, vol * 120);
+  const resolvedWindowStats = windowStats || computeWindowStatsFromArrays(events, snapshots, allTimeVol);
+  const activeBucket = resolvedWindowStats[range] || resolvedWindowStats["30D"];
+  const vol = activeBucket ? activeBucket.vol : allTimeVol;
+  const reach = activeBucket ? activeBucket.reach : Math.max(maxReach, followerReach, allTimeVol * 120);
+  const allTimeReach = Math.max(
+    maxReach,
+    followerReach,
+    allTimeVol * 120,
+    resolvedWindowStats["30D"]?.reach || 0,
+    reach
+  );
   const analyticsGrowth = latestSnap?.analytics?.growthPercent;
   const growth =
     typeof analyticsGrowth === "number" && Number.isFinite(analyticsGrowth) && snapshots.length < 2
@@ -2519,7 +2770,7 @@ function buildTrendDetailFromEvents(params: {
     bucketCount,
     range,
     rawForecastPayload,
-    vol
+    allTimeVol
   );
 
   // Keep headline growth velocity consistent with the active time-series when snapshot deltas conflict or lag
@@ -2679,10 +2930,11 @@ function buildTrendDetailFromEvents(params: {
   });
 
   // Real feed posts (stratified round-robin across X, Reddit, and Telegram so no single platform crowds out others)
-  const feedByPlatform: Record<"X" | "Reddit" | "Telegram", any[]> = {
+  const feedByPlatform: Record<"X" | "Reddit" | "Telegram" | "YouTube", any[]> = {
     X: [],
     Reddit: [],
     Telegram: [],
+    YouTube: [],
   };
   const authorCounts = new Map<string, number>();
   for (const ev of candidateEvents) {
@@ -2694,8 +2946,8 @@ function buildTrendDetailFromEvents(params: {
     feedByPlatform[p.name].push(ev);
   }
   const stratifiedEvents: any[] = [];
-  const cursors = { X: 0, Reddit: 0, Telegram: 0 };
-  const order: Array<"X" | "Reddit" | "Telegram"> = ["X", "Reddit", "Telegram"];
+  const cursors = { X: 0, Reddit: 0, Telegram: 0, YouTube: 0 };
+  const order: Array<"X" | "Reddit" | "Telegram" | "YouTube"> = ["X", "Reddit", "Telegram", "YouTube"];
   const FEED_LIMIT = 36;
   while (stratifiedEvents.length < FEED_LIMIT) {
     let addedAny = false;
@@ -2785,7 +3037,7 @@ function buildTrendDetailFromEvents(params: {
     latestSnap?.analytics?.description ||
     narrativePool[0]?.narrative_text ||
     latestWithAffect?.sentiment_data?.narrative?.text ||
-    `Real-time intelligence from ${vol} collected posts across X, Reddit, and Telegram${hubs.length ? `, concentrated in ${hubs.slice(0, 3).join(", ")}` : ""}.`;
+    `Real-time intelligence from ${allTimeVol} collected posts across X, Reddit, and Telegram${hubs.length ? `, concentrated in ${hubs.slice(0, 3).join(", ")}` : ""}.`;
 
   return {
     id,
@@ -2794,6 +3046,9 @@ function buildTrendDetailFromEvents(params: {
     cat: inferCategory(name, kw),
     vol,
     reach,
+    allTimeVol,
+    allTimeReach,
+    activeRange: range,
     growth: reconciledGrowth,
     desc,
     emo,
@@ -2830,6 +3085,11 @@ function buildTrendDetailFromEvents(params: {
     demoMeta,
     geoMeta,
     forecastData,
+    pressIntel: latestSnap?.analytics?.pressIntel || [...snapshots].reverse().find((s) => s.analytics?.pressIntel)?.analytics?.pressIntel || null,
+    domainIntelligence:
+      analyzeDomainIntelligenceFromDbEvents(events).totalLinks > 0
+        ? analyzeDomainIntelligenceFromDbEvents(events)
+        : latestSnap?.analytics?.domainIntelligence || null,
   };
 }
 
@@ -2885,7 +3145,7 @@ function buildRealTimeSeries(
     // inside the selected window; otherwise align that platform's recently captured posts by
     // observed_at so live Reddit/Telegram activity isn't wiped to flat 0 on short or 30D views.
     const platformEffective: typeof allDated = [];
-    for (const plat of ["X", "Reddit", "Telegram"] as const) {
+    for (const plat of ["X", "Reddit", "Telegram", "YouTube"] as const) {
       const platRows = allDated.filter((e) => e.platform === plat);
       if (platRows.length === 0) continue;
 
@@ -2920,6 +3180,7 @@ function buildRealTimeSeries(
   const xCounts = new Array<number | null>(bucketCount).fill(0);
   const rCounts = new Array<number | null>(bucketCount).fill(0);
   const tCounts = new Array<number | null>(bucketCount).fill(0);
+  const yCounts = new Array<number | null>(bucketCount).fill(0);
   const bucketPosts: Array<Array<{ text: string; engagement: number }>> = Array.from(
     { length: bucketCount },
     () => []
@@ -2962,6 +3223,7 @@ function buildRealTimeSeries(
       const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor(((ev.ts - minTs) / span) * bucketCount)));
       if (ev.platform === "X") xCounts[idx] = (xCounts[idx] ?? 0) + 1;
       else if (ev.platform === "Reddit") rCounts[idx] = (rCounts[idx] ?? 0) + 1;
+      else if (ev.platform === "YouTube") yCounts[idx] = (yCounts[idx] ?? 0) + 1;
       else tCounts[idx] = (tCounts[idx] ?? 0) + 1;
       if (ev.text) {
         bucketPosts[idx].push({ text: ev.text, engagement: ev.engagement });
@@ -2973,17 +3235,19 @@ function buildRealTimeSeries(
     for (let i = 0; i < bucketCount; i++) {
       const bStart = minTs + i * bucketWidth;
       const bEnd = bStart + bucketWidth;
-      const sumBucket = (xCounts[i] ?? 0) + (rCounts[i] ?? 0) + (tCounts[i] ?? 0);
+      const sumBucket = (xCounts[i] ?? 0) + (rCounts[i] ?? 0) + (tCounts[i] ?? 0) + (yCounts[i] ?? 0);
       const hasSnapInBucket = snapTimes.some((st) => st >= bStart && st <= bEnd);
 
       if (bEnd < earliestTrackedTs && sumBucket === 0) {
         xCounts[i] = null;
         rCounts[i] = null;
         tCounts[i] = null;
+        yCounts[i] = null;
       } else if (sumBucket === 0 && !hasSnapInBucket && span >= 4 * 86400_000) {
         xCounts[i] = null;
         rCounts[i] = null;
         tCounts[i] = null;
+        yCounts[i] = null;
       }
     }
   } else if (googleTimeline.length >= 2) {
@@ -3004,8 +3268,9 @@ function buildRealTimeSeries(
   const totalCounts: (number | null)[] = xCounts.map((vx, i) => {
     const vr = rCounts[i];
     const vt = tCounts[i];
-    if (vx === null && vr === null && vt === null) return null;
-    return (vx ?? 0) + (vr ?? 0) + (vt ?? 0);
+    const vy = yCounts[i];
+    if (vx === null && vr === null && vt === null && vy === null) return null;
+    return (vx ?? 0) + (vr ?? 0) + (vt ?? 0) + (vy ?? 0);
   });
 
   const nonNullTotals = totalCounts.filter((v): v is number => v !== null);
@@ -3013,6 +3278,7 @@ function buildRealTimeSeries(
     ...xCounts.map((v) => v ?? 0),
     ...rCounts.map((v) => v ?? 0),
     ...tCounts.map((v) => v ?? 0),
+    ...yCounts.map((v) => v ?? 0),
     1
   );
   const totalPeak = Math.max(...nonNullTotals, platformPeak, 1);
@@ -3022,6 +3288,7 @@ function buildRealTimeSeries(
   const xNorm = normWith(xCounts, platformPeak);
   const rNorm = normWith(rCounts, platformPeak);
   const tNorm = normWith(tCounts, platformPeak);
+  const yNorm = normWith(yCounts, platformPeak);
   const totNorm = normWith(totalCounts, totalPeak);
 
   // Align spike markers directly with real peaks / sharp upward inflections on the total curve
@@ -3138,7 +3405,8 @@ function buildRealTimeSeries(
   const sumX = xNorm.reduce<number>((a, b) => a + (b ?? 0), 0);
   const sumR = rNorm.reduce<number>((a, b) => a + (b ?? 0), 0);
   const sumT = tNorm.reduce<number>((a, b) => a + (b ?? 0), 0);
-  const sumAll = Math.max(1, sumX + sumR + sumT);
+  const sumY = yNorm.reduce<number>((a, b) => a + (b ?? 0), 0);
+  const sumAll = Math.max(1, sumX + sumR + sumT + sumY);
 
   const totalTail = buildAnchoredTail(totNorm, targetTotalIndex);
   const projectedPeakIndex = Math.max(
@@ -3160,11 +3428,13 @@ function buildRealTimeSeries(
       X: xNorm,
       Reddit: rNorm,
       Telegram: tNorm,
+      YouTube: yNorm,
       total: totNorm,
       rawCounts: {
         X: xCounts,
         Reddit: rCounts,
         Telegram: tCounts,
+        YouTube: yCounts,
         total: totalCounts,
       },
       coverageStartLabel,
@@ -3172,6 +3442,7 @@ function buildRealTimeSeries(
         X: buildAnchoredTail(xNorm, Math.round(targetTotalIndex * Math.max(0.25, sumX / sumAll))),
         Reddit: buildAnchoredTail(rNorm, Math.round(targetTotalIndex * Math.max(0.1, sumR / sumAll))),
         Telegram: buildAnchoredTail(tNorm, Math.round(targetTotalIndex * Math.max(0.08, sumT / sumAll))),
+        YouTube: buildAnchoredTail(yNorm, Math.round(targetTotalIndex * Math.max(0.08, sumY / sumAll))),
         total: totalTail,
       },
     },
@@ -3342,8 +3613,9 @@ function buildRealNarratives(params: {
       ["X", 0],
       ["Reddit", 0],
       ["Telegram", 0],
+      ["YouTube", 0],
     ]);
-    const platBuckets: Record<Platform, any[]> = { X: [], Reddit: [], Telegram: [] };
+    const platBuckets: Record<Platform, any[]> = { X: [], Reddit: [], Telegram: [], YouTube: [] };
     for (const ev of narEvents) {
       const p = normalizePlatformDisplay(ev.platform).name;
       platMap.set(p, (platMap.get(p) || 0) + 1);
@@ -3354,8 +3626,8 @@ function buildRealNarratives(params: {
       .map(([platform, count]) => ({ platform, count }));
 
     const stratifiedNarPosts: any[] = [];
-    const platOrder: Platform[] = ["X", "Reddit", "Telegram"];
-    const pIdx: Record<Platform, number> = { X: 0, Reddit: 0, Telegram: 0 };
+    const platOrder: Platform[] = ["X", "Reddit", "Telegram", "YouTube"];
+    const pIdx: Record<Platform, number> = { X: 0, Reddit: 0, Telegram: 0, YouTube: 0 };
     while (stratifiedNarPosts.length < 8) {
       let pushed = false;
       for (const pk of platOrder) {
@@ -3480,6 +3752,14 @@ function buildRealNarratives(params: {
       updatedAt: item.updated_at || item.created_at,
       posts,
       emo: narrativeEmo,
+      ...(item.cluster_id
+        ? {
+            clusterId: String(item.cluster_id),
+            clusterLabel: String(item.cluster_label || ""),
+            clusterStatus: String(item.cluster_status || "provisional"),
+            clusterNarrativeCount: Number(item.cluster_narrative_count || 1),
+          }
+        : {}),
     });
   }
 

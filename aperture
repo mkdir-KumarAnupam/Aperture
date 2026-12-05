@@ -42,6 +42,7 @@ const TAG_STYLE = {
   producer: C.yellow,
   worker: C.magenta,
   web: C.blue,
+  docker: C.cyan,
   aperture: C.bold,
 };
 
@@ -283,7 +284,87 @@ function ensureEnvFiles({ needScraper = true, needNode = true, needWeb = true } 
   }
 }
 
-async function ensureRedis() {
+function isDockerDaemonRunning() {
+  const res = spawnSync("docker", ["info"], { stdio: "ignore" });
+  return res.status === 0;
+}
+
+function isDockerRedisRunning() {
+  const res = spawnSync(
+    "docker",
+    ["ps", "--filter", "name=^bullmq-redis$", "--filter", "status=running", "-q"],
+    { encoding: "utf8" }
+  );
+  return res.status === 0 && Boolean(res.stdout && res.stdout.trim());
+}
+
+async function ensureDockerDaemon() {
+  if (!cmdExists("docker")) {
+    logLine("docker", `${C.red}docker CLI not found.${C.reset} Install Docker Desktop and retry.`);
+    process.exit(1);
+  }
+  if (isDockerDaemonRunning()) {
+    logLine("docker", `${C.green}daemon ready${C.reset}`);
+    return true;
+  }
+  if (process.platform === "darwin" && fs.existsSync("/Applications/Docker.app")) {
+    logLine("docker", "Launching Docker Desktop (waiting up to 90s for engine)...");
+    spawnSync("open", ["-a", "Docker"], { stdio: "ignore" });
+    const ready = await waitUntil(() => isDockerDaemonRunning(), 90000, 1000);
+    if (!ready) {
+      logLine("docker", `${C.red}Docker Desktop did not become ready in time.${C.reset}`);
+      process.exit(1);
+    }
+    logLine("docker", `${C.green}Docker Desktop ready${C.reset}`);
+    return true;
+  }
+  logLine("docker", `${C.red}Docker daemon is not running.${C.reset} Start Docker and retry.`);
+  process.exit(1);
+}
+
+async function ensureRedis({ preferDocker = false } = {}) {
+  if (preferDocker) {
+    await ensureDockerDaemon();
+    const dockerRedisUp = isDockerRedisRunning();
+    if ((await isPortListening(6379)) && !dockerRedisUp) {
+      logLine("redis", "Stopping local redis-server so Docker container bullmq-redis can bind :6379...");
+      if (cmdExists("redis-cli")) {
+        spawnSync("redis-cli", ["shutdown"], { stdio: "ignore" });
+      }
+      killPattern("redis-server", "SIGTERM");
+      await waitUntil(async () => !(await isPortListening(6379)), 6000, 250);
+    }
+    if (!isDockerRedisRunning()) {
+      logLine("docker", "Starting BullMQ Redis container (dataIngestion/docker-compose.yml)...");
+      const up = spawnSync("docker", ["compose", "-f", path.join(INGEST_DIR, "docker-compose.yml"), "up", "-d"], {
+        cwd: ROOT,
+        stdio: "inherit",
+      });
+      if (up.status !== 0) {
+        logLine("docker", `${C.red}Failed to start Docker Redis container.${C.reset}`);
+        process.exit(up.status || 1);
+      }
+    }
+    let ok = await waitUntil(() => isPortListening(6379), 6000, 300);
+    if (!ok) {
+      logLine("docker", "Recreating BullMQ Redis container to restore :6379 port binding...");
+      const recreate = spawnSync(
+        "docker",
+        ["compose", "-f", path.join(INGEST_DIR, "docker-compose.yml"), "up", "-d", "--force-recreate"],
+        { cwd: ROOT, stdio: "inherit" }
+      );
+      if (recreate.status === 0) {
+        ok = await waitUntil(() => isPortListening(6379), 15000, 350);
+      }
+    }
+    if (!ok) {
+      logLine("redis", `${C.red}Docker Redis did not listen on :6379 in time.${C.reset}`);
+      process.exit(1);
+    }
+    logLine("redis", `${C.green}ready via Docker (bullmq-redis)${C.reset} on 127.0.0.1:6379`);
+    return true;
+  }
+
   if (await isPortListening(6379)) {
     logLine("redis", `${C.green}ready${C.reset} on 127.0.0.1:6379`);
     return true;
@@ -293,9 +374,10 @@ async function ensureRedis() {
   if (redisServer) {
     spawnSync(redisServer, ["--daemonize", "yes", "--appendonly", "yes", "--dir", INGEST_DIR], { stdio: "ignore" });
   } else if (cmdExists("docker")) {
-    spawnSync("docker", ["compose", "-f", path.join(INGEST_DIR, "docker-compose.yml"), "up", "-d"], { stdio: "ignore" });
+    await ensureDockerDaemon();
+    spawnSync("docker", ["compose", "-f", path.join(INGEST_DIR, "docker-compose.yml"), "up", "-d"], { stdio: "inherit" });
   }
-  const ok = await waitUntil(() => isPortListening(6379), 8000, 300);
+  const ok = await waitUntil(() => isPortListening(6379), 15000, 300);
   if (!ok) {
     logLine("redis", `${C.red}not listening on :6379.${C.reset} Start redis-server or Docker Desktop and retry.`);
     process.exit(1);
@@ -382,7 +464,8 @@ async function printStatus() {
   const badge = (ok, text) => `${ok ? C.green + "●" : C.red + "○"}${C.reset} ${text}`;
 
   console.log(`\n${C.bold}Aperture Stack Status${C.reset}`);
-  console.log(`  ${badge(redisUp, `Local Redis   ${redisUp ? `127.0.0.1:6379` : "stopped"}`)}`);
+  const dockerRedisMode = redisUp && isDockerRedisRunning();
+  console.log(`  ${badge(redisUp, `Local Redis   ${redisUp ? `127.0.0.1:6379${dockerRedisMode ? " (Docker: bullmq-redis)" : ""}` : "stopped"}`)}`);
   console.log(`  ${badge(apiRes.ok, `Scraper API   ${apiRes.ok ? `http://127.0.0.1:${SCRAPER_PORT} (v${apiRes.json?.collectorVersion || "?"})` : "stopped"}`)}`);
   console.log(`  ${badge(Boolean(daemonPid), `ScraperDaemon ${daemonPid ? `PID ${daemonPid}` : "stopped"}`)}`);
   console.log(`  ${badge(Boolean(producerPid), `Producer      ${producerPid ? `PID ${producerPid}` : "stopped"}`)}`);
@@ -434,19 +517,20 @@ async function runDoctor() {
   console.log("");
 }
 
-async function startStack({ needScraper, needNode, needWeb, withBlockchain, autoOpen }) {
+async function startStack({ needScraper, needNode, needWeb, withBlockchain, autoOpen, preferDocker }) {
   console.log(`\n${C.bold}${C.cyan}  APERTURE${C.reset} ${C.dim}— Unified Stack Launcher${C.reset}\n`);
 
   let venvPy = null;
   if (needScraper) venvPy = bootstrapPython({ installMissing: true });
   if (needNode || needWeb) bootstrapNode({ needWeb });
   ensureEnvFiles({ needScraper, needNode, needWeb });
-  if (needNode) await ensureRedis();
+  if (needNode) await ensureRedis({ preferDocker });
 
   await stopAll({ needScraper, needNode, needWeb, quiet: true });
 
   const children = new Map();
   let shuttingDown = false;
+  let reloadingBackend = false;
 
   const spawnManaged = (tag, cmd, args, cwd, extraEnv = {}, maxRestarts = 10, attempt = 0) => {
     const startedAt = Date.now();
@@ -459,7 +543,7 @@ async function startStack({ needScraper, needNode, needWeb, withBlockchain, auto
     pipeStream(tag, child.stdout, false);
     pipeStream(tag, child.stderr, true);
     child.on("exit", (code, sig) => {
-      if (shuttingDown) return;
+      if (shuttingDown || (reloadingBackend && tag !== "web")) return;
       logLine(tag, `${C.yellow}exited${C.reset} (code=${code}, signal=${sig || "none"})`);
       const uptimeMs = Date.now() - startedAt;
       const effectiveAttempt = uptimeMs >= 60_000 ? 0 : attempt;
@@ -468,11 +552,63 @@ async function startStack({ needScraper, needNode, needWeb, withBlockchain, auto
         const delayMs = Math.min(30_000, 1500 * Math.pow(2, nextAttempt - 1));
         logLine(tag, `restarting (${nextAttempt}/${maxRestarts}) in ${Math.round(delayMs / 1000)}s...`);
         setTimeout(() => {
-          if (!shuttingDown) spawnManaged(tag, cmd, args, cwd, extraEnv, maxRestarts, nextAttempt);
+          if (!shuttingDown && !(reloadingBackend && tag !== "web")) {
+            spawnManaged(tag, cmd, args, cwd, extraEnv, maxRestarts, nextAttempt);
+          }
         }, delayMs);
       }
     });
     return child;
+  };
+
+  const startBackendServices = async () => {
+    if (needScraper) {
+      logLine("api", `Starting FastAPI Scraper API on http://127.0.0.1:${SCRAPER_PORT}...`);
+      spawnManaged("api", venvPy, ["-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", String(SCRAPER_PORT)], SCRAPER_DIR);
+
+      const apiReady = await waitUntil(async () => (await httpGetJson(`http://127.0.0.1:${SCRAPER_PORT}/health`)).ok, 25000, 400);
+      if (!apiReady) {
+        logLine("api", `${C.red}failed health check within 25s${C.reset}`);
+        return false;
+      }
+      logLine("api", `${C.green}healthy${C.reset} at http://127.0.0.1:${SCRAPER_PORT}`);
+
+      logLine("daemon", "Starting scraper/daemon.py...");
+      spawnManaged("daemon", venvPy, ["daemon.py"], SCRAPER_DIR, {
+        SCRAPER_API_URL: process.env.SCRAPER_API_URL || `http://127.0.0.1:${SCRAPER_PORT}`,
+      });
+    }
+
+    if (needNode) {
+      logLine("producer", "Starting dataIngestion/producer.js...");
+      spawnManaged("producer", "node", ["producer.js"], INGEST_DIR);
+
+      logLine("worker", "Starting dataIngestion/worker.js...");
+      spawnManaged("worker", "node", ["worker.js"], INGEST_DIR);
+
+      if (withBlockchain) {
+        logLine("blockchain", "Starting dataIngestion/blockchain/api.js on :5050...");
+        spawnManaged("blockchain", "node", ["blockchain/api.js"], INGEST_DIR);
+      }
+    }
+    return true;
+  };
+
+  const reloadBackend = async () => {
+    if (shuttingDown || reloadingBackend) return;
+    reloadingBackend = true;
+    logLine("aperture", `${C.cyan}Reloading backend services to pick up updated .env config...${C.reset}`);
+    for (const tag of ["api", "daemon", "producer", "worker", "blockchain"]) {
+      const child = children.get(tag);
+      if (child && !child.killed) {
+        try { child.kill("SIGTERM"); } catch {}
+      }
+      children.delete(tag);
+    }
+    await stopAll({ needScraper, needNode, needWeb: false, quiet: true });
+    reloadingBackend = false;
+    await startBackendServices();
+    logLine("aperture", `${C.green}Backend services reloaded cleanly.${C.reset}`);
   };
 
   const shutdown = async () => {
@@ -492,35 +628,11 @@ async function startStack({ needScraper, needNode, needWeb, withBlockchain, auto
 
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  process.on("SIGUSR2", () => { void reloadBackend(); });
 
-  if (needScraper) {
-    logLine("api", `Starting FastAPI Scraper API on http://127.0.0.1:${SCRAPER_PORT}...`);
-    spawnManaged("api", venvPy, ["-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", String(SCRAPER_PORT)], SCRAPER_DIR);
-
-    const apiReady = await waitUntil(async () => (await httpGetJson(`http://127.0.0.1:${SCRAPER_PORT}/health`)).ok, 25000, 400);
-    if (!apiReady) {
-      logLine("api", `${C.red}failed health check within 25s${C.reset}`);
-      await shutdown();
-    }
-    logLine("api", `${C.green}healthy${C.reset} at http://127.0.0.1:${SCRAPER_PORT}`);
-
-    logLine("daemon", "Starting scraper/daemon.py...");
-    spawnManaged("daemon", venvPy, ["daemon.py"], SCRAPER_DIR, {
-      SCRAPER_API_URL: process.env.SCRAPER_API_URL || `http://127.0.0.1:${SCRAPER_PORT}`,
-    });
-  }
-
-  if (needNode) {
-    logLine("producer", "Starting dataIngestion/producer.js...");
-    spawnManaged("producer", "node", ["producer.js"], INGEST_DIR);
-
-    logLine("worker", "Starting dataIngestion/worker.js...");
-    spawnManaged("worker", "node", ["worker.js"], INGEST_DIR);
-
-    if (withBlockchain) {
-      logLine("aperture", "Starting dataIngestion/blockchain/api.js on :5050...");
-      spawnManaged("aperture", "node", ["blockchain/api.js"], INGEST_DIR);
-    }
+  const backendOk = await startBackendServices();
+  if (!backendOk) {
+    await shutdown();
   }
 
   if (needWeb && fs.existsSync(WEB_DIR)) {
@@ -576,6 +688,7 @@ ${C.bold}Commands:${C.reset}
   ./aperture stop       Stop all running Aperture services cleanly
 
 ${C.bold}Options:${C.reset}
+  --docker              Launch Docker Desktop if needed and run Redis via Docker
   --open                Open http://localhost:3000 in browser once ready
   --with-blockchain     Also launch dataIngestion/blockchain/api.js on :5050
   -h, --help            Show this help
@@ -587,11 +700,14 @@ ${C.bold}Options:${C.reset}
   let target = "all";
   let autoOpen = false;
   let withBlockchain = false;
+  let preferDocker = false;
 
   for (const arg of args) {
     if (arg === "-h" || arg === "--help" || arg === "help") {
       showHelp();
       process.exit(0);
+    } else if (arg === "--docker") {
+      preferDocker = true;
     } else if (arg === "--open") {
       autoOpen = true;
     } else if (arg === "--with-blockchain") {
@@ -631,5 +747,6 @@ ${C.bold}Options:${C.reset}
     needWeb: target === "all" || target === "node",
     withBlockchain,
     autoOpen,
+    preferDocker,
   });
 })();

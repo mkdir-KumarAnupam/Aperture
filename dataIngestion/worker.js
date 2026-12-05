@@ -77,6 +77,11 @@ const { generateForecast } = require("./forecasting/index");
 
 const { generateTrendDescription } = require("./groqClient");
 
+const {
+  analyzeDomainIntelligence,
+  fetchGoogleNewsIndia,
+} = require("./newsEnrichment");
+
 function getAnchorer() {
   if (process.env.BLOCKCHAIN_ENABLED !== "true") {
     return null;
@@ -95,7 +100,7 @@ function getAnchorer() {
 
 const SUPPORTED_SCHEMA_VERSION = "1.0.0";
 
-const SUPPORTED_PLATFORMS = ["x", "reddit", "telegram"];
+const SUPPORTED_PLATFORMS = ["x", "reddit", "telegram", "youtube"];
 
 const SENTIMENT_CONCURRENCY = Number(process.env.SENTIMENT_CONCURRENCY || 8);
 
@@ -123,6 +128,75 @@ let postgresConnectionPromise = null;
 // ============================================================================
 
 let processSentimentJob = null;
+let narrativeClusterModule = null;
+
+async function getNarrativeClusterer() {
+  if (narrativeClusterModule) return narrativeClusterModule;
+  try {
+    narrativeClusterModule = await import("./sentiment/src/narrativeClusterer.js");
+  } catch (err) {
+    console.warn(`[Clusterer] Unavailable (${err?.message || err}); skipping live assignment.`);
+    narrativeClusterModule = null;
+  }
+  return narrativeClusterModule;
+}
+
+const liveClusterQueue = [];
+let activeClusterTasks = 0;
+const MAX_ACTIVE_CLUSTER_TASKS = 2;
+
+function scheduleClusterDrain() {
+  while (activeClusterTasks < MAX_ACTIVE_CLUSTER_TASKS && liveClusterQueue.length > 0) {
+    const item = liveClusterQueue.shift();
+    activeClusterTasks++;
+    (async () => {
+      try {
+        const mod = await getNarrativeClusterer();
+        if (!mod || typeof mod.assignNarrativeToCluster !== "function") return;
+        const res = await mod.assignNarrativeToCluster({
+          narrative: item,
+          pool: pgPool,
+          cacheRedis: localSharedRedis,
+        });
+        if (res?.ok && !res.cached && res.action !== "already_assigned") {
+          log(
+            "Clusterer",
+            `Assigned narrative=${item.id.slice(0, 8)} -> pool=${String(res.poolId).slice(0, 8)} (${res.action}, sim=${Number(res.similarity || 0).toFixed(3)})`,
+          );
+          if (res.action === "assigned_and_promoted" && typeof mod.relabelPendingPools === "function") {
+            void mod.relabelPendingPools({ pool: pgPool, limit: 3 }).catch(() => {});
+          }
+        }
+      } catch (err) {
+        console.warn(`[Clusterer] Non-fatal async skip for ${item?.id?.slice(0, 8)}: ${err?.message || err}`);
+      } finally {
+        activeClusterTasks--;
+        scheduleClusterDrain();
+      }
+    })();
+  }
+}
+
+async function enqueueLiveNarrativeClustering(items) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  if (String(process.env.DISABLE_LIVE_NARRATIVE_CLUSTERING || "").toLowerCase() === "true") return;
+  for (const item of items) {
+    if (!item?.id || !item?.description) continue;
+    if (localSharedRedis) {
+      try {
+        const cached = await localSharedRedis.get(`aperture:nar_cluster:${item.id}`);
+        if (cached) continue;
+      } catch {
+        // Ignore Redis check error
+      }
+    }
+    if (liveClusterQueue.length >= 40) break;
+    if (!liveClusterQueue.some((q) => q.id === item.id)) {
+      liveClusterQueue.push(item);
+    }
+  }
+  scheduleClusterDrain();
+}
 
 async function loadSentimentPipeline() {
   console.log("[Startup] Loading JEV sentiment pipeline...");
@@ -142,6 +216,8 @@ async function loadSentimentPipeline() {
 
   processSentimentJob =
     sentimentPipeline.processSentimentJob;
+
+  void getNarrativeClusterer();
 
   console.log(
     "[Startup] JEV sentiment pipeline loaded successfully.",
@@ -2470,6 +2546,8 @@ async function persistAnalyticsSnapshot(snapshotId, analytics) {
     globalRanking: trendAnalytics.globalRanking ?? null,
     forecastData: trendAnalytics.forecastData ?? null,
     influence: trendAnalytics.influence ?? null,
+    pressIntel: trendAnalytics.pressIntel ?? null,
+    domainIntelligence: trendAnalytics.domainIntelligence ?? null,
   };
 
   await queryWithTimeout(
@@ -2559,15 +2637,17 @@ async function persistNarrativeIntelligence({ trend, collection, snapshot, persi
   const normalizeKey = (txt) =>
     String(txt || "")
       .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
       .replace(/\s+/g, " ")
       .trim();
 
   // 1. Upsert global narratives and trend links
   const canonicalNarIdMap = new Map();
+  const persistedNarratives = new Map();
   for (const ns of narrativeSummaries) {
     if (!ns?.id || !ns?.description) continue;
     const normKey = normalizeKey(ns.description);
+    const titleVal = ns.title || ns.description.slice(0, 88);
     const upNar = await queryWithTimeout(
       `
         INSERT INTO narratives (id, title, description, normalized_key, keywords, created_at, updated_at)
@@ -2578,10 +2658,19 @@ async function persistNarrativeIntelligence({ trend, collection, snapshot, persi
           updated_at = NOW()
         RETURNING id
       `,
-      [ns.id, ns.title || ns.description.slice(0, 88), ns.description, normKey, JSON.stringify(ns.keywords || [])],
+      [ns.id, titleVal, ns.description, normKey, JSON.stringify(ns.keywords || [])],
     );
     const resolvedNarId = upNar.rows[0]?.id || ns.id;
     canonicalNarIdMap.set(ns.id, resolvedNarId);
+    if (!persistedNarratives.has(resolvedNarId)) {
+      persistedNarratives.set(resolvedNarId, {
+        id: resolvedNarId,
+        title: titleVal,
+        description: ns.description,
+        keywords: Array.isArray(ns.keywords) ? ns.keywords : [],
+        trendLabel: trend.canonical_label || trend.trend_key || undefined,
+      });
+    }
 
     const relEvCnt = Math.max(0, Number(ns.relevantEventCount || 0));
     const batchCnt = batches.filter((b) => b.primaryNarrativeId === ns.id).length;
@@ -2724,6 +2813,11 @@ async function persistNarrativeIntelligence({ trend, collection, snapshot, persi
         assoc.isEstimate !== false,
       ],
     );
+  }
+
+  // 4. Phase 3: Lightweight non-blocking streaming cluster assignment
+  if (persistedNarratives.size > 0) {
+    void enqueueLiveNarrativeClustering(Array.from(persistedNarratives.values())).catch(() => {});
   }
 }
 
@@ -4413,6 +4507,38 @@ function createDatabaseWorker() {
         "Database",
         `Analytics categories: ` + `${analyticsCategories.join(", ")}`,
       );
+
+      // Enrich outside Postgres transaction: Domain Intelligence + Google News India RSS + Media/Social Divergence
+      try {
+        const domainIntelligence = analyzeDomainIntelligence(canonical.events || []);
+        const rawTrendName =
+          canonical?.trend?.label ||
+          analytics?.trend?.name ||
+          "";
+        const bilingualAliases = Array.isArray(canonical?.trend?.bilingualAliases)
+          ? canonical.trend.bilingualAliases
+          : [];
+        const pressIntel = await fetchGoogleNewsIndia(rawTrendName, {
+          bilingualAliases,
+          socialSentiment: analytics.sentiment,
+          redis: localSharedRedis,
+        }).catch(() => null);
+
+        if (analytics.trend && typeof analytics.trend === "object") {
+          analytics.trend.domainIntelligence = domainIntelligence;
+          if (pressIntel) {
+            analytics.trend.pressIntel = pressIntel;
+          }
+        }
+        if (pressIntel || domainIntelligence.totalLinks > 0) {
+          log(
+            "Database",
+            `News & Domain intel | Trend=${rawTrendName} | Articles=${pressIntel?.articleCount ?? 0} | Divergence=${pressIntel?.divergenceLabel ?? "n/a"} | Domains=${domainIntelligence.uniqueDomains}`,
+          );
+        }
+      } catch (err) {
+        error("Database", `News/domain enrichment failed (non-fatal): ${err.message}`);
+      }
 
       log(
         "Database",

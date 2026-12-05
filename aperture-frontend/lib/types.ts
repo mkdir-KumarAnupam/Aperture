@@ -1,4 +1,4 @@
-export type Platform = "X" | "Reddit" | "Telegram";
+export type Platform = "X" | "Reddit" | "Telegram" | "YouTube";
 export type Emotion = "Excitement" | "Supportive" | "Anxiety" | "Sarcasm" | "Against" | "Neutral";
 
 export type NarrativeSentiment = "Positive" | "Negative" | "Uncertain" | "Neutral";
@@ -31,6 +31,10 @@ export interface Narrative {
   updatedAt?: string | number;
   posts?: NarrativePost[];
   emo?: Record<string, number>;
+  clusterId?: string;
+  clusterLabel?: string;
+  clusterStatus?: string;
+  clusterNarrativeCount?: number;
 }
 
 export type Trend = {

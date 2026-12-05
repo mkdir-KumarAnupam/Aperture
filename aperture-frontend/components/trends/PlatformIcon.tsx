@@ -1,6 +1,6 @@
 import React from "react";
 
-export type SupportedPlatform = "x" | "reddit" | "telegram";
+export type SupportedPlatform = "x" | "reddit" | "telegram" | "youtube";
 export type PlatformIconSize = "xs" | "sm" | "md" | "lg" | "xl";
 
 interface PlatformIconProps {
@@ -16,6 +16,7 @@ export function normalizePlatform(nameOrSlug?: string): SupportedPlatform {
   const p = (nameOrSlug || "").toLowerCase();
   if (p.includes("x") || p.includes("twitter")) return "x";
   if (p.includes("reddit") || p === "rd") return "reddit";
+  if (p.includes("youtube") || p === "yt") return "youtube";
   if (p.includes("tele") || p === "tg") return "telegram";
   // Default fallback to telegram for any legacy/other platforms
   return "telegram";
@@ -30,6 +31,8 @@ export function getPlatformMeta(nameOrSlug?: string) {
       return { id: "reddit", name: "Reddit", color: "#FF4500" };
     case "telegram":
       return { id: "telegram", name: "Telegram", color: "#24A1DE" };
+    case "youtube":
+      return { id: "youtube", name: "YouTube", color: "#FF0000" };
   }
 }
 
@@ -95,6 +98,16 @@ export function PlatformIcon({
             aria-label="Telegram"
           >
             <path d="m20.665 3.717-17.73 6.837c-1.21.486-1.203 1.161-.222 1.462l4.552 1.42 10.532-6.645c.498-.303.953-.14.579.192l-8.533 7.701h-.002l-.313 4.693c.46 0 .663-.211.921-.46l2.211-2.15 4.599 3.397c.848.467 1.457.227 1.668-.785l3.019-14.228c.309-1.239-.473-1.8-1.282-1.434z" />
+          </svg>
+        );
+      case "youtube":
+        return (
+          <svg
+            className={`${iconSizes[size]} fill-white`}
+            viewBox="0 0 24 24"
+            aria-label="YouTube"
+          >
+            <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
           </svg>
         );
     }

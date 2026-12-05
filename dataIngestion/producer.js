@@ -44,6 +44,7 @@
  *   - x
  *   - reddit
  *   - telegram
+ *   - youtube
  *
  * ============================================================================
  */
@@ -82,6 +83,7 @@ const CONFIG = Object.freeze({
     "x",
     "reddit",
     "telegram",
+    "youtube",
   ],
 });
 

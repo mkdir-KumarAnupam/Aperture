@@ -167,6 +167,9 @@ function normalizeData(event) {
     case "telegram":
       return normalizeTelegram(event);
 
+    case "youtube":
+      return normalizeYoutube(event);
+
     default:
       return normalizeUnknown(event);
   }
@@ -208,8 +211,12 @@ function detectPlatform(event) {
     return "reddit";
   }
 
-  if (platform === "telegram") {
+  if (platform === "telegram" || platform === "tg") {
     return "telegram";
+  }
+
+  if (platform === "youtube" || platform === "yt") {
+    return "youtube";
   }
 
   return null;
@@ -906,6 +913,36 @@ function normalizeTelegram(event) {
 
     approvalScore: null,
 
+    voteConfidence: null,
+  };
+}
+
+
+// ============================================================================
+// YOUTUBE
+// ============================================================================
+
+/**
+ * Normalize a YouTube comment event.
+ */
+function normalizeYoutube(event) {
+  const engagement = objectOrEmpty(event.engagement);
+  const result = baseNormalizedEvent(event, "youtube");
+
+  const likes = numOrNull(engagement.likes);
+  const replies = numOrNull(engagement.replies);
+  const interactions = sumAvailable([likes, replies]);
+  const views = numOrNull(engagement.views);
+
+  return {
+    ...result,
+    interactions,
+    views,
+    impressions: null,
+    reach: null,
+    engagementRate: null,
+    score: null,
+    approvalScore: null,
     voteConfidence: null,
   };
 }

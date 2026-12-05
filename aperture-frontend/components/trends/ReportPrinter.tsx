@@ -232,7 +232,7 @@ export function ReportPrinter({
       <button
         type="button"
         onClick={openModal}
-        className="flex items-center gap-1.5 text-[12.5px] font-semibold text-gray-800 hover:text-[#2F65D9] bg-[#F4F6FA] hover:bg-[#FFFFFF] px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] hover:border-[#2F65D9]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1.5px_0_#D8DFEC] active:translate-y-px cursor-pointer no-print"
+        className="flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[12.5px] font-semibold text-gray-800 hover:text-[#2F65D9] bg-[#F4F6FA] hover:bg-[#FFFFFF] px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] hover:border-[#2F65D9]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1.5px_0_#D8DFEC] active:translate-y-px cursor-pointer no-print"
       >
         <svg
           width="14"

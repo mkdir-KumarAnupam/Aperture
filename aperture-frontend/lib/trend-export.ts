@@ -22,6 +22,7 @@ export interface DossierTimelineRow {
   x: number | null;
   reddit: number | null;
   telegram: number | null;
+  youtube: number | null;
   rawTotal: number | null;
 }
 
@@ -50,7 +51,7 @@ export interface TrendDossierData {
   uniqueAuthors: number | null;
   snapshotCount: number | null;
   timeWindowLabel: string | null;
-  platformMix: { X: number; Telegram: number; Reddit: number };
+  platformMix: { X: number; Telegram: number; Reddit: number; YouTube?: number };
   forecast: {
     direction: string;
     confidence: string;
@@ -100,6 +101,20 @@ export interface TrendDossierData {
     hubs: string[];
     states: { state: string; score: number }[];
   };
+  pressIntel?: {
+    divergenceLabel: string;
+    divergenceGap: number | null;
+    pressToneScore: number | null;
+    socialToneScore: number | null;
+    summary: string;
+    articles: { title: string; publisher: string; link: string }[];
+  } | null;
+  domainIntelligence?: {
+    totalLinks: number;
+    uniqueDomains: number;
+    pressSharePct: number;
+    topDomains: { domain: string; count: number; sharePct: number; category: string }[];
+  } | null;
   network: {
     topHubLabel: string | null;
     seedLabel: string;
@@ -173,8 +188,9 @@ export function buildTrendDossierData(topic: any, scope: TrendDossierScope): Tre
         X: Number(mixRaw.X ?? 0),
         Telegram: Number(mixRaw.Telegram ?? 0),
         Reddit: Number(mixRaw.Reddit ?? 0),
+        YouTube: Number(mixRaw.YouTube ?? 0),
       }
-    : { X: 0, Telegram: 0, Reddit: 0 };
+    : { X: 0, Telegram: 0, Reddit: 0, YouTube: 0 };
 
   // Timeline series
   const series = topic?.seriesByPlatform;
@@ -187,6 +203,7 @@ export function buildTrendDossierData(topic: any, scope: TrendDossierScope): Tre
         x: series.X?.[i] ?? null,
         reddit: series.Reddit?.[i] ?? null,
         telegram: series.Telegram?.[i] ?? null,
+        youtube: series.YouTube?.[i] ?? null,
         rawTotal: series.rawCounts?.total?.[i] ?? null,
       });
     });
@@ -199,6 +216,7 @@ export function buildTrendDossierData(topic: any, scope: TrendDossierScope): Tre
         x: null,
         reddit: null,
         telegram: null,
+        youtube: null,
         rawTotal: null,
       });
     });
@@ -429,6 +447,23 @@ export function buildTrendDossierData(topic: any, scope: TrendDossierScope): Tre
       hubs: Array.isArray(topic?.hubs) ? topic.hubs.map(String) : [],
       states,
     },
+    pressIntel: topic?.pressIntel
+      ? {
+          divergenceLabel: String(topic.pressIntel.divergenceLabel || "Aligned"),
+          divergenceGap: topic.pressIntel.divergenceGap ?? null,
+          pressToneScore: topic.pressIntel.pressToneScore ?? null,
+          socialToneScore: topic.pressIntel.socialToneScore ?? null,
+          summary: String(topic.pressIntel.summary || ""),
+          articles: Array.isArray(topic.pressIntel.articles)
+            ? topic.pressIntel.articles.slice(0, 6).map((a: any) => ({
+                title: String(a.title || ""),
+                publisher: String(a.publisher || ""),
+                link: String(a.link || ""),
+              }))
+            : [],
+        }
+      : null,
+    domainIntelligence: topic?.domainIntelligence || null,
     network: {
       topHubLabel: ng.topHubLabel ? String(ng.topHubLabel) : null,
       seedLabel: String(ng.seedLabel || "Cross-channel"),
@@ -460,7 +495,7 @@ export function buildShortMarkdownBrief(d: TrendDossierData): string {
     `# Aperture Intelligence Dossier — ${d.name} (${d.dossierRef})`,
     `- **Scope:** ${d.scopeLabel} · Window: ${d.range}`,
     `- **Mentions:** ${d.mentionsFormatted} | **Total Reach:** ${d.reachFormatted} | **Velocity:** ${d.growthFormatted}`,
-    `- **Platform Mix:** X ${d.platformMix.X}% · Telegram ${d.platformMix.Telegram}% · Reddit ${d.platformMix.Reddit}%`,
+    `- **Platform Mix:** X ${d.platformMix.X}% · Telegram ${d.platformMix.Telegram}% · Reddit ${d.platformMix.Reddit}% · YouTube ${d.platformMix.YouTube ?? 0}%`,
     d.network.topHubLabel ? `- **Top KOL:** ${d.network.topHubLabel}` : null,
     `- **Origin Hub:** ${d.geography.originState}`,
     leadNar ? `- **Lead Narrative (${leadNar.sentiment}):** ${leadNar.title}` : null,
@@ -494,7 +529,7 @@ export function buildCompleteMarkdownReport(d: TrendDossierData): string {
   if (d.sampleSize !== null) lines.push(`| Collected Sample Size | ${d.sampleSize} |`);
   if (d.uniqueAuthors !== null) lines.push(`| Unique Authors | ${d.uniqueAuthors} |`);
   if (d.snapshotCount !== null) lines.push(`| Database Snapshots | ${d.snapshotCount} |`);
-  lines.push(`| Platform Mix | X: ${d.platformMix.X}% / Telegram: ${d.platformMix.Telegram}% / Reddit: ${d.platformMix.Reddit}% |`);
+  lines.push(`| Platform Mix | X: ${d.platformMix.X}% / Telegram: ${d.platformMix.Telegram}% / Reddit: ${d.platformMix.Reddit}% / YouTube: ${d.platformMix.YouTube ?? 0}% |`);
   lines.push(`| Emotion Polarity | ${d.polarityScore} / 5 |`);
   lines.push("");
 
@@ -515,11 +550,11 @@ export function buildCompleteMarkdownReport(d: TrendDossierData): string {
 
   if (d.timeline.length > 0) {
     lines.push("## §1. Interest Over Time");
-    lines.push(`| Interval | Total Index | X | Reddit | Telegram | Raw Count |`);
-    lines.push(`| --- | --- | --- | --- | --- | --- |`);
+    lines.push(`| Interval | Total Index | X | Reddit | Telegram | YouTube | Raw Count |`);
+    lines.push(`| --- | --- | --- | --- | --- | --- | --- |`);
     for (const row of d.timeline) {
       lines.push(
-        `| ${row.label} | ${row.total ?? "—"} | ${row.x ?? "—"} | ${row.reddit ?? "—"} | ${row.telegram ?? "—"} | ${row.rawTotal ?? "—"} |`
+        `| ${row.label} | ${row.total ?? "—"} | ${row.x ?? "—"} | ${row.reddit ?? "—"} | ${row.telegram ?? "—"} | ${row.youtube ?? "—"} | ${row.rawTotal ?? "—"} |`
       );
     }
     lines.push("");
@@ -556,6 +591,25 @@ export function buildCompleteMarkdownReport(d: TrendDossierData): string {
     lines.push(`| ${em.label} | ${em.pct}% | ${cleanQuote} | ${em.confidence} |`);
   }
   lines.push("");
+
+  if (d.pressIntel || (d.domainIntelligence && d.domainIntelligence.topDomains.length > 0)) {
+    lines.push("## Press Context & Source Domains");
+    if (d.pressIntel) {
+      lines.push(`- **Media vs. Social Divergence:** ${d.pressIntel.divergenceLabel}${d.pressIntel.divergenceGap !== null ? ` (${d.pressIntel.divergenceGap}pt gap)` : ""}`);
+      if (d.pressIntel.summary) lines.push(`- **Press Summary:** ${d.pressIntel.summary}`);
+      d.pressIntel.articles.forEach((art) => {
+        lines.push(`  - [${art.publisher}] ${art.title}`);
+      });
+    }
+    if (d.domainIntelligence && d.domainIntelligence.topDomains.length > 0) {
+      lines.push(
+        `- **Top Shared Domains (${d.domainIntelligence.totalLinks} links):** ${d.domainIntelligence.topDomains
+          .map((dom) => `${dom.domain} (${dom.count}, ${dom.category})`)
+          .join(" · ")}`
+      );
+    }
+    lines.push("");
+  }
 
   lines.push("## §3. Audience & Demographics");
   lines.push(`- **Inference Source:** ${d.demographics.inferenceSource} (Profiles analyzed: ${d.demographics.profilesAnalyzed})`);

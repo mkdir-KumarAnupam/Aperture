@@ -10,6 +10,8 @@ build/
 *.sqlite
 *.sqlite3
 *.db-journal
+*.session
+*.session-journal
 
 # Python
 venv/
@@ -37,3 +39,5 @@ dataIngestion/.producer.pid
 dataIngestion/.worker.pid
 dataIngestion/.web.pid
 dataIngestion/.blockchain-api.pid
+dataIngestion/appendonlydir/
+dataIngestion/dump.rdb

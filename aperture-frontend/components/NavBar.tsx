@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { isModifiedClick, navigateSmooth } from "@/lib/route-transition";
 
 export function NavBar({
@@ -19,10 +20,16 @@ export function NavBar({
   rightSlot?: React.ReactNode;
 }) {
   const router = useRouter();
+  const [mounted, setMounted] = useState(false);
   const isResearch = variant === "research";
   const isPaper = surface === "paper";
 
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   return (
+    <>
     <nav
       className={
         isResearch
@@ -69,6 +76,7 @@ export function NavBar({
             </Link>
             <Link
               href="/trends"
+              aria-current={activeTab === "Trends" ? "page" : undefined}
               className={`px-3 py-1 rounded-[9px] transition-all duration-200 ${
                 activeTab === "Trends"
                   ? "bg-white text-gray-900 font-semibold shadow-[inset_0_1px_0_#fff,0_2px_0_#E2E7F0,0_4px_10px_-4px_rgba(15,23,42,0.12)]"
@@ -76,6 +84,22 @@ export function NavBar({
               }`}
             >
               Trends
+            </Link>
+            <Link
+              href="/narratives"
+              aria-current={activeTab === "Narratives" ? "page" : undefined}
+              onClick={(e) => {
+                if (isModifiedClick(e)) return;
+                e.preventDefault();
+                navigateSmooth(router, "/narratives", "forward");
+              }}
+              className={`px-3 py-1 rounded-[9px] transition-all duration-200 ${
+                activeTab === "Narratives"
+                  ? "bg-white text-gray-900 font-semibold shadow-[inset_0_1px_0_#fff,0_2px_0_#E2E7F0,0_4px_10px_-4px_rgba(15,23,42,0.12)]"
+                  : "text-gray-600 hover:text-gray-900 font-medium"
+              }`}
+            >
+              Narratives
             </Link>
             <Link
               href="/health"
@@ -91,6 +115,21 @@ export function NavBar({
               }`}
             >
               Health
+            </Link>
+            <Link
+              href="/settings"
+              onClick={(e) => {
+                if (isModifiedClick(e)) return;
+                e.preventDefault();
+                navigateSmooth(router, "/settings", "forward");
+              }}
+              className={`px-3 py-1 rounded-[9px] transition-all duration-200 ${
+                activeTab === "Settings"
+                  ? "bg-white text-gray-900 font-semibold shadow-[inset_0_1px_0_#fff,0_2px_0_#E2E7F0,0_4px_10px_-4px_rgba(15,23,42,0.12)]"
+                  : "text-gray-600 hover:text-gray-900 font-medium"
+              }`}
+            >
+              Settings
             </Link>
           </div>
         ) : (
@@ -107,6 +146,7 @@ export function NavBar({
             </Link>
             <Link
               href="/trends"
+              aria-current={activeTab === "Trends" ? "page" : undefined}
               className={`px-3 py-1.5 ${
                 activeTab === "Trends"
                   ? "border-blue-600 border-b-2 font-medium text-blue-600"
@@ -114,6 +154,22 @@ export function NavBar({
               }`}
             >
               Trends
+            </Link>
+            <Link
+              href="/narratives"
+              aria-current={activeTab === "Narratives" ? "page" : undefined}
+              onClick={(e) => {
+                if (isModifiedClick(e)) return;
+                e.preventDefault();
+                navigateSmooth(router, "/narratives", "forward");
+              }}
+              className={`px-3 py-1.5 ${
+                activeTab === "Narratives"
+                  ? "border-blue-600 border-b-2 font-medium text-blue-600"
+                  : "rounded-md text-gray-500 hover:text-gray-900 transition-colors duration-300"
+              }`}
+            >
+              Narratives
             </Link>
             <Link
               href="/health"
@@ -129,6 +185,21 @@ export function NavBar({
               }`}
             >
               Health
+            </Link>
+            <Link
+              href="/settings"
+              onClick={(e) => {
+                if (isModifiedClick(e)) return;
+                e.preventDefault();
+                navigateSmooth(router, "/settings", "forward");
+              }}
+              className={`px-3 py-1.5 ${
+                activeTab === "Settings"
+                  ? "border-blue-600 border-b-2 font-medium text-blue-600"
+                  : "rounded-md text-gray-500 hover:text-gray-900 transition-colors duration-300"
+              }`}
+            >
+              Settings
             </Link>
           </div>
         )}
@@ -153,6 +224,34 @@ export function NavBar({
           </>
         )}
       </div>
+
     </nav>
+    {mounted &&
+      isResearch &&
+      createPortal(
+        <div className="md:hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1 rounded-full bg-white/95 backdrop-blur-md border border-[#DCE2EC] px-2 py-1 shadow-lg text-xs">
+          {[
+            { label: "Overview", href: "/desk" },
+            { label: "Trends", href: "/trends" },
+            { label: "Narratives", href: "/narratives" },
+            { label: "Health", href: "/health" },
+          ].map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={activeTab === item.label ? "page" : undefined}
+              className={`px-2.5 py-1 rounded-full font-semibold transition-colors ${
+                activeTab === item.label
+                  ? "bg-[#2F65D9] text-white"
+                  : "text-gray-600 hover:text-gray-900"
+              }`}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>,
+        document.body
+      )}
+    </>
   );
 }

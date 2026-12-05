@@ -21,7 +21,7 @@ interface FlowNode {
   primaryMetric: string;
   secondaryMetric: string;
   statusReason: string;
-  iconPlatform?: "X" | "Reddit" | "Telegram";
+  iconPlatform?: "X" | "Reddit" | "Telegram" | "YouTube";
   metrics: { label: string; value: string }[];
   matchKeywords: string[];
 }
@@ -144,10 +144,12 @@ function buildArchitectureModel(report: SystemHealthReport): {
       title: plat.platform,
       subtitle:
         plat.platform === "X"
-          ? "twikit Cookie Pool"
+          ? "TwitterAPI.io + Cookie Pool"
           : plat.platform === "Telegram"
             ? "Telethon + t.me/s/"
-            : "OAuth + Arctic Shift",
+            : plat.platform === "YouTube"
+              ? "Innertube + Comments"
+              : "OAuth + Arctic Shift",
       layer: "sources",
       status: plat.status,
       primaryMetric: `${plat.successRatePct}% ok`,

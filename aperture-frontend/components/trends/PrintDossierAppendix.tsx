@@ -68,7 +68,7 @@ export function PrintDossierAppendix({
         <h3 className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#475569] mb-3">
           A. Channel Distribution, Sample Coverage &amp; Forecast
         </h3>
-        <div className="grid grid-cols-4 gap-3 text-xs mb-3">
+        <div className="grid grid-cols-5 gap-3 text-xs mb-3">
           <div className="rounded-lg border border-[#DCE2EC] bg-white px-3 py-2">
             <p className="text-[10px] font-bold uppercase text-[#64748B]">X Share</p>
             <p className="text-sm font-bold tnum mt-0.5">{d.platformMix.X}%</p>
@@ -80,6 +80,10 @@ export function PrintDossierAppendix({
           <div className="rounded-lg border border-[#DCE2EC] bg-white px-3 py-2">
             <p className="text-[10px] font-bold uppercase text-[#64748B]">Reddit Share</p>
             <p className="text-sm font-bold tnum mt-0.5">{d.platformMix.Reddit}%</p>
+          </div>
+          <div className="rounded-lg border border-[#DCE2EC] bg-white px-3 py-2">
+            <p className="text-[10px] font-bold uppercase text-[#64748B]">YouTube Share</p>
+            <p className="text-sm font-bold tnum mt-0.5">{d.platformMix.YouTube ?? 0}%</p>
           </div>
           <div className="rounded-lg border border-[#DCE2EC] bg-white px-3 py-2">
             <p className="text-[10px] font-bold uppercase text-[#64748B]">Emotion Polarity</p>

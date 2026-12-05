@@ -100,9 +100,62 @@ X_AUTH_TOKEN: str | None = X_ACCOUNTS_POOL[0]["auth_token"] if X_ACCOUNTS_POOL e
 X_CT0: str | None = X_ACCOUNTS_POOL[0]["ct0"] if X_ACCOUNTS_POOL else os.getenv("X_CT0")
 X_SEARCH_MIN_INTERVAL: float = max(4.0, float(os.getenv("X_SEARCH_MIN_INTERVAL", "10.0") or 10.0))
 
+
+def _load_twitterapi_io_keys() -> list[str]:
+    """Load deduplicated TwitterAPI.io API keys from TWITTERAPI_IO_KEY / TWITTERAPI_IO_KEYS."""
+    raw = ",".join(
+        part
+        for part in [
+            os.getenv("TWITTERAPI_IO_KEY") or "",
+            os.getenv("TWITTERAPI_IO_KEYS") or "",
+        ]
+        if part.strip()
+    )
+    keys: list[str] = []
+    seen: set[str] = set()
+    for chunk in raw.replace("\n", ",").replace(";", ",").split(","):
+        k = chunk.strip().strip('"').strip("'")
+        if k and k not in seen:
+            seen.add(k)
+            keys.append(k)
+    return keys
+
+
+TWITTERAPI_IO_KEYS: list[str] = _load_twitterapi_io_keys()
+TWITTERAPI_IO_KEY: str | None = TWITTERAPI_IO_KEYS[0] if TWITTERAPI_IO_KEYS else None
+TWITTERAPI_IO_BASE_URL: str = (
+    os.getenv("TWITTERAPI_IO_BASE_URL", "https://api.twitterapi.io").strip().rstrip("/")
+    or "https://api.twitterapi.io"
+)
+_raw_x_provider = (os.getenv("X_PROVIDER", "auto") or "auto").strip().lower()
+X_PROVIDER: str = _raw_x_provider if _raw_x_provider in {"auto", "twitterapi_io", "twikit"} else "auto"
+
 # ── Telegram ──────────────────────────────────────────────────────────────────
 TELEGRAM_API_ID: str | None = os.getenv("TELEGRAM_API_ID")
 TELEGRAM_API_HASH: str | None = os.getenv("TELEGRAM_API_HASH")
+
+# ── YouTube (optional Data API v3 keys; cookie-free Innertube works without) ──
+def _load_youtube_api_keys() -> list[str]:
+    raw = ",".join(
+        part
+        for part in [
+            os.getenv("YOUTUBE_API_KEY") or "",
+            os.getenv("YOUTUBE_API_KEYS") or "",
+        ]
+        if part.strip()
+    )
+    keys: list[str] = []
+    seen: set[str] = set()
+    for chunk in raw.replace("\n", ",").replace(";", ",").split(","):
+        k = chunk.strip().strip('"').strip("'")
+        if k and k not in seen:
+            seen.add(k)
+            keys.append(k)
+    return keys
+
+
+YOUTUBE_API_KEYS: list[str] = _load_youtube_api_keys()
+YOUTUBE_API_KEY: str | None = YOUTUBE_API_KEYS[0] if YOUTUBE_API_KEYS else None
 
 # ── Reddit ────────────────────────────────────────────────────────────────────
 REDDIT_SESSION: str | None = os.getenv("REDDIT_SESSION")
@@ -161,8 +214,9 @@ CATEGORY_KEYWORDS: dict[str, list[str]] = {
 }
 
 REDDIT_SUBREDDITS: list[str] = [
-    "india", "mumbai", "delhi", "bollywood", "unitedstatesofindia",
-    "Indiasocial", "IndiaSpeaks", "indianews", "IndianStockMarket",
-    "IndiaInvestments", "developersIndia", "IndianGaming", "Cricket",
-    "BollyBlindsNGossip", "pune", "bangalore", "hyderabad", "kolkata",
+    "india", "Indiasocial", "IndiaSpeaks", "unitedstatesofindia",
+    "indianews", "AskIndia", "indiadiscussion", "DesiMeta",
+    "mumbai", "delhi", "bangalore", "hyderabad", "kolkata", "pune", "chennai",
+    "Cricket", "bollywood", "BollyBlindsNGossip", "IndianCinema", "tollywood",
+    "developersIndia", "IndianGaming", "IndianStockMarket", "IndiaInvestments", "CarsIndia",
 ]

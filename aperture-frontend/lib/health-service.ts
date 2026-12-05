@@ -86,7 +86,7 @@ export interface WorkerStats {
 }
 
 export interface PlatformHealthMetric {
-  platform: "X" | "Reddit" | "Telegram";
+  platform: "X" | "Reddit" | "Telegram" | "YouTube";
   runsAnalyzed: number;
   successCount: number;
   emptyCount: number;
@@ -106,6 +106,7 @@ export interface ThroughputPoint {
   xEvents: number;
   redditEvents: number;
   telegramEvents: number;
+  youtubeEvents: number;
   totalEvents: number;
   scrapeDurationMs: number;
   persistLagMs: number;
@@ -499,7 +500,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
       const collectionAgeSec = newestColIso
         ? Math.max(0, Math.round((nowMs - new Date(newestColIso).getTime()) / 1000))
         : null;
-      const cadenceSec = 540; // scraper TREND_REFRESH_INTERVAL default
+      const cadenceSec = Math.max(30, Number(process.env.TREND_REFRESH_INTERVAL || 540));
       const nextExpectedSyncSec =
         collectionAgeSec !== null ? Math.max(0, cadenceSec - (collectionAgeSec % cadenceSec)) : null;
 
@@ -791,9 +792,9 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
 
   // 4. Platform Breakdown & Throughput Series from Postgres Collections
   const platAcc: Record<
-    "x" | "reddit" | "telegram",
+    "x" | "reddit" | "telegram" | "youtube",
     {
-      label: "X" | "Reddit" | "Telegram";
+      label: "X" | "Reddit" | "Telegram" | "YouTube";
       runs: number;
       ok: number;
       empty: number;
@@ -806,6 +807,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
     x: { label: "X", runs: 0, ok: 0, empty: 0, err: 0, events: 0, rateLimitHits: 0, lastErr: null },
     reddit: { label: "Reddit", runs: 0, ok: 0, empty: 0, err: 0, events: 0, rateLimitHits: 0, lastErr: null },
     telegram: { label: "Telegram", runs: 0, ok: 0, empty: 0, err: 0, events: 0, rateLimitHits: 0, lastErr: null },
+    youtube: { label: "YouTube", runs: 0, ok: 0, empty: 0, err: 0, events: 0, rateLimitHits: 0, lastErr: null },
   };
 
   const throughputSeries: ThroughputPoint[] = [];
@@ -822,8 +824,9 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
     let rowX = 0;
     let rowRd = 0;
     let rowTg = 0;
+    let rowYt = 0;
 
-    for (const key of ["x", "reddit", "telegram"] as const) {
+    for (const key of ["x", "reddit", "telegram", "youtube"] as const) {
       const entry = ps[key];
       if (!entry) continue;
       const bucket = platAcc[key];
@@ -834,6 +837,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
       if (key === "x") rowX = recCount;
       if (key === "reddit") rowRd = recCount;
       if (key === "telegram") rowTg = recCount;
+      if (key === "youtube") rowYt = recCount;
 
       if (statusStr === "success") {
         bucket.ok++;
@@ -861,6 +865,9 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
         } else if (plat === "telegram" || msg.toLowerCase().includes("telegram")) {
           if (!platAcc.telegram.lastErr) platAcc.telegram.lastErr = msg;
           if (/429|flood|rate.?limit/i.test(msg)) platAcc.telegram.rateLimitHits++;
+        } else if (plat === "youtube" || msg.toLowerCase().includes("youtube")) {
+          if (!platAcc.youtube.lastErr) platAcc.youtube.lastErr = msg;
+          if (/429|quota|rate.?limit/i.test(msg)) platAcc.youtube.rateLimitHits++;
         }
 
         // Push up to recent 25 errors into live log feed (filter noisy status enum warning)
@@ -884,7 +891,8 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
         xEvents: rowX,
         redditEvents: rowRd,
         telegramEvents: rowTg,
-        totalEvents: parseNum(row.event_count, rowX + rowRd + rowTg),
+        youtubeEvents: rowYt,
+        totalEvents: parseNum(row.event_count, rowX + rowRd + rowTg + rowYt),
         scrapeDurationMs: completedMs > startedMs ? completedMs - startedMs : 0,
         persistLagMs: createdMs > completedMs && completedMs > 0 ? createdMs - completedMs : 0,
       });
@@ -893,7 +901,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
 
   throughputSeries.reverse();
 
-  const platforms: PlatformHealthMetric[] = (["x", "reddit", "telegram"] as const).map((key) => {
+  const platforms: PlatformHealthMetric[] = (["x", "reddit", "telegram", "youtube"] as const).map((key) => {
     const b = platAcc[key];
     const total = Math.max(1, b.runs);
     const successRatePct = b.runs > 0 ? Math.round(((b.ok + b.empty) / total) * 100) : 0;

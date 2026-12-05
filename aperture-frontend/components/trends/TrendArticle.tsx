@@ -6,19 +6,28 @@ import { TrendEmotions } from "./TrendEmotions";
 import { TrendMap } from "./TrendMap";
 import { TrendNetwork } from "./TrendNetwork";
 import { NarrativeLandscape } from "./NarrativeLandscape";
-import { hash, rng, EMO, QUOTE, fmt, volOf, reachOf, getNarrativesForTopic } from "@/lib/data";
-import { useEffect, useState } from "react";
+import { hash, rng, EMO, QUOTE, fmt, volOf, reachOf, regionFactor, getNarrativesForTopic } from "@/lib/data";
+import { useEffect, useRef, useState } from "react";
 import { PlatformIcon } from "./PlatformIcon";
 import { PrintDossierHeader, PrintDossierAppendix } from "./PrintDossierAppendix";
+import { StickyReportBanner } from "@/components/StickyReportBanner";
 
 
-function useCountUp(target: number, durationMs = 600): number {
+function useCountUp(target: number, durationMs = 520): number {
   const [val, setVal] = useState(target);
+  const currentRef = useRef(target);
+
   useEffect(() => {
     const reduced =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     if (reduced || !Number.isFinite(target)) {
+      currentRef.current = target;
+      setVal(target);
+      return;
+    }
+    const startVal = Number.isFinite(currentRef.current) ? currentRef.current : 0;
+    if (startVal === target) {
       setVal(target);
       return;
     }
@@ -27,7 +36,9 @@ function useCountUp(target: number, durationMs = 600): number {
     const tick = (now: number) => {
       const t = Math.min(1, (now - startTime) / durationMs);
       const eased = 1 - Math.pow(1 - t, 3);
-      setVal(Math.round(target * eased));
+      const next = Math.round(startVal + (target - startVal) * eased);
+      currentRef.current = next;
+      setVal(next);
       if (t < 1) rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
@@ -54,10 +65,11 @@ export function TrendArticle({
   setSelectedState: (v: string | null) => void;
 }) {
   const [feed, setFeed] = useState<any[]>([]);
-  const [platformFilter, setPlatformFilter] = useState<"all" | "x" | "reddit" | "telegram">("all");
+  const [platformFilter, setPlatformFilter] = useState<"all" | "x" | "reddit" | "telegram" | "youtube">("all");
   const [feedSort, setFeedSort] = useState<"recent" | "top">("recent");
   const [expandedPostId, setExpandedPostId] = useState<string | number | null>(null);
   const [isPrintingSheet, setIsPrintingSheet] = useState(true);
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     setPlatformFilter("all");
@@ -77,6 +89,8 @@ export function TrendArticle({
             ? { id: "reddit", n: "Reddit", c: "#FF4500" }
             : platSlug === "telegram"
             ? { id: "telegram", n: "Telegram", c: "#24A1DE" }
+            : platSlug === "youtube"
+            ? { id: "youtube", n: "YouTube", c: "#FF0000" }
             : { id: "x", n: "X", c: "#000000" };
         return {
           id: item.id,
@@ -132,8 +146,11 @@ export function TrendArticle({
     setFeed(f);
   }, [topic.id, topic.realFeed, topic.emo, range]);
 
+  const factor = regionFactor(topic, selectedState, region);
   const targetVol = volOf(topic, selectedState, region);
   const targetReach = reachOf(topic, selectedState, region);
+  const allTimeScaledVol = Math.round(Number(topic?.allTimeVol ?? topic?.vol ?? 0) * factor);
+  const allTimeScaledReach = Math.round(Number(topic?.allTimeReach ?? topic?.reach ?? 0) * factor);
   const targetGrowth = Number(topic?.growth ?? 0);
   const animatedVol = useCountUp(targetVol);
   const animatedReach = useCountUp(targetReach);
@@ -149,11 +166,16 @@ export function TrendArticle({
       <div aria-hidden="true" className="research-paper-underlay-1 no-print" />
 
       <article className="relative z-10 w-full timeline research-paper-sheet">
+      <StickyReportBanner
+        targetRef={titleRef}
+        prefixLabel="Exploring trend:"
+        title={topic.name}
+      />
       {/* Editorial Research Report Header (reading mode) */}
       <header className="dossier-cover-masthead mb-10 pb-9 border-b border-[#E3E8F1] relative">
         <PrintDossierHeader topic={topic} range={range} region={region} selectedState={selectedState} />
         <div className="mb-4">
-          <h1 className="trends-title-slanted text-[1.65rem] sm:text-[2.2rem] leading-[1.16] font-bold text-white tracking-[-0.02em]">
+          <h1 ref={titleRef} className="trends-title-slanted text-[1.65rem] sm:text-[2.2rem] leading-[1.16] font-bold text-white tracking-[-0.02em]">
             {topic.name}
           </h1>
         </div>
@@ -165,23 +187,39 @@ export function TrendArticle({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
           <div
             style={{ animationDelay: "40ms" }}
+            title={
+              allTimeScaledVol > Math.round(targetVol)
+                ? `${fmt(targetVol)} mentions in ${range} window · ${fmt(allTimeScaledVol)} total tracked`
+                : `${fmt(targetVol)} mentions in ${range} window`
+            }
             className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6]"
           >
-            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">Mentions</p>
+            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
+              Mentions · {range}
+            </p>
             <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">{fmt(animatedVol)}</p>
           </div>
           <div
             style={{ animationDelay: "90ms" }}
+            title={
+              allTimeScaledReach > Math.round(targetReach)
+                ? `${fmt(targetReach)} reach in ${range} window · ${fmt(allTimeScaledReach)} total tracked`
+                : `${fmt(targetReach)} reach in ${range} window`
+            }
             className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6]"
           >
-            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">Total Reach</p>
+            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
+              Total Reach · {range}
+            </p>
             <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">{fmt(animatedReach)}</p>
           </div>
           <div
             style={{ animationDelay: "140ms" }}
             className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6]"
           >
-            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">Velocity</p>
+            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
+              Velocity · {range}
+            </p>
             <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#2F65D9] tnum mt-1">
               {animatedGrowth >= 0 ? `+${animatedGrowth}%` : `${animatedGrowth}%`}
             </p>
@@ -217,15 +255,15 @@ export function TrendArticle({
 
         <div className="grid grid-cols-3 gap-6 lg:gap-8 bg-white border border-gray-200/80 p-8 lg:p-10 rounded-2xl shadow-sm w-full max-w-3xl">
           <div>
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Mentions</p>
+            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Mentions · {range}</p>
             <p className="text-3xl lg:text-4xl font-extrabold text-gray-900 tnum">{fmt(volOf(topic, selectedState, region))}</p>
           </div>
           <div className="border-l border-gray-100 pl-6 lg:pl-8">
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Total Reach</p>
+            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Total Reach · {range}</p>
             <p className="text-3xl lg:text-4xl font-extrabold text-gray-900 tnum">{fmt(reachOf(topic, selectedState, region))}</p>
           </div>
           <div className="border-l border-gray-100 pl-6 lg:pl-8">
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Growth Velocity</p>
+            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Growth Velocity · {range}</p>
             <p className="text-3xl lg:text-4xl font-extrabold text-blue-600 tnum">
               {topic.growth >= 0 ? `+${topic.growth}%` : `${topic.growth}%`}
             </p>
@@ -279,6 +317,83 @@ export function TrendArticle({
           <h3 className="text-[1.0625rem] font-bold text-[#0F172A] tracking-[-0.01em] mb-2">Emotional signals</h3>
           <TrendEmotions topic={topic} />
         </div>
+
+        {topic?.pressIntel && (
+          <div className="mt-9 pt-7 border-t border-[#E6EAF2]" data-testid="press-domain-intelligence">
+            <div className="mb-3">
+              <h3 className="text-[1.0625rem] font-bold text-[#0F172A] tracking-[-0.01em]">
+                Press context
+              </h3>
+              <p className="text-[0.8125rem] text-[#525E70]">
+                Google News India RSS coverage compared against live social sentiment.
+              </p>
+            </div>
+
+            <div className="trends-paper-card-3d rounded-xl p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+                <p className="text-[0.8125rem] text-[#1E293B] font-medium">
+                  {topic.pressIntel.summary}
+                </p>
+                <div className="flex items-center gap-3 text-[0.75rem] font-semibold tnum shrink-0">
+                  {topic.pressIntel.pressToneScore !== null && (
+                    <span className="text-[#334155]">
+                      Press tone:{" "}
+                      <span className={topic.pressIntel.pressToneScore >= 0 ? "text-[#18794E]" : "text-[#B91C1C]"}>
+                        {topic.pressIntel.pressToneScore >= 0 ? `+${topic.pressIntel.pressToneScore}` : topic.pressIntel.pressToneScore}
+                      </span>
+                    </span>
+                  )}
+                  {topic.pressIntel.socialToneScore !== null && (
+                    <span className="text-[#334155]">
+                      Social tone:{" "}
+                      <span className={topic.pressIntel.socialToneScore >= 0 ? "text-[#2F65D9]" : "text-[#B91C1C]"}>
+                        {topic.pressIntel.socialToneScore >= 0 ? `+${topic.pressIntel.socialToneScore}` : topic.pressIntel.socialToneScore}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {Array.isArray(topic.pressIntel.articles) && topic.pressIntel.articles.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-[#E6EAF2]/80">
+                  {topic.pressIntel.articles.slice(0, 6).map((art: any, idx: number) => (
+                    <a
+                      key={`${art.link}-${idx}`}
+                      href={art.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group block rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] hover:bg-white hover:border-[#BFD0EC] px-3 py-2.5 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-[0.6875rem] font-bold uppercase tracking-wide text-[#475569] truncate">
+                          {art.publisher || "Indian Press"}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded text-[0.625rem] font-semibold bg-[#EEF2F7] text-[#475569] uppercase">
+                            {art.lang || "en"}
+                          </span>
+                          <span
+                            title={`Headline tone: ${art.sentimentLabel || "neutral"}`}
+                            className={`w-2 h-2 rounded-full ${
+                              art.sentimentLabel === "positive"
+                                ? "bg-[#16A34A]"
+                                : art.sentimentLabel === "negative"
+                                  ? "bg-[#DC2626]"
+                                  : "bg-[#94A3B8]"
+                            }`}
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[0.8125rem] font-semibold text-[#0F172A] group-hover:text-[#2F65D9] line-clamp-2 leading-snug">
+                        {art.title}
+                      </p>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 03 — demographics */}
@@ -351,7 +466,7 @@ export function TrendArticle({
         <div className="flex flex-col gap-3 mb-5">
           <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty">
             {topic?.realFeed?.length > 0
-              ? "Collected social posts across X, Reddit, and Telegram for this trend."
+              ? "Collected social posts across X, Reddit, Telegram, and YouTube for this trend."
               : "Representative quotes capturing the core sentiment breakdown of the selected window."}
           </p>
           {feed.length > 0 && (
@@ -367,6 +482,7 @@ export function TrendArticle({
                     { id: "x", label: "X" },
                     { id: "reddit", label: "Reddit" },
                     { id: "telegram", label: "Telegram" },
+                    { id: "youtube", label: "YouTube" },
                   ] as const
                 ).map((opt) => {
                   const count =

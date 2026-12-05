@@ -1365,7 +1365,13 @@ export function TrendNetwork({
                   className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-[1.5px] ring-white pointer-events-none"
                   style={{
                     backgroundColor:
-                      n.platform === "reddit" ? "#FF4500" : n.platform === "telegram" ? "#24A1DE" : "#111827",
+                      n.platform === "reddit"
+                        ? "#FF4500"
+                        : n.platform === "telegram"
+                        ? "#24A1DE"
+                        : n.platform === "youtube"
+                        ? "#FF0000"
+                        : "#111827",
                   }}
                 />
 

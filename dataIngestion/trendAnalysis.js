@@ -70,19 +70,19 @@ const VIRALITY_WEIGHTS = {
   influenceNorm: 0.15,
 };
 
-const MIN_POSTS_FOR_TREND = 2;
-const TOP_INFLUENCER_COUNT = 5;
+const MIN_POSTS_FOR_TREND = Math.max(1, Number(process.env.MIN_POSTS_FOR_TREND || 2));
+const TOP_INFLUENCER_COUNT = Math.max(1, Number(process.env.TOP_INFLUENCER_COUNT || 5));
 
 // Velocity calibration.
 // Log scaling prevents a few huge posts from dominating the score.
-const VELOCITY_REFERENCE = 10;
+const VELOCITY_REFERENCE = Math.max(1, Number(process.env.VELOCITY_REFERENCE || 10));
 
 // Acceleration calibration.
 // This is deliberately symmetric around zero.
-const ACCELERATION_REFERENCE = 10;
+const ACCELERATION_REFERENCE = Math.max(1, Number(process.env.ACCELERATION_REFERENCE || 10));
 
 // Engagement rate at which this component reaches 1.
-const ENGAGEMENT_REFERENCE = 0.10;
+const ENGAGEMENT_REFERENCE = Math.max(0.01, Number(process.env.ENGAGEMENT_REFERENCE || 0.10));
 
 // ============================================================================
 // Main Entry Point
@@ -2821,6 +2821,10 @@ function normalizePlatform(
     "twitter"
   ) {
     return "x";
+  }
+
+  if (normalized === "yt") {
+    return "youtube";
   }
 
   return (

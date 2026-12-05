@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useId, useRef } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { Narrative, Platform, NarrativeSentiment } from "@/lib/types";
 import { fmt } from "@/lib/data";
@@ -439,7 +440,7 @@ export function NarrativeLandscape({
                       Platform
                     </label>
                     <div className="grid grid-cols-2 gap-1.5">
-                      {(["all", "X", "Reddit", "Telegram"] as const).map((p) => (
+                      {(["all", "X", "Reddit", "Telegram", "YouTube"] as const).map((p) => (
                         <button
                           key={p}
                           type="button"
@@ -691,6 +692,17 @@ export function NarrativeLandscape({
                     <span className="text-[11px] sm:text-xs font-bold text-blue-700 bg-blue-50/70 border border-blue-100/60 px-2.5 py-0.5 rounded-full">
                       +{selectedNarrative.growth}% growth
                     </span>
+                  )}
+                  {selectedNarrative.clusterId && (
+                    <Link
+                      href={`/narratives/${selectedNarrative.clusterId}`}
+                      className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-semibold text-[#1D4ED8] bg-[#EEF4FF] hover:bg-[#DCE8FF] border border-[#C7DAFF] px-2.5 py-0.5 rounded-full transition-colors"
+                    >
+                      <span>Cluster: {selectedNarrative.clusterLabel || "View theme"}</span>
+                      {selectedNarrative.clusterNarrativeCount && selectedNarrative.clusterNarrativeCount > 1 ? (
+                        <span className="text-[10px] opacity-80">({selectedNarrative.clusterNarrativeCount})</span>
+                      ) : null}
+                    </Link>
                   )}
                 </div>
                 <h3

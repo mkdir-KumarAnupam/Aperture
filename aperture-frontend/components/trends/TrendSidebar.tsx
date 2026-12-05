@@ -103,6 +103,13 @@ export function TrendSidebar({
       pillarGradient: "linear-gradient(180deg, #FB923C 0%, #EA580C 100%)",
       activeAccent: "text-[#C2410C]",
     },
+    {
+      key: "youtube",
+      name: "YouTube",
+      color: "#DC2626",
+      pillarGradient: "linear-gradient(180deg, #F87171 0%, #DC2626 100%)",
+      activeAccent: "text-[#B91C1C]",
+    },
   ];
 
   useEffect(() => {
@@ -112,17 +119,18 @@ export function TrendSidebar({
         Number(topic.platformMix.X ?? 0),
         Number(topic.platformMix.Telegram ?? 0),
         Number(topic.platformMix.Reddit ?? 0),
+        Number(topic.platformMix.YouTube ?? 0),
       ];
     } else {
       const r = rng(hash(topic.id + "platform"));
-      const w = [r() * 1.4 + 0.5, r() * 1.1 + 0.3, r() * 0.7 + 0.2];
+      const w = [r() * 1.4 + 0.5, r() * 1.1 + 0.3, r() * 0.7 + 0.2, r() * 0.8 + 0.2];
       const sum = w.reduce((a, b) => a + b, 0);
       mix = w.map((v) => Math.round((v / sum) * 100));
       const diff = 100 - mix.reduce((a, b) => a + b, 0);
       mix[0] += diff;
     }
 
-    setPlatformMix([0, 0, 0]);
+    setPlatformMix([0, 0, 0, 0]);
     const timer = setTimeout(() => {
       setPlatformMix(mix);
     }, 100);
@@ -263,7 +271,7 @@ export function TrendSidebar({
               <div className="border-t border-[#DCE3EF]" />
             </div>
 
-            <div className="relative z-10 grid grid-cols-3 gap-2.5 items-end">
+            <div className="relative z-10 grid grid-cols-4 gap-1.5 items-end">
               {platforms.map((p, i) => {
                 const pct = Number(platformMix[i] ?? 0);
                 const isActive = hoveredPlat === p.key;
@@ -308,7 +316,7 @@ export function TrendSidebar({
                     </div>
 
                     <span
-                      className={`text-[0.6875rem] font-semibold leading-none transition-colors duration-150 ${
+                      className={`text-[0.625rem] font-semibold leading-none whitespace-nowrap transition-colors duration-150 ${
                         isActive ? "text-[#0F172A]" : "text-[#475569]"
                       }`}
                     >

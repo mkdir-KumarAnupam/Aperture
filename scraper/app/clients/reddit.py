@@ -33,6 +33,7 @@ from app.config import (
     REDDIT_USER_AGENT,
     logger,
 )
+from app.processing.bilingual import expand_bilingual_queries
 from app.processing.text import (
     extract_hashtags,
     extract_mentions,
@@ -72,20 +73,23 @@ _oauth_expires_at: float = 0.0
 _oauth_lock = asyncio.Lock()
 
 _ARCTIC_SHIFT_LOCK = asyncio.Lock()
-_ARCTIC_SHIFT_MIN_INTERVAL = 0.45
-_ARCTIC_SHIFT_CACHE_TTL = 180.0
-_ARCTIC_SHIFT_FAIL_TTL = 60.0
+_ARCTIC_SHIFT_HTTP_SEM = asyncio.Semaphore(1)
+_ARCTIC_SHIFT_MIN_INTERVAL = 0.85
+_ARCTIC_SHIFT_CACHE_TTL = 300.0
+_ARCTIC_SHIFT_FAIL_TTL = 90.0
 _reddit_direct_blocked_until: float = 0.0
 _arctic_shift_last_call_at: float = 0.0
 _arctic_shift_cooldown_until: float = 0.0
 _arctic_shift_cache: dict[str, tuple[float, dict]] = {}
 _arctic_shift_fail_cache: dict[str, float] = {}
+_arctic_shift_inflight: dict[str, asyncio.Future] = {}
 
 _PULLPUSH_LOCK = asyncio.Lock()
 _PULLPUSH_MIN_INTERVAL = 0.4
 _PULLPUSH_CACHE_TTL = 180.0
 _pullpush_last_call_at: float = 0.0
 _pullpush_cooldown_until: float = 0.0
+_pullpush_cooldown_logged_until: float = 0.0
 _pullpush_cache: dict[str, tuple[float, dict]] = {}
 
 _QUERY_STOPWORDS = frozenset({
@@ -112,28 +116,28 @@ def _arctic_shift_normalize_query(keyword: str) -> str:
 
 
 def _select_arctic_shift_subreddits(clean_kw: str) -> list[str]:
-    """Select up to 7 high-signal Indian subreddits tailored to the trend topic."""
+    """Select up to 10 high-signal Indian subreddits tailored to the trend topic."""
     lower = clean_kw.lower()
-    ordered: list[str] = [
-        "india", "indiasocial", "IndiaSpeaks", "unitedstatesofindia", "indianews",
-    ]
-    if any(k in lower for k in ("cricket", "ipl", "wicket", "bcci", "kohli", "rohit", "dhoni", "match", "hockey", "sport")):
-        ordered = ["Cricket", "india", "indiasocial", "IndiaSpeaks", "indianews", "delhi", "mumbai"]
+    ordered: list[str]
+    if any(k in lower for k in ("cricket", "ipl", "wicket", "bcci", "kohli", "rohit", "dhoni", "rinku", "harshit", "match", "hockey", "sport")):
+        ordered = ["Cricket", "india", "Indiasocial", "IndiaSpeaks", "AskIndia", "indianews", "delhi", "mumbai", "unitedstatesofindia", "indiadiscussion"]
     elif any(k in lower for k in ("scout", "bgmi", "pubg", "valorant", "game", "gaming", "esports", "op")):
-        ordered = ["IndianGaming", "indiasocial", "india", "delhi", "IndiaSpeaks", "bangalore"]
+        ordered = ["IndianGaming", "Indiasocial", "india", "AskIndia", "delhi", "IndiaSpeaks", "bangalore", "unitedstatesofindia", "mumbai", "developersIndia"]
     elif any(k in lower for k in (
-        "picture", "movie", "film", "song", "music", "spotify", "trailer", "bollywood",
-        "actor", "composer", "panchayat", "season", "series", "episode", "prime", "netflix", "ott", "mirzapur",
+        "picture", "movie", "film", "song", "music", "spotify", "trailer", "bollywood", "cinema", "tollywood", "vrushakarma", "outnow",
+        "actor", "actress", "composer", "panchayat", "season", "series", "episode", "prime", "netflix", "ott", "mirzapur",
     )) or re.search(r"\bs\d+\b", lower):
-        ordered = ["bollywood", "BollyBlindsNGossip", "indiasocial", "india", "mumbai", "delhi", "IndiaSpeaks"]
-    elif any(k in lower for k in ("ai", "tech", "code", "dev", "software", "startup", "llm", "python", "app")):
-        ordered = ["developersIndia", "india", "indiasocial", "bangalore", "IndiaSpeaks", "unitedstatesofindia"]
-    elif any(k in lower for k in ("stock", "ipo", "market", "nifty", "sensex", "finance", "rupee", "buffett", "berkshire", "trading", "focus")):
-        ordered = ["IndianStockMarket", "IndiaInvestments", "india", "indiasocial", "mumbai", "IndiaSpeaks", "indianews"]
+        ordered = ["bollywood", "BollyBlindsNGossip", "IndianCinema", "tollywood", "Indiasocial", "india", "AskIndia", "mumbai", "delhi", "IndiaSpeaks"]
+    elif any(k in lower for k in ("ai", "tech", "code", "dev", "software", "startup", "llm", "python", "app", "pictory")):
+        ordered = ["developersIndia", "india", "Indiasocial", "AskIndia", "bangalore", "IndiaSpeaks", "unitedstatesofindia", "indiadiscussion", "IndianGaming", "hyderabad"]
+    elif any(k in lower for k in ("stock", "ipo", "market", "nifty", "sensex", "finance", "rupee", "buffett", "berkshire", "trading", "focus", "repo", "rbi", "rate", "bank", "economy", "tax", "budget")):
+        ordered = ["IndianStockMarket", "IndiaInvestments", "india", "Indiasocial", "AskIndia", "mumbai", "IndiaSpeaks", "indianews", "unitedstatesofindia", "indiadiscussion"]
+    elif any(k in lower for k in ("car", "bike", "ev", "express", "vande", "train", "metro", "traffic", "highway")):
+        ordered = ["CarsIndia", "india", "Indiasocial", "IndiaSpeaks", "unitedstatesofindia", "AskIndia", "delhi", "mumbai", "bangalore", "indianews"]
     else:
         ordered = [
-            "india", "indiasocial", "IndiaSpeaks", "unitedstatesofindia",
-            "indianews", "delhi", "mumbai",
+            "india", "Indiasocial", "IndiaSpeaks", "unitedstatesofindia",
+            "indianews", "AskIndia", "indiadiscussion", "delhi", "mumbai", "bangalore",
         ]
 
     configured = {s.lower(): s for s in REDDIT_SUBREDDITS}
@@ -144,7 +148,7 @@ def _select_arctic_shift_subreddits(clean_kw: str) -> list[str]:
         if sub.lower() not in seen:
             seen.add(sub.lower())
             resolved.append(sub)
-    return resolved[:7]
+    return resolved[:10]
 
 
 async def _arctic_shift_get(
@@ -154,9 +158,7 @@ async def _arctic_shift_get(
     retry_422: bool = True,
 ) -> dict:
     """
-    Rate-limited, TTL-cached HTTP GET helper for Arctic Shift.
-    Schedules slot intervals cleanly under lock, then releases lock before I/O
-    so multiple requests can run in flight concurrently.
+    Rate-limited, TTL-cached, single-flight deduplicated HTTP GET helper for Arctic Shift.
     """
     global _arctic_shift_last_call_at, _arctic_shift_cooldown_until
 
@@ -172,84 +174,109 @@ async def _arctic_shift_get(
     if fail_until > now:
         raise RedditUpstreamError("Arctic Shift negative-cache cooldown active")
 
-    last_exc: Exception | None = None
-    attempts = 2 if retry_422 else 1
-    for attempt in range(attempts):
-        async with _ARCTIC_SHIFT_LOCK:
-            now = time.monotonic()
-            cached = _arctic_shift_cache.get(url)
-            if cached is not None and cached[0] > now:
-                return cached[1]
-            if _arctic_shift_cooldown_until > now:
-                remaining = _arctic_shift_cooldown_until - now
-                if remaining > 5.0:
-                    raise RedditRateLimitError(
-                        f"Arctic Shift rate limit cooldown ({remaining:.1f}s remaining)"
-                    )
-                await asyncio.sleep(remaining)
+    # Single-flight deduplication so concurrent trends don't hammer identical subreddit URLs
+    loop = asyncio.get_running_loop()
+    owner = False
+    async with _ARCTIC_SHIFT_LOCK:
+        cached = _arctic_shift_cache.get(url)
+        if cached is not None and cached[0] > time.monotonic():
+            return cached[1]
+        existing_fut = _arctic_shift_inflight.get(url)
+        if existing_fut is None or existing_fut.done():
+            existing_fut = loop.create_future()
+            existing_fut.add_done_callback(
+                lambda fut: fut.exception() if not fut.cancelled() else None
+            )
+            _arctic_shift_inflight[url] = existing_fut
+            owner = True
+
+    if not owner:
+        return await asyncio.shield(existing_fut)
+
+    try:
+        last_exc: Exception | None = None
+        attempts = 2 if retry_422 else 1
+        for attempt in range(attempts):
+            async with _ARCTIC_SHIFT_HTTP_SEM:
                 now = time.monotonic()
-            slot_time = max(now, _arctic_shift_last_call_at + _ARCTIC_SHIFT_MIN_INTERVAL)
-            _arctic_shift_last_call_at = slot_time
-            wait_gap = slot_time - now
+                if _arctic_shift_cooldown_until > now:
+                    remaining = _arctic_shift_cooldown_until - now
+                    if remaining > 5.0:
+                        raise RedditRateLimitError(
+                            f"Arctic Shift rate limit cooldown ({remaining:.1f}s remaining)"
+                        )
+                    await asyncio.sleep(remaining)
+                    now = time.monotonic()
+                wait_gap = (_arctic_shift_last_call_at + _ARCTIC_SHIFT_MIN_INTERVAL) - now
+                if wait_gap > 0:
+                    await asyncio.sleep(wait_gap)
 
-        if wait_gap > 0:
-            await asyncio.sleep(wait_gap)
+                try:
+                    resp = await client.get(url, timeout=10.0)
+                except (httpx.TimeoutException, httpx.NetworkError) as exc:
+                    _arctic_shift_last_call_at = time.monotonic()
+                    last_exc = RedditUpstreamError(f"Arctic Shift network error: {exc}")
+                    if attempt == 0 and retry_422:
+                        await asyncio.sleep(0.75)
+                        continue
+                    _arctic_shift_fail_cache[url] = time.monotonic() + _ARCTIC_SHIFT_FAIL_TTL
+                    raise last_exc
+                finally:
+                    _arctic_shift_last_call_at = time.monotonic()
 
-        try:
-            async with _SEMAPHORE:
-                resp = await client.get(url, timeout=10.0)
-        except (httpx.TimeoutException, httpx.NetworkError) as exc:
-            last_exc = RedditUpstreamError(f"Arctic Shift network error: {exc}")
-            if attempt == 0 and retry_422:
-                await asyncio.sleep(0.5)
+            if resp.status_code == 200:
+                payload = resp.json() or {}
+                if len(_arctic_shift_cache) >= 250:
+                    expired_keys = [
+                        k for k, (exp, _) in _arctic_shift_cache.items() if exp <= time.monotonic()
+                    ]
+                    for k in expired_keys:
+                        _arctic_shift_cache.pop(k, None)
+                    if len(_arctic_shift_cache) >= 250:
+                        _arctic_shift_cache.clear()
+                _arctic_shift_cache[url] = (
+                    time.monotonic() + _ARCTIC_SHIFT_CACHE_TTL,
+                    payload,
+                )
+                if not existing_fut.done():
+                    existing_fut.set_result(payload)
+                return payload
+
+            if resp.status_code == 429:
+                reset_hdr = resp.headers.get("x-ratelimit-reset")
+                retry_hdr = resp.headers.get("retry-after")
+                cooldown = 15.0
+                for raw_hdr in (retry_hdr, reset_hdr):
+                    if raw_hdr:
+                        try:
+                            cooldown = max(1.0, float(raw_hdr))
+                            break
+                        except ValueError:
+                            pass
+                _arctic_shift_cooldown_until = time.monotonic() + min(cooldown, 20.0)
+                raise RedditRateLimitError(
+                    f"Arctic Shift rate limited (reset in {cooldown:.0f}s)"
+                )
+
+            if resp.status_code == 422 and retry_422 and attempt == 0:
+                await asyncio.sleep(1.4)
                 continue
+
             _arctic_shift_fail_cache[url] = time.monotonic() + _ARCTIC_SHIFT_FAIL_TTL
+            raise RedditUpstreamError(
+                f"Arctic Shift returned HTTP {resp.status_code}: {resp.text[:160]}"
+            )
+
+        if last_exc is not None:
             raise last_exc
-
-        if resp.status_code == 200:
-            payload = resp.json() or {}
-            if len(_arctic_shift_cache) >= 200:
-                expired_keys = [
-                    k for k, (exp, _) in _arctic_shift_cache.items() if exp <= time.monotonic()
-                ]
-                for k in expired_keys:
-                    _arctic_shift_cache.pop(k, None)
-                if len(_arctic_shift_cache) >= 200:
-                    _arctic_shift_cache.clear()
-            _arctic_shift_cache[url] = (
-                time.monotonic() + _ARCTIC_SHIFT_CACHE_TTL,
-                payload,
-            )
-            return payload
-
-        if resp.status_code == 429:
-            reset_hdr = resp.headers.get("x-ratelimit-reset")
-            retry_hdr = resp.headers.get("retry-after")
-            cooldown = 30.0
-            for raw_hdr in (retry_hdr, reset_hdr):
-                if raw_hdr:
-                    try:
-                        cooldown = max(1.0, float(raw_hdr))
-                        break
-                    except ValueError:
-                        pass
-            _arctic_shift_cooldown_until = time.monotonic() + min(cooldown, 60.0)
-            raise RedditRateLimitError(
-                f"Arctic Shift rate limited (reset in {cooldown:.0f}s)"
-            )
-
-        if resp.status_code == 422 and retry_422 and attempt == 0:
-            await asyncio.sleep(0.8)
-            continue
-
-        _arctic_shift_fail_cache[url] = time.monotonic() + _ARCTIC_SHIFT_FAIL_TTL
-        raise RedditUpstreamError(
-            f"Arctic Shift returned HTTP {resp.status_code}: {resp.text[:160]}"
-        )
-
-    if last_exc is not None:
-        raise last_exc
-    raise RedditUpstreamError("Arctic Shift request failed")
+        raise RedditUpstreamError("Arctic Shift request failed")
+    except Exception as exc:
+        if not existing_fut.done():
+            existing_fut.set_exception(exc)
+        raise
+    finally:
+        if owner:
+            _arctic_shift_inflight.pop(url, None)
 
 
 async def _get_oauth_token() -> str | None:
@@ -882,8 +909,10 @@ async def fetch_subreddit(
         limit
     )
 
+    configured_subs = {s.lower(): s for s in REDDIT_SUBREDDITS}
+    canonical_sub = configured_subs.get(subreddit.lower(), subreddit)
     encoded_subreddit = quote(
-        subreddit,
+        canonical_sub,
         safe="",
     )
 
@@ -900,6 +929,29 @@ async def fetch_subreddit(
         "&raw_json=1"
     )
 
+    global _reddit_direct_blocked_until
+
+    async def _arctic_subreddit_fallback():
+        as_url = (
+            f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
+            f"?subreddit={encoded_subreddit}&limit=100&sort=desc"
+        )
+        payload = await _arctic_shift_get(client, as_url)
+        items = payload.get("data") or []
+        return {
+            "data": {
+                "children": [
+                    {"kind": "t3", "data": item}
+                    for item in items[:limit]
+                    if isinstance(item, dict)
+                ],
+                "after": None,
+            }
+        }
+
+    if base_url == REDDIT_BASE_URL and _reddit_direct_blocked_until > time.monotonic():
+        return await _arctic_subreddit_fallback()
+
     try:
         response = await _get(
             client,
@@ -908,27 +960,14 @@ async def fetch_subreddit(
         return _parse_json(
             response
         )
-    except (RedditPermissionError, RedditRateLimitError, RedditUpstreamError):
+    except (RedditPermissionError, RedditRateLimitError, RedditUpstreamError) as exc:
+        if isinstance(exc, RedditPermissionError) and base_url == REDDIT_BASE_URL:
+            _reddit_direct_blocked_until = time.monotonic() + 300.0
         logger.warning(
             "reddit_subreddit_fallback_arctic_shift",
-            extra={"subreddit": subreddit},
+            extra={"subreddit": canonical_sub},
         )
-        as_url = (
-            f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
-            f"?subreddit={encoded_subreddit}&limit={limit}&sort=desc"
-        )
-        payload = await _arctic_shift_get(client, as_url)
-        items = payload.get("data") or []
-        return {
-            "data": {
-                "children": [
-                    {"kind": "t3", "data": item}
-                    for item in items
-                    if isinstance(item, dict)
-                ],
-                "after": None,
-            }
-        }
+        return await _arctic_subreddit_fallback()
 
 
 # ============================================================================
@@ -1741,6 +1780,11 @@ def normalize_reddit_post(
 
 def normalize_reddit_comment(
     data: dict,
+    *,
+    keyword: str | None = None,
+    post_title: str | None = None,
+    source_layer: str = "reddit_comments",
+    match_type: str = "comment",
 ):
     """
     Normalize a Reddit comment into the canonical event schema.
@@ -1859,6 +1903,22 @@ def normalize_reddit_comment(
                 parent_id
             )
 
+    link_id = data.get("link_id")
+    if isinstance(link_id, str):
+        link_id = link_id.strip() or None
+    else:
+        link_id = None
+
+    permalink = data.get("permalink")
+    if isinstance(permalink, str):
+        permalink = permalink.strip() or None
+    else:
+        permalink = None
+    if not permalink and link_id and event_id.startswith("t1_"):
+        raw_post_id = link_id[3:] if link_id.startswith("t3_") else link_id
+        if raw_post_id:
+            permalink = f"/comments/{raw_post_id}/_/{event_id[3:]}/"
+
     # ------------------------------------------------------------------------
     # Event
     # ------------------------------------------------------------------------
@@ -1871,11 +1931,11 @@ def normalize_reddit_comment(
         "platformPostId": event_id,
 
         "source": {
-            "sourceLayer": "reddit_comments",
+            "sourceLayer": source_layer,
 
-            "retrievalQuery": None,
+            "retrievalQuery": keyword,
 
-            "discoveredTrend": None,
+            "discoveredTrend": keyword,
 
             "observedAt": observed_at,
 
@@ -1887,7 +1947,7 @@ def normalize_reddit_comment(
         "content": {
             "text": body,
 
-            "title": None,
+            "title": post_title,
 
             "language": None,
 
@@ -1951,7 +2011,7 @@ def normalize_reddit_comment(
 
             "crosspostOfId": None,
 
-            "conversationId": None,
+            "conversationId": link_id,
         },
 
         "platformData": {
@@ -1967,9 +2027,9 @@ def normalize_reddit_comment(
                 "score"
             ),
 
-            "permalink": data.get(
-                "permalink"
-            ),
+            "permalink": permalink,
+
+            "linkId": link_id,
 
             "depth": data.get(
                 "depth"
@@ -1995,9 +2055,9 @@ def normalize_reddit_comment(
         },
 
         "retrieval": {
-            "matchType": "comment",
+            "matchType": match_type,
 
-            "matchedTerms": [],
+            "matchedTerms": [keyword] if keyword else [],
         },
     }
 
@@ -2068,6 +2128,14 @@ def _token_boundary_match(token: str, haystack: str) -> bool:
     return token in haystack
 
 
+_GENERIC_SINGLE_TOKENS = frozenset({
+    "singh", "kumar", "sharma", "verma", "patel", "khan", "yadav", "gupta",
+    "rana", "shinde", "rao", "reddy", "nair", "kapoor", "mishra", "tiwari",
+    "series", "express", "edition", "minister", "court", "state", "party",
+    "government", "report", "video", "photo", "update", "world", "times",
+})
+
+
 def _post_matches_query(
     post: dict,
     query: str,
@@ -2077,7 +2145,8 @@ def _post_matches_query(
     """
     Match post title/selftext against query.
     - allow_partial=False: exact phrase, compact CamelCase, or all meaningful tokens.
-    - allow_partial=True: allows strong partial/OR token hits for multi-token trends.
+    - allow_partial=True: allows strong partial/OR token hits for 3+ token trends;
+      2-token person/entity names require both tokens so e.g. 'Rinku Singh' never matches 'Manmohan Singh'.
     """
     haystack = f"{post.get('title') or ''} {post.get('selftext') or ''}".lower()
     needle = query.lower().strip()
@@ -2094,25 +2163,35 @@ def _post_matches_query(
     if not tokens:
         return False
 
-    matched_count = sum(1 for tok in tokens if _token_boundary_match(tok, haystack))
-    if not allow_partial:
-        if len(tokens) == 1:
-            return matched_count == 1
+    matched_tokens = [tok for tok in tokens if _token_boundary_match(tok, haystack)]
+    matched_count = len(matched_tokens)
+    if not allow_partial or len(tokens) <= 2:
         return matched_count == len(tokens)
 
-    # Relaxed OR matching for targeted search results (e.g. PullPush / Arctic Shift):
-    if matched_count == len(tokens):
-        return True
-    if len(tokens) == 1:
-        return matched_count == 1
+    # Relaxed matching for 3+ token queries (e.g. multi-word hashtags or regional headlines)
     if matched_count >= 2:
         return True
-    # Single distinctive token hit when the other tokens are rare/tag fragments
     return any(
-        (len(tok) >= 5 or any(ord(ch) > 127 for ch in tok) or any(ch.isdigit() for ch in tok))
-        and _token_boundary_match(tok, haystack)
-        for tok in tokens
+        tok not in _GENERIC_SINGLE_TOKENS
+        and (len(tok) >= 6 or any(ord(ch) > 127 for ch in tok) or any(ch.isdigit() for ch in tok))
+        for tok in matched_tokens
     )
+
+
+def _comment_matches_query(
+    comment: dict,
+    query: str,
+    *,
+    allow_partial: bool = True,
+) -> bool:
+    """Match non-bot human comment body against trend query."""
+    author = str(comment.get("author") or "").strip().lower()
+    if author in ("automoderator", "[deleted]"):
+        return False
+    body = comment.get("body")
+    if not isinstance(body, str) or body.strip() in ("", "[removed]", "[deleted]"):
+        return False
+    return _post_matches_query({"title": "", "selftext": body}, query, allow_partial=allow_partial)
 
 
 async def _pullpush_get(
@@ -2120,7 +2199,7 @@ async def _pullpush_get(
     url: str,
 ) -> dict:
     """Rate-limited, cached GET helper for PullPush global Reddit submission search."""
-    global _pullpush_last_call_at, _pullpush_cooldown_until
+    global _pullpush_last_call_at, _pullpush_cooldown_until, _pullpush_cooldown_logged_until
 
     now = time.monotonic()
     cached = _pullpush_cache.get(url)
@@ -2166,7 +2245,16 @@ async def _pullpush_get(
             return payload
 
         if resp.status_code == 429:
-            _pullpush_cooldown_until = time.monotonic() + 30.0
+            body_lower = (resp.text or "").lower()
+            is_agent_block = "does not provide free scraping" in body_lower
+            cooldown = 1800.0 if is_agent_block else 60.0
+            _pullpush_cooldown_until = time.monotonic() + cooldown
+            _pullpush_cooldown_logged_until = time.monotonic() + cooldown
+            if is_agent_block:
+                logger.warning(
+                    "pullpush_agent_block_cooldown",
+                    extra={"cooldownSeconds": int(cooldown)},
+                )
             raise RedditRateLimitError("PullPush rate limited (HTTP 429)")
 
         raise RedditUpstreamError(
@@ -2184,6 +2272,9 @@ async def _fetch_pullpush_submissions(
     """Query PullPush globally for matching Reddit submissions (phrase then OR tokens)."""
     results: list[dict] = []
     pages = 0
+    if _pullpush_cooldown_until > time.monotonic():
+        return results, pages
+
     fetch_size = min(50, max(25, limit * 2))
 
     candidate_queries = [clean_kw]
@@ -2208,10 +2299,11 @@ async def _fetch_pullpush_submissions(
         try:
             payload = await _pullpush_get(client, url)
         except (RedditRateLimitError, RedditUpstreamError) as exc:
-            logger.warning(
-                "pullpush_search_failed",
-                extra={"keyword": clean_kw, "query": pp_query, "error": str(exc)},
-            )
+            if time.monotonic() >= _pullpush_cooldown_logged_until:
+                logger.warning(
+                    "pullpush_search_failed",
+                    extra={"keyword": clean_kw, "query": pp_query, "error": str(exc)},
+                )
             break
 
         pages += 1
@@ -2246,23 +2338,46 @@ async def _fetch_arctic_shift_search(
     limit: int,
 ):
     """
-    Fallback search across Indian subreddits (Arctic Shift recent feeds) and global
-    Reddit submissions (PullPush) when direct reddit.com requests are blocked (403/429).
+    High-yield fallback search across Indian subreddit post feeds, recent Indian subreddit
+    comment feeds, PullPush global search (when unblocked), targeted subreddit queries,
+    and comment threads of matched submissions when direct reddit.com is blocked (403/429).
     """
+    bilingual = expand_bilingual_queries(keyword)
     clean_kw = _arctic_shift_normalize_query(keyword)
-    encoded_kw = quote(clean_kw, safe="")
-    subreddits = _select_arctic_shift_subreddits(clean_kw)
+    latin_aliases = [
+        _arctic_shift_normalize_query(a)
+        for a in (bilingual.get("aliases") or [])
+        if a and not any(ord(ch) > 127 for ch in a)
+    ]
+    match_queries: list[str] = []
+    seen_q: set[str] = set()
+    for cand in [clean_kw, *latin_aliases]:
+        c = (cand or "").strip()
+        if c and c.casefold() not in seen_q:
+            seen_q.add(c.casefold())
+            match_queries.append(c)
+
+    primary_ascii = next((q for q in match_queries if q.isascii()), clean_kw)
+    encoded_kw = quote(primary_ascii, safe="")
+    subreddits = _select_arctic_shift_subreddits(" ".join(match_queries))
+
+    def _matches_post(item: dict) -> bool:
+        return any(_post_matches_query(item, q, allow_partial=True) for q in match_queries)
+
+    def _matches_comment(item: dict) -> bool:
+        return any(_comment_matches_query(item, q, allow_partial=True) for q in match_queries)
 
     seen_ids: set[str] = set()
     raw_posts: list[dict] = []
+    raw_comments: list[dict] = []
+    post_titles_by_link_id: dict[str, str] = {}
     pages_fetched = 0
     last_rate_limit_exc: RedditRateLimitError | None = None
-    deadline = time.monotonic() + 18.0
+    deadline = time.monotonic() + 26.0
 
-    # Run Arctic Shift recent-100 Indian feeds (Stage 1) and PullPush global search (Stage 2)
-    # IN PARALLEL so PullPush doesn't wait 25-35s behind sequential feed calls.
+    # Stage 1: Recent-100 posts across up to 10 relevant Indian subreddits (single-flight cached 300s)
     async def _run_stage1_feeds() -> tuple[list[dict], int, RedditRateLimitError | None]:
-        feed_sem = asyncio.Semaphore(3)
+        feed_sem = asyncio.Semaphore(2)
         feed_rl: RedditRateLimitError | None = None
 
         async def _fetch_one_sub(sub: str) -> tuple[list[dict], int]:
@@ -2277,23 +2392,28 @@ async def _fetch_arctic_shift_search(
                 if time.monotonic() >= deadline or feed_rl is not None:
                     return [], 0
                 try:
-                    payload = await _arctic_shift_get(client, feed_url, retry_422=False)
+                    payload = await _arctic_shift_get(client, feed_url, retry_422=True)
                 except RedditRateLimitError as exc:
                     feed_rl = exc
                     return [], 0
                 except RedditUpstreamError as exc:
-                    logger.warning(
-                        "arctic_shift_subreddit_feed_failed",
-                        extra={"subreddit": sub, "error": str(exc)},
-                    )
+                    if "negative-cache" not in str(exc):
+                        logger.warning(
+                            "arctic_shift_subreddit_feed_failed",
+                            extra={"subreddit": sub, "error": str(exc)},
+                        )
                     return [], 0
             matched: list[dict] = []
             data = payload.get("data")
             if isinstance(data, list):
                 for item in data:
-                    if isinstance(item, dict) and _post_matches_query(
-                        item, clean_kw, allow_partial=True
-                    ):
+                    if not isinstance(item, dict):
+                        continue
+                    pid = item.get("id")
+                    ptitle = clean_reddit_text(item.get("title"))
+                    if pid and ptitle:
+                        post_titles_by_link_id[f"t3_{pid}"] = ptitle
+                    if _matches_post(item):
                         matched.append(item)
             return matched, 1
 
@@ -2305,12 +2425,50 @@ async def _fetch_arctic_shift_search(
             p_count += p
         return items, p_count, feed_rl
 
+    # Stage 2A: Recent-100 comments across top 4 high-traffic Indian subreddits (single-flight cached 300s)
+    async def _run_stage2_comment_feeds() -> tuple[list[dict], int]:
+        comment_subs = subreddits[:4]
+        comment_sem = asyncio.Semaphore(2)
+
+        async def _fetch_sub_comments(sub: str) -> tuple[list[dict], int]:
+            if time.monotonic() >= deadline:
+                return [], 0
+            curl = (
+                f"{ARCTIC_SHIFT_BASE_URL}/api/comments/search"
+                f"?subreddit={quote(sub, safe='')}&limit=100&sort=desc"
+            )
+            async with comment_sem:
+                if time.monotonic() >= deadline:
+                    return [], 0
+                try:
+                    payload = await _arctic_shift_get(client, curl, retry_422=False)
+                except (RedditRateLimitError, RedditUpstreamError):
+                    return [], 0
+            matched: list[dict] = []
+            data = payload.get("data")
+            if isinstance(data, list):
+                for item in data:
+                    if isinstance(item, dict) and _matches_comment(item):
+                        item_copy = dict(item)
+                        item_copy["_aperture_fallback_layer"] = "arctic_shift_comment_feed"
+                        matched.append(item_copy)
+            return matched, 1
+
+        batches = await asyncio.gather(*[_fetch_sub_comments(sub) for sub in comment_subs])
+        c_items: list[dict] = []
+        c_pages = 0
+        for sub_items, p in batches:
+            c_items.extend(sub_items)
+            c_pages += p
+        return c_items, c_pages
+
     pp_seen_ids: set[str] = set()
-    stage1_res, pullpush_res = await asyncio.gather(
+    stage1_res, stage2_comments_res, pullpush_res = await asyncio.gather(
         _run_stage1_feeds(),
+        _run_stage2_comment_feeds(),
         _fetch_pullpush_submissions(
             client=client,
-            clean_kw=clean_kw,
+            clean_kw=primary_ascii,
             limit=limit,
             deadline=deadline,
             seen_ids=pp_seen_ids,
@@ -2318,19 +2476,39 @@ async def _fetch_arctic_shift_search(
     )
 
     s1_items, s1_pages, last_rate_limit_exc = stage1_res
+    s2_comments, s2_pages = stage2_comments_res
     pp_posts, pp_pages = pullpush_res
-    pages_fetched += s1_pages + pp_pages
+    pages_fetched += s1_pages + s2_pages + pp_pages
 
     for item in [*s1_items, *pp_posts]:
         pid = item.get("id")
         if not pid or pid in seen_ids:
             continue
         seen_ids.add(pid)
+        ptitle = clean_reddit_text(item.get("title"))
+        if ptitle:
+            post_titles_by_link_id[f"t3_{pid}"] = ptitle
         raw_posts.append(item)
 
-    # Stage 3: Targeted Arctic Shift full-text query on top 3 subreddits concurrently if still sparse
-    if len(raw_posts) < limit and last_rate_limit_exc is None and time.monotonic() < deadline:
-        per_sub = max(5, min(20, limit))
+    seen_comment_ids: set[str] = set()
+    for c_item in s2_comments:
+        cid = c_item.get("id")
+        if not cid or cid in seen_comment_ids:
+            continue
+        seen_comment_ids.add(cid)
+        raw_comments.append(c_item)
+
+    # Stage 3: Targeted Arctic Shift full-text query (ASCII queries on top 2 subs when still sparse)
+    total_so_far = len(raw_posts) + len(raw_comments)
+    has_ascii_tokens = any(tok.isascii() and len(tok) >= 3 for tok in _extract_meaningful_tokens(primary_ascii))
+    if (
+        has_ascii_tokens
+        and len(raw_posts) == 0
+        and len(raw_comments) == 0
+        and last_rate_limit_exc is None
+        and time.monotonic() < deadline
+    ):
+        per_sub = max(5, min(15, limit))
 
         async def _search_one_sub(sub: str) -> tuple[list[dict], int]:
             if time.monotonic() >= deadline:
@@ -2342,55 +2520,143 @@ async def _fetch_arctic_shift_search(
             )
             try:
                 payload = await _arctic_shift_get(client, url, retry_422=False)
-            except RedditRateLimitError as exc:
+            except RedditRateLimitError:
                 return [], 0
-            except RedditUpstreamError as exc:
-                logger.warning(
-                    "arctic_shift_subreddit_search_failed",
-                    extra={"subreddit": sub, "keyword": clean_kw, "error": str(exc)},
-                )
+            except RedditUpstreamError:
                 return [], 0
             matched: list[dict] = []
             data = payload.get("data")
             if isinstance(data, list):
                 for item in data:
-                    if isinstance(item, dict) and _post_matches_query(
-                        item, clean_kw, allow_partial=True
-                    ):
+                    if isinstance(item, dict) and _matches_post(item):
                         matched.append(item)
             return matched, 1
 
-        s3_batches = await asyncio.gather(*[_search_one_sub(sub) for sub in subreddits[:3]])
-        for sub_items, p in s3_batches:
+        for sub in subreddits[:2]:
+            if time.monotonic() >= deadline or len(raw_posts) >= limit:
+                break
+            sub_items, p = await _search_one_sub(sub)
             pages_fetched += p
             for item in sub_items:
                 pid = item.get("id")
                 if not pid or pid in seen_ids:
                     continue
                 seen_ids.add(pid)
+                ptitle = clean_reddit_text(item.get("title"))
+                if ptitle:
+                    post_titles_by_link_id[f"t3_{pid}"] = ptitle
                 raw_posts.append(item)
 
-    if not raw_posts and last_rate_limit_exc is not None:
+    # Stage 4: Pull comments from matched Reddit threads via link_id (mirrors YouTube comment yield)
+    if (
+        raw_posts
+        and (len(raw_posts) + len(raw_comments)) < limit
+        and last_rate_limit_exc is None
+        and time.monotonic() < deadline
+    ):
+        remaining_budget = max(0, limit - len(raw_posts) - len(raw_comments))
+        candidate_posts = sorted(
+            [p for p in raw_posts if int(p.get("num_comments") or 0) > 0 and p.get("id")],
+            key=lambda p: (int(p.get("score") or 0) + int(p.get("num_comments") or 0) * 2),
+            reverse=True,
+        )[:3]
+        per_thread_limit = max(8, min(20, remaining_budget + 4))
+
+        for post_item in candidate_posts:
+            if len(raw_posts) + len(raw_comments) >= limit or time.monotonic() >= deadline:
+                break
+            pid = str(post_item["id"])
+            link_id = pid if pid.startswith("t3_") else f"t3_{pid}"
+            ptitle = clean_reddit_text(post_item.get("title"))
+            if ptitle:
+                post_titles_by_link_id[link_id] = ptitle
+            t_url = (
+                f"{ARCTIC_SHIFT_BASE_URL}/api/comments/search"
+                f"?link_id={quote(link_id, safe='')}&limit={per_thread_limit}"
+            )
+            try:
+                t_payload = await _arctic_shift_get(client, t_url, retry_422=False)
+            except (RedditRateLimitError, RedditUpstreamError):
+                continue
+            pages_fetched += 1
+            t_items = t_payload.get("data")
+            if not isinstance(t_items, list):
+                continue
+            # Prefer highest-signal comments on the matched thread
+            ranked_comments = sorted(
+                [c for c in t_items if isinstance(c, dict) and c.get("id")],
+                key=lambda c: float(c.get("score") or 0),
+                reverse=True,
+            )
+            added_from_thread = 0
+            for c_item in ranked_comments:
+                cid = c_item.get("id")
+                c_author = str(c_item.get("author") or "").strip().lower()
+                if not cid or cid in seen_comment_ids or c_author in ("automoderator", "[deleted]"):
+                    continue
+                c_copy = dict(c_item)
+                c_copy["_aperture_fallback_layer"] = "arctic_shift_thread_comments"
+                if ptitle:
+                    c_copy["_aperture_post_title"] = ptitle
+                seen_comment_ids.add(cid)
+                raw_comments.append(c_copy)
+                added_from_thread += 1
+                if added_from_thread >= per_thread_limit or (len(raw_posts) + len(raw_comments)) >= limit:
+                    break
+
+    if not raw_posts and not raw_comments and last_rate_limit_exc is not None:
         raise last_rate_limit_exc
 
     raw_posts.sort(
         key=lambda p: float(p.get("created_utc") or 0),
         reverse=True,
     )
+    raw_comments.sort(
+        key=lambda c: float(c.get("created_utc") or 0),
+        reverse=True,
+    )
 
     events = []
+    seen_event_ids: set[str] = set()
+    extra_terms = [a for a in (bilingual.get("aliases") or []) if a]
     for post_data in raw_posts:
         event = normalize_reddit_post(post_data, keyword=keyword)
-        if event is None:
+        if event is None or event["eventId"] in seen_event_ids:
             continue
+        seen_event_ids.add(event["eventId"])
         if isinstance(event.get("source"), dict):
             event["source"]["sourceLayer"] = post_data.get(
                 "_aperture_fallback_layer",
                 "arctic_shift_subreddit_fallback",
             )
+        if extra_terms and isinstance(event.get("retrieval"), dict):
+            existing_terms = event["retrieval"].get("matchedTerms") or []
+            merged_terms = list(dict.fromkeys([*existing_terms, *extra_terms]))
+            event["retrieval"]["matchedTerms"] = merged_terms
         events.append(event)
         if len(events) >= limit:
             break
+
+    if len(events) < limit:
+        for c_data in raw_comments:
+            link_key = str(c_data.get("link_id") or "")
+            ptitle = c_data.get("_aperture_post_title") or post_titles_by_link_id.get(link_key)
+            c_event = normalize_reddit_comment(
+                c_data,
+                keyword=keyword,
+                post_title=ptitle,
+                source_layer=c_data.get("_aperture_fallback_layer", "arctic_shift_comment_fallback"),
+                match_type="comment",
+            )
+            if c_event is None or c_event["eventId"] in seen_event_ids:
+                continue
+            seen_event_ids.add(c_event["eventId"])
+            if extra_terms and isinstance(c_event.get("retrieval"), dict):
+                existing_terms = c_event["retrieval"].get("matchedTerms") or []
+                c_event["retrieval"]["matchedTerms"] = list(dict.fromkeys([*existing_terms, *extra_terms]))
+            events.append(c_event)
+            if len(events) >= limit:
+                break
 
     records_collected = len(events)
     return {
@@ -2780,9 +3046,10 @@ async def fetch_reddit_comments(
             "reddit_comments_fallback_arctic_shift",
             extra={"postId": clean_post_id},
         )
+        link_param = encoded_post_id if encoded_post_id.startswith("t3_") else f"t3_{encoded_post_id}"
         as_url = (
             f"{ARCTIC_SHIFT_BASE_URL}/api/comments/search"
-            f"?link_id={encoded_post_id}&limit={limit}&sort=desc"
+            f"?link_id={link_param}&limit={limit}"
         )
         payload = await _arctic_shift_get(client, as_url)
         items = payload.get("data") or []

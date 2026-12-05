@@ -73,7 +73,7 @@
         "required": ["eventId", "platform", "platformPostId", "source", "content", "author", "time", "engagement", "relationships", "platformData", "retrieval", "rawSource"],
         "properties": {
           "eventId": { "type": "string" },
-          "platform": { "type": "string", "enum": ["x", "reddit", "telegram"] },
+          "platform": { "type": "string", "enum": ["x", "reddit", "telegram", "youtube"] },
           "platformPostId": { "type": "string" },
           "source": { "type": "object" },
           "content": { "type": "object" },

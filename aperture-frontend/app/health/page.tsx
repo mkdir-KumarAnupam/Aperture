@@ -163,6 +163,13 @@ const METRIC_DOCS: Record<string, MetricDoc> = {
     idealRange: "≥ 85% ok · Risk < 30%",
     elevatedRange: "50 – 84% ok or Risk 30–69% · < 50% ok critical",
   },
+  platformYoutube: {
+    title: "YouTube Comments Collector",
+    what: "Video search and comment thread extraction success rate, throughput, and quota health across Indian YouTube videos.",
+    matters: "Captures vernacular, creator, and mainstream audience discussions on topics where X is throttled.",
+    idealRange: "≥ 85% ok · Risk < 30%",
+    elevatedRange: "50 – 84% ok or Risk 30–69% · < 50% ok critical",
+  },
   topologyPane: {
     title: "Subsystem Nodes & BullMQ Queues",
     what: "Live probe status/latency of core services (Nodes tab) and active, waiting, or failed job counts with execution timings (Queues tab).",
@@ -314,10 +321,11 @@ const PLATFORM_COLOR: Record<string, string> = {
   X: "#111827",
   Reddit: "#FF4500",
   Telegram: "#0088CC",
+  YouTube: "#FF0000",
 };
 
 type ChartMode = "throughput" | "latency" | "volume";
-type PlatformFilter = "all" | "X" | "Reddit" | "Telegram";
+type PlatformFilter = "all" | "X" | "Reddit" | "Telegram" | "YouTube";
 
 function riskColor(pct: number): string {
   if (pct >= 70) return "#C0362C";
@@ -611,6 +619,7 @@ function MultiModeTelemetryChart({
     if (platformFilter === "X") return pt.xEvents;
     if (platformFilter === "Reddit") return pt.redditEvents;
     if (platformFilter === "Telegram") return pt.telegramEvents;
+    if (platformFilter === "YouTube") return pt.youtubeEvents;
     return pt.totalEvents;
   };
 
@@ -816,6 +825,12 @@ function MultiModeTelemetryChart({
               TG <strong className="font-semibold text-[#111827]">{activePt.telegramEvents}</strong>
             </span>
           )}
+          {(platformFilter === "all" || platformFilter === "YouTube") && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-xs bg-[#FF0000]" />
+              YT <strong className="font-semibold text-[#111827]">{activePt.youtubeEvents ?? 0}</strong>
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5 text-[#2F65D9] font-medium">
             <span className="w-3 h-0.5 rounded-full bg-[#2F65D9]" />
             {(activePt.persistLagMs / 1000).toFixed(1)}s lag
@@ -856,11 +871,13 @@ function MultiModeTelemetryChart({
           const xVal = platformFilter === "all" || platformFilter === "X" ? pt.xEvents : 0;
           const rdVal = platformFilter === "all" || platformFilter === "Reddit" ? pt.redditEvents : 0;
           const tgVal = platformFilter === "all" || platformFilter === "Telegram" ? pt.telegramEvents : 0;
-          const sumVal = xVal + rdVal + tgVal;
+          const ytVal = platformFilter === "all" || platformFilter === "YouTube" ? (pt.youtubeEvents ?? 0) : 0;
+          const sumVal = xVal + rdVal + tgVal + ytVal;
           const totalH = (sumVal / maxEvents) * plotH;
           const xH = sumVal > 0 ? (xVal / sumVal) * totalH : 0;
           const rdH = sumVal > 0 ? (rdVal / sumVal) * totalH : 0;
-          const tgH = Math.max(0, totalH - xH - rdH);
+          const tgH = sumVal > 0 ? (tgVal / sumVal) * totalH : 0;
+          const ytH = Math.max(0, totalH - xH - rdH - tgH);
           const isActive = hoverIdx === idx;
 
           return (
@@ -878,9 +895,10 @@ function MultiModeTelemetryChart({
                 fill={isActive ? "rgba(15, 23, 42, 0.035)" : "transparent"}
                 rx="4"
               />
-              {tgH > 0 && <rect x={cx} y={baseBottomY - tgH} width={barW} height={tgH} fill="#0088CC" opacity={isActive ? 0.95 : 0.78} rx="2" />}
-              {rdH > 0 && <rect x={cx} y={baseBottomY - tgH - rdH} width={barW} height={rdH} fill="#FF4500" opacity={isActive ? 0.95 : 0.8} rx="2" />}
-              {xH > 0 && <rect x={cx} y={baseBottomY - tgH - rdH - xH} width={barW} height={xH} fill="#111827" opacity={isActive ? 0.95 : 0.86} rx="2" />}
+              {ytH > 0 && <rect x={cx} y={baseBottomY - ytH} width={barW} height={ytH} fill="#FF0000" opacity={isActive ? 0.95 : 0.78} rx="2" />}
+              {tgH > 0 && <rect x={cx} y={baseBottomY - ytH - tgH} width={barW} height={tgH} fill="#0088CC" opacity={isActive ? 0.95 : 0.78} rx="2" />}
+              {rdH > 0 && <rect x={cx} y={baseBottomY - ytH - tgH - rdH} width={barW} height={rdH} fill="#FF4500" opacity={isActive ? 0.95 : 0.8} rx="2" />}
+              {xH > 0 && <rect x={cx} y={baseBottomY - ytH - tgH - rdH - xH} width={barW} height={xH} fill="#111827" opacity={isActive ? 0.95 : 0.86} rx="2" />}
               {(idx === 0 || idx === points.length - 1 || idx === Math.floor(points.length / 2)) && (
                 <text x={cx + barW / 2} y={h - 6} textAnchor="middle" className="fill-[#94A3B8] text-[9.5px] tnum">
                   #{pt.seq}
@@ -1947,7 +1965,7 @@ export default function HealthReportPage() {
 
                     {chartMode !== "latency" && (
                       <div className="inline-flex bg-[#EEF1F6] border border-[#DCE2EC] rounded-lg p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
-                        {(["all", "X", "Reddit", "Telegram"] as const).map((pf) => (
+                        {(["all", "X", "Reddit", "Telegram", "YouTube"] as const).map((pf) => (
                           <button
                             key={pf}
                             type="button"
@@ -2020,8 +2038,8 @@ export default function HealthReportPage() {
                 </div>
               )}
 
-              {/* 3 Interactive Platform Sparkline Cards */}
-              <div className="p-6 sm:p-7 grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Interactive Platform Sparkline Cards */}
+              <div className="p-6 sm:p-7 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
                 {(report?.platforms || []).map((plat) => {
                   const color = PLATFORM_COLOR[plat.platform] || "#2F65D9";
                   const seriesVals = (report?.throughputSeries || []).map((pt) =>
@@ -2029,7 +2047,9 @@ export default function HealthReportPage() {
                       ? pt.xEvents
                       : plat.platform === "Reddit"
                         ? pt.redditEvents
-                        : pt.telegramEvents
+                        : plat.platform === "YouTube"
+                          ? (pt.youtubeEvents ?? 0)
+                          : pt.telegramEvents
                   );
                   const isFiltered = platformFilter === plat.platform;
                   const platAttn: AttentionLevel =
@@ -2039,7 +2059,9 @@ export default function HealthReportPage() {
                       ? METRIC_DOCS.platformX
                       : plat.platform === "Reddit"
                         ? METRIC_DOCS.platformReddit
-                        : METRIC_DOCS.platformTelegram;
+                        : plat.platform === "YouTube"
+                          ? METRIC_DOCS.platformYoutube
+                          : METRIC_DOCS.platformTelegram;
                   const platAttnNote =
                     platAttn !== "none"
                       ? `${plat.platform} success ${plat.successRatePct}% (${plat.errorCount} errors · 429 risk ${plat.rateLimitProbabilityPct}%).${plat.lastError ? ` ${cleanErrorSummary(plat.lastError)}` : ""}`

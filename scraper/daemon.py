@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import copy
 import json
 import logging
 import os
@@ -14,6 +15,8 @@ import requests
 from dotenv import load_dotenv
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+
+from app.processing.bilingual import expand_bilingual_queries
 
 
 # ============================================================
@@ -38,6 +41,20 @@ UPSTASH_REDIS_URL = os.getenv(
 
 TOP_TREND_LIMIT = int(
     os.getenv("TOP_TREND_LIMIT", 15)
+)
+
+TREND_DISCOVERY_MODE = (
+    os.getenv("TREND_DISCOVERY_MODE", "cookie_free").strip().lower() or "cookie_free"
+)
+
+X_TOP_TRENDS_LIMIT = max(
+    0,
+    int(os.getenv("X_TOP_TRENDS_LIMIT", 5)),
+)
+
+X_TREND_CACHE_TTL_S = max(
+    0,
+    int(os.getenv("X_TREND_CACHE_TTL_S", 1800)),
 )
 
 TIERED_SCRAPING_ENABLED = os.getenv(
@@ -86,8 +103,14 @@ TELEGRAM_MESSAGES_PER_TREND = int(
     os.getenv("TELEGRAM_MESSAGES_PER_TREND", 20)
 )
 
-AUTHOR_LOOKUP_LIMIT = int(
-    os.getenv("AUTHOR_LOOKUP_LIMIT", 5)
+YOUTUBE_COMMENTS_PER_TREND = max(
+    0,
+    int(os.getenv("YOUTUBE_COMMENTS_PER_TREND", 30)),
+)
+
+AUTHOR_LOOKUP_LIMIT = max(
+    0,
+    int(os.getenv("AUTHOR_LOOKUP_LIMIT", 0)),
 )
 
 TREND_CONCURRENCY = max(
@@ -109,6 +132,7 @@ SUPPORTED_PLATFORMS = {
     "x",
     "reddit",
     "telegram",
+    "youtube",
 }
 
 _shutdown_requested = False
@@ -992,6 +1016,47 @@ def build_quality_errors(
 def fetch_trends():
     try:
         _, body = get_json(
+            "/scrape/trends/discover",
+            {
+                "mode": TREND_DISCOVERY_MODE,
+                "limit": max(1, min(TOP_TREND_LIMIT, 50)),
+            },
+            timeout=35,
+        )
+
+        require_schema(
+            body,
+            "Trend discovery",
+        )
+
+        block = platform_block(
+            body,
+            "discovery",
+        )
+
+        trends = block.get("trends")
+        sources = block.get("sources") or []
+
+        if not isinstance(trends, list):
+            raise ValueError(
+                "platforms.discovery.trends must be an array"
+            )
+
+        if trends:
+            logging.info(
+                f"Discovered {len(trends)} trends via {', '.join(sources) or 'discovery'} "
+                f"(mode={TREND_DISCOVERY_MODE})"
+            )
+            return trends
+
+    except Exception as exc:
+        logging.warning(
+            f"Multi-source trend discovery failed ({type(exc).__name__}: {exc}); "
+            "falling back to /scrape/x/trends"
+        )
+
+    try:
+        _, body = get_json(
             "/scrape/x/trends",
             {},
             timeout=30,
@@ -1057,9 +1122,9 @@ def build_collection(
         "collection": {
             "collectionId": collection_id,
             "platformsRequested": [
-                "x",
-                "reddit",
-                "telegram",
+                p
+                for p in ("x", "reddit", "telegram", "youtube")
+                if p in platform_blocks
             ],
             "startedAt": started_at,
             "completedAt": completed_at,
@@ -1076,9 +1141,8 @@ def build_collection(
             "rank": trend_rank,
             "volume": provider_volume,
             "volumeSource": (
-                "x"
-                if provider_volume is not None
-                else None
+                trend_obj.get("volumeSource")
+                or ("x" if provider_volume is not None else None)
             ),
             "discoveredAt": discovered_at,
         },
@@ -1289,11 +1353,96 @@ def publish_collection(
 
 
 # ============================================================
+# X BUDGET CACHE & SKIP HELPERS
+# ============================================================
+
+_X_TREND_CACHE_MAX_ENTRIES = 256
+_x_trend_cache: dict[str, dict] = {}
+_x_trend_cache_lock = threading.Lock()
+
+
+def _get_cached_x_result(cache_key: str):
+    if X_TREND_CACHE_TTL_S <= 0 or not cache_key:
+        return None
+    now = time.monotonic()
+    with _x_trend_cache_lock:
+        entry = _x_trend_cache.get(cache_key)
+        if not entry:
+            return None
+        age_s = now - entry["ts"]
+        if age_s >= X_TREND_CACHE_TTL_S:
+            _x_trend_cache.pop(cache_key, None)
+            return None
+        events = copy.deepcopy(entry["events"])
+        profiles = copy.deepcopy(entry["profiles"])
+        block = copy.deepcopy(entry["block"])
+
+    diag = dict(block.get("diagnostics") or {})
+    diag["cached"] = True
+    diag["cacheAgeSec"] = round(age_s, 1)
+    block["diagnostics"] = diag
+    return events, profiles, block
+
+
+def _store_cached_x_result(
+    cache_key: str,
+    x_events: list,
+    x_profiles: list,
+    x_block: dict,
+) -> None:
+    if X_TREND_CACHE_TTL_S <= 0 or not cache_key:
+        return
+    if not isinstance(x_block, dict) or x_block.get("status") != "success":
+        return
+    if not x_events:
+        return
+
+    with _x_trend_cache_lock:
+        if len(_x_trend_cache) >= _X_TREND_CACHE_MAX_ENTRIES:
+            oldest_key = min(
+                _x_trend_cache,
+                key=lambda k: _x_trend_cache[k]["ts"],
+            )
+            _x_trend_cache.pop(oldest_key, None)
+        _x_trend_cache[cache_key] = {
+            "ts": time.monotonic(),
+            "events": copy.deepcopy(x_events),
+            "profiles": copy.deepcopy(x_profiles),
+            "block": copy.deepcopy(x_block),
+        }
+
+
+def _x_budget_skipped_block(
+    requested_limit: int,
+    reason: str,
+    message: str,
+) -> dict:
+    return {
+        "status": "success",
+        "pagination": {
+            "requestedLimit": requested_limit,
+            "primaryResultsReturned": 0,
+            "relationshipRecordsCollected": 0,
+            "recordsCollected": 0,
+            "pagesFetched": 0,
+            "hasMore": False,
+            "stoppedBecause": reason,
+        },
+        "diagnostics": {
+            "code": reason.upper(),
+            "message": message,
+            "skippedByBudget": True,
+        },
+    }
+
+
+# ============================================================
 # ONE TREND
 # ============================================================
 
 def collect_one_trend(
     trend_obj: dict,
+    trend_rank: int | None = None,
 ):
     if not isinstance(
         trend_obj,
@@ -1331,11 +1480,17 @@ def collect_one_trend(
         target_label
     )
 
+    bilingual = expand_bilingual_queries(target_label)
+    if isinstance(trend_obj, dict) and bilingual.get("aliases"):
+        trend_obj = dict(trend_obj)
+        trend_obj["bilingualAliases"] = bilingual["aliases"]
+
     logging.info(
         f"Trend queries: "
         f"X={x_query!r}, "
         f"Reddit={reddit_search_query!r}, "
         f"Telegram={telegram_query!r}"
+        + (f", Aliases={bilingual['aliases']!r}" if bilingual.get("aliases") else "")
     )
 
     collection_id = str(uuid.uuid4())
@@ -1349,19 +1504,40 @@ def collect_one_trend(
     )
 
     # --------------------------------------------------------
-    # X + REDDIT + TELEGRAM (PARALLEL)
+    # X + REDDIT + TELEGRAM (PARALLEL WITH X BUDGET GUARD)
     # --------------------------------------------------------
 
-    with ThreadPoolExecutor(max_workers=3) as platform_pool:
-        fut_x = platform_pool.submit(
-            collect_platform_events,
-            platform="x",
-            path="/scrape/x/tweets",
-            params={
-                "keyword": x_query,
-                "limit": POSTS_PER_TREND,
-            },
-        )
+    effective_rank = (
+        trend_rank
+        if trend_rank is not None
+        else trend_obj.get("rank")
+    )
+    try:
+        effective_rank_num = int(effective_rank) if effective_rank is not None else None
+    except (TypeError, ValueError):
+        effective_rank_num = None
+
+    x_cache_key = x_query.strip().casefold()
+    cached_x = _get_cached_x_result(x_cache_key)
+    skip_x_by_cap = (
+        cached_x is None
+        and X_TOP_TRENDS_LIMIT > 0
+        and effective_rank_num is not None
+        and effective_rank_num > X_TOP_TRENDS_LIMIT
+    )
+
+    with ThreadPoolExecutor(max_workers=4) as platform_pool:
+        fut_x = None
+        if cached_x is None and not skip_x_by_cap:
+            fut_x = platform_pool.submit(
+                collect_platform_events,
+                platform="x",
+                path="/scrape/x/tweets",
+                params={
+                    "keyword": x_query,
+                    "limit": POSTS_PER_TREND,
+                },
+            )
         fut_reddit = platform_pool.submit(
             collect_platform_events,
             platform="reddit",
@@ -1380,14 +1556,55 @@ def collect_one_trend(
                 "limit": TELEGRAM_MESSAGES_PER_TREND,
             },
         )
+        fut_youtube = None
+        if YOUTUBE_COMMENTS_PER_TREND > 0:
+            fut_youtube = platform_pool.submit(
+                collect_platform_events,
+                platform="youtube",
+                path="/scrape/youtube/search",
+                params={
+                    "keyword": reddit_search_query,
+                    "limit": YOUTUBE_COMMENTS_PER_TREND,
+                },
+            )
 
-        x_events, x_profiles, x_block, _ = fut_x.result()
+        if cached_x is not None:
+            x_events, x_profiles, x_block = cached_x
+            logging.info(
+                f"{target_label}: Reusing cached X payload "
+                f"({len(x_events)} events, ttl={X_TREND_CACHE_TTL_S}s)"
+            )
+        elif skip_x_by_cap:
+            x_events = []
+            x_profiles = []
+            x_block = _x_budget_skipped_block(
+                requested_limit=POSTS_PER_TREND,
+                reason="x_top_trends_cap",
+                message=(
+                    f"Rank #{effective_rank_num} skipped X live scrape "
+                    f"(X_TOP_TRENDS_LIMIT={X_TOP_TRENDS_LIMIT}); Reddit/Telegram/GT remain active."
+                ),
+            )
+            logging.info(
+                f"{target_label}: Skipping X live scrape at rank #{effective_rank_num} "
+                f"(X_TOP_TRENDS_LIMIT={X_TOP_TRENDS_LIMIT})"
+            )
+        else:
+            assert fut_x is not None
+            x_events, x_profiles, x_block, _ = fut_x.result()
+            _store_cached_x_result(x_cache_key, x_events, x_profiles, x_block)
+
         reddit_events, reddit_profiles, reddit_block, _ = fut_reddit.result()
         telegram_events, telegram_profiles, telegram_block, _ = fut_telegram.result()
+        if fut_youtube is not None:
+            youtube_events, youtube_profiles, youtube_block, _ = fut_youtube.result()
+        else:
+            youtube_events, youtube_profiles, youtube_block = [], [], None
 
     logging.info(
         f"{target_label}: "
-        f"X={len(x_events)} Reddit={len(reddit_events)} Telegram={len(telegram_events)}"
+        f"X={len(x_events)} Reddit={len(reddit_events)} "
+        f"Telegram={len(telegram_events)} YouTube={len(youtube_events)}"
     )
 
     # --------------------------------------------------------
@@ -1398,12 +1615,14 @@ def collect_one_trend(
         x_events
         + reddit_events
         + telegram_events
+        + youtube_events
     )
 
     expected_event_count = (
         len(x_events)
         + len(reddit_events)
         + len(telegram_events)
+        + len(youtube_events)
     )
 
     if len(events) != expected_event_count:
@@ -1422,6 +1641,7 @@ def collect_one_trend(
         x_profiles,
         reddit_profiles,
         telegram_profiles,
+        youtube_profiles,
     )
 
     if AUTHOR_LOOKUP_LIMIT > 0:
@@ -1453,6 +1673,8 @@ def collect_one_trend(
         "reddit": reddit_block,
         "telegram": telegram_block,
     }
+    if youtube_block is not None:
+        platform_blocks["youtube"] = youtube_block
 
     # --------------------------------------------------------
     # BUILD
@@ -1700,7 +1922,11 @@ def run_daemon():
     )
 
     logging.info(
-        f"X posts/trend: {POSTS_PER_TREND}"
+        f"X posts/trend: {POSTS_PER_TREND} | "
+        f"X top-N cap: {X_TOP_TRENDS_LIMIT or 'unlimited'} | "
+        f"X cache TTL: {X_TREND_CACHE_TTL_S}s | "
+        f"Author lookup limit: {AUTHOR_LOOKUP_LIMIT} | "
+        f"Discovery mode: {TREND_DISCOVERY_MODE}"
     )
 
     logging.info(
@@ -1710,7 +1936,8 @@ def run_daemon():
 
     logging.info(
         f"Telegram messages/trend: "
-        f"{TELEGRAM_MESSAGES_PER_TREND}"
+        f"{TELEGRAM_MESSAGES_PER_TREND} | "
+        f"YouTube comments/trend: {YOUTUBE_COMMENTS_PER_TREND}"
     )
 
     while not _shutdown_requested:
@@ -1719,21 +1946,19 @@ def run_daemon():
 
         try:
             # =================================================
-            # FETCH TRENDS
+            # FETCH TRENDS (X + FREE COOKIE-FREE FALLBACKS)
             # =================================================
 
             logging.info(
-                f"Fetching top "
-                f"{TOP_TREND_LIMIT} X trends..."
+                f"Discovering top {TOP_TREND_LIMIT} India trends (mode={TREND_DISCOVERY_MODE})..."
             )
 
             trends = fetch_trends()
 
             if not trends:
                 logging.warning(
-                    "No canonical X trends returned. "
-                    f"Retrying in "
-                    f"{TREND_REFRESH_INTERVAL}s."
+                    "No trends returned from any discovery source. "
+                    f"Retrying in {TREND_REFRESH_INTERVAL}s."
                 )
 
                 for _ in range(
@@ -1840,7 +2065,10 @@ def run_daemon():
                     )
                     collected_count = 0
                     try:
-                        _, collected_count = collect_one_trend(trend_obj)
+                        _, collected_count = collect_one_trend(
+                            trend_obj,
+                            trend_rank=rank_num,
+                        )
                     except Exception as exc:
                         logging.exception(
                             f"Trend collection failed for {label}: {exc}"

@@ -74,9 +74,79 @@ dialog.visualize-dialog::backdrop {
   backdrop-filter: blur(4px);
 }
 
+/* Native Settings First-Tweak Warning Top-Layer Dialog */
+dialog.settings-warn-dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  max-width: min(92vw, 540px);
+  width: 100%;
+  border: 1px solid #CFD8E6;
+  border-radius: 1.125rem;
+  padding: 0;
+  background: #ffffff;
+  box-shadow: inset 0 1.5px 0 #ffffff, 0 4px 0 #E0E6F2, 0 28px 60px -18px rgba(15, 23, 42, 0.28);
+}
+
+dialog.settings-warn-dialog {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 240ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(10px) scale(0.95);
+  }
+}
+
+dialog.settings-warn-dialog[open]:where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(10px) scale(0.95);
+    }
+  }
+}
+
+dialog.settings-warn-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(15, 23, 42, 0);
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 240ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+dialog.settings-warn-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgba(15, 23, 42, 0.44);
+  backdrop-filter: blur(4px);
+
+  @starting-style {
+    background-color: rgba(15, 23, 42, 0);
+    backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.settings-warn-dialog,
+  dialog.settings-warn-dialog::backdrop {
+    transition-duration: 120ms;
+  }
+}
+
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 #wave path {
@@ -1720,9 +1790,9 @@ dialog.report-printer-dialog[open]::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .draw-path, .pop-node, .floating, .breakout-bubble, .breakout-bubble-alt, .sky-drift-a, .sky-drift-b, .sky-drift-c, .desk-float-a, .desk-float-b, .desk-float-c, .desk-float-card, .desk-tile-3d, .home-dot-drift, .india-text-clip, .tricolor-underline, .aperture-iris-spin, .btn-sheen-sweep, .dial-hand-sweep, .home-spark, .bar-grow, .donut-segment, .stagger > *, .fadein, .pulse-dot, .swap, #wave path, .reveal, .skeleton-shimmer, .wave-tracer, .wave-harmonic, .wave-flow-primary, .wave-flow-secondary, .pill-timer-bar, .dropdown-panel, .home-bar-fill, .heart-pop, .ui-rise, .dossier-metric-pop, .interactive-card, .ui-chip-interactive, .sky-hero-descend, .sky-search-drop, .sky-trail-streak, .sky-landing-shadow, .sky-shockwave, .sky-chip-parachute, .sky-follow-rise, .home-wave-slow, .health-stagger-in, .health-ekg-trace, .health-bar-rise, .health-active-shimmer, .health-accordion, .health-flow-edge-active, .emo-draw-curve, .emo-area-fade {
+  .draw-path, .pop-node, .floating, .breakout-bubble, .breakout-bubble-alt, .sky-drift-a, .sky-drift-b, .sky-drift-c, .desk-float-a, .desk-float-b, .desk-float-c, .desk-float-card, .desk-tile-3d, .home-dot-drift, .india-text-clip, .tricolor-underline, .aperture-iris-spin, .btn-sheen-sweep, .dial-hand-sweep, .home-spark, .bar-grow, .donut-segment, .stagger > *, .fadein, .pulse-dot, .swap, #wave path, .reveal, .skeleton-shimmer, .wave-tracer, .wave-harmonic, .wave-flow-primary, .wave-flow-secondary, .pill-timer-bar, .dropdown-panel, .home-bar-fill, .heart-pop, .ui-rise, .dossier-metric-pop, .interactive-card, .ui-chip-interactive, .sky-hero-descend, .sky-search-drop, .sky-trail-streak, .sky-landing-shadow, .sky-shockwave, .sky-chip-parachute, .sky-follow-rise, .home-wave-slow, .health-stagger-in, .health-ekg-trace, .health-bar-rise, .health-active-shimmer, .health-accordion, .health-flow-edge-active, .emo-draw-curve, .emo-area-fade, .settings-stagger, .settings-panel-enter, .settings-popover-enter, .settings-popover-shell, .settings-banner-shell, .settings-dock-shell, .settings-chip-presence, .settings-view-stage, .settings-dock-enter, .settings-spotlight, .settings-bell-beacon {
     animation: none !important;
-    transition: none !important;
+    transition: opacity 120ms ease !important;
   }
   .reveal { opacity: 1; transform: none; }
   #wave { transform: none; }
@@ -1912,4 +1982,382 @@ dialog.report-printer-dialog[open]::backdrop {
 
 .route-shell[data-route-phase="entering-backward"] {
   animation: route-enter-backward 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Sleek Hairline Controls for Settings Studio */
+.aperture-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    #2F65D9 0%,
+    #2F65D9 var(--range-pct, 0%),
+    #E2E8F0 var(--range-pct, 0%),
+    #E2E8F0 100%
+  );
+  cursor: pointer;
+}
+.aperture-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #2F65D9;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22), 0 0 0 2px rgba(255, 255, 255, 0.9);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+.aperture-range:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 2px 6px rgba(47, 101, 217, 0.28), 0 0 0 3px rgba(47, 101, 217, 0.14);
+}
+.aperture-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #2F65D9;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22);
+}
+
+.aperture-select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 30px;
+}
+
+/* Settings Studio Kinetic Motion & Tactile Micro-Interactions */
+@keyframes settings-card-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.settings-stagger {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: settings-card-enter 280ms var(--ease-out) backwards;
+  }
+}
+
+.settings-panel-enter {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: settings-card-enter 220ms var(--ease-out) backwards;
+  }
+}
+
+.settings-accordion-shell {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+.settings-accordion-shell[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.settings-accordion-shell > div {
+  min-height: 0;
+  overflow: hidden;
+  transition-property: visibility;
+  transition-duration: 220ms;
+  transition-behavior: allow-discrete;
+}
+
+.settings-accordion-shell[data-open="false"] > div {
+  visibility: hidden;
+}
+
+.settings-accordion-shell[data-open="true"] > div {
+  overflow: visible;
+  visibility: visible;
+}
+
+@keyframes settings-popover-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.settings-popover-enter {
+  will-change: transform, opacity;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: settings-popover-in 180ms var(--ease-out) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: emo-area-reveal 120ms ease both;
+  }
+}
+
+/* Bidirectional Enter + Exit Transitions for All Settings Elements */
+.settings-popover-shell {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-property: opacity, transform, visibility;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translate3d(0, -6px, 0) scale(0.95);
+  }
+}
+
+.settings-popover-shell[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.settings-banner-shell {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-property: grid-template-rows, opacity, transform, visibility;
+  transition-duration: 220ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translate3d(0, -6px, 0) scale(0.99);
+  }
+}
+
+.settings-banner-shell[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.settings-banner-shell > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.settings-dock-shell {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-property: opacity, transform, visibility;
+  transition-duration: 220ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translate3d(0, 20px, 0) scale(0.97);
+  }
+}
+
+.settings-dock-shell[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.settings-chip-presence {
+  display: inline-grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-property: grid-template-columns, opacity, transform, visibility;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(0.9);
+  }
+}
+
+.settings-chip-presence[data-present="true"] {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: scale(1);
+}
+
+.settings-chip-presence > span,
+.settings-chip-presence > button {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.settings-view-stage {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition-property: opacity, transform;
+  transition-duration: 145ms;
+  transition-timing-function: var(--ease-out);
+}
+
+.settings-view-stage[data-phase="exiting"] {
+  opacity: 0;
+  pointer-events: none;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translate3d(0, 8px, 0) scale(0.992);
+  }
+}
+
+@keyframes settings-dock-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.settings-dock-enter {
+  will-change: transform, opacity;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: settings-dock-in 240ms var(--ease-out) both;
+  }
+}
+
+@keyframes settings-spotlight-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(47, 101, 217, 0.38), inset 0 1px 0 #ffffff;
+  }
+  55% {
+    box-shadow: 0 0 0 6px rgba(47, 101, 217, 0.14), inset 0 1px 0 #ffffff;
+  }
+  100% {
+    box-shadow: 0 0 0 2px rgba(47, 101, 217, 0.25), inset 0 1px 0 #ffffff;
+  }
+}
+
+.settings-spotlight {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: settings-spotlight-ring 950ms var(--ease-out) 2;
+  }
+}
+
+@keyframes settings-beacon {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  75% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.settings-bell-beacon {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: settings-beacon 2s var(--ease-out) infinite;
+  }
+}
+
+.settings-tile-interactive {
+  transition:
+    transform 180ms var(--ease-out),
+    border-color 180ms ease,
+    box-shadow 180ms var(--ease-out),
+    background-color 180ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-tile-interactive:hover {
+    transform: translate3d(0, -2px, 0);
+    border-color: #C7D3E6;
+    box-shadow: inset 0 1px 0 #ffffff, 0 4px 0 #DDE4F0, 0 14px 24px -14px rgba(15, 23, 42, 0.14);
+  }
+}
+
+.settings-pressable {
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms var(--ease-out);
+}
+
+.settings-pressable:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.settings-slider-pill {
+  transition: transform 240ms var(--ease-out), width 240ms var(--ease-out), opacity 180ms ease;
+}
+
+.aperture-range:active::-webkit-slider-thumb {
+  transform: scale(1.2);
+  box-shadow: 0 2px 10px rgba(47, 101, 217, 0.34), 0 0 0 4px rgba(47, 101, 217, 0.16);
+}
+
+.aperture-range::-moz-range-thumb {
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.aperture-range:hover::-moz-range-thumb {
+  transform: scale(1.12);
+}
+
+.aperture-range:active::-moz-range-thumb {
+  transform: scale(1.2);
+}
+
+.trends-title-slanted-sm {
+  position: relative;
+  display: inline-block;
+  padding: 0.22rem 0.72rem 0.25rem;
+  isolation: isolate;
+}
+
+.trends-title-slanted-sm::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 7px;
+  background: linear-gradient(160deg, #3A72E8 0%, #2F65D9 62%, #2453B8 100%);
+  border: 1px solid #2350B3;
+  transform: skewX(-10deg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 -1.5px 3px rgba(15, 34, 82, 0.22),
+    0 2px 0 #1B4296,
+    0 6px 12px -6px rgba(47, 101, 217, 0.42);
+}
+
+body.presentation-mode .sticky-report-banner {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sticky-report-banner {
+    transition: opacity 120ms ease !important;
+  }
 }

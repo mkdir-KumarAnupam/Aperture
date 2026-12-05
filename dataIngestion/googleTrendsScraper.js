@@ -13,9 +13,9 @@ let gtCooldownUntil = 0;
 let gtLastRequestAt = 0;
 let gtQueuePromise = Promise.resolve();
 
-const GT_CACHE_TTL_MS = 45 * 60_000;
-const GT_COOLDOWN_MS = 5 * 60_000;
-const MIN_GT_GAP_MS = 3_000;
+const GT_CACHE_TTL_MS = Math.max(60_000, Number(process.env.GT_CACHE_TTL_MS || 45 * 60_000));
+const GT_COOLDOWN_MS = Math.max(15_000, Number(process.env.GT_COOLDOWN_MS || 5 * 60_000));
+const MIN_GT_GAP_MS = Math.max(500, Number(process.env.MIN_GT_GAP_MS || 3_000));
 
 function setCacheClient(redisClient) {
   gtCacheClient = redisClient || null;
