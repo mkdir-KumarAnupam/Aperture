@@ -47,6 +47,10 @@ const {
 } = require("./config");
 
 const { analyzeTrend } = require("./trendAnalysis");
+const {
+  analyzeAndStoreTrendCoordination,
+  refreshNarrativePoolCoordination,
+} = require("./coordination/coordinationDetector");
 const path = require("path");
 const { randomUUID } = require("crypto");
 require("dotenv").config({ path: path.resolve(__dirname, "sentiment/.env") });
@@ -196,6 +200,51 @@ async function enqueueLiveNarrativeClustering(items) {
     }
   }
   scheduleClusterDrain();
+}
+
+const liveCoordinationInFlight = new Set();
+async function enqueueLiveCoordinationCheck(trendId) {
+  if (!trendId || !pgPool) return;
+  const key = String(trendId);
+  if (liveCoordinationInFlight.has(key)) return;
+
+  if (localSharedRedis) {
+    try {
+      const recent = await localSharedRedis.get(`aperture:coord_chk:${key}`);
+      if (recent) return;
+      await localSharedRedis.set(`aperture:coord_chk:${key}`, "1", "EX", 600);
+    } catch {
+      // Non-fatal Redis throttle check
+    }
+  }
+
+  liveCoordinationInFlight.add(key);
+  setImmediate(async () => {
+    try {
+      const result = await analyzeAndStoreTrendCoordination(pgPool, key);
+      if (result) {
+        const { rows: poolRows } = await pgPool.query(
+          `
+          SELECT DISTINCT npm.pool_id
+          FROM narrative_trend_links ntl
+          JOIN narrative_pool_memberships npm
+            ON npm.narrative_id = ntl.narrative_id AND npm.is_active = TRUE
+          JOIN narrative_pools np ON np.id = npm.pool_id
+          WHERE ntl.trend_id = $1::uuid
+            AND np.status IN ('provisional', 'established')
+          `,
+          [key],
+        );
+        for (const p of poolRows) {
+          await refreshNarrativePoolCoordination(pgPool, p.pool_id).catch(() => {});
+        }
+      }
+    } catch (err) {
+      console.warn(`[Coordination] Non-fatal async check skip for ${key.slice(0, 8)}: ${err?.message || err}`);
+    } finally {
+      liveCoordinationInFlight.delete(key);
+    }
+  });
 }
 
 async function loadSentimentPipeline() {
@@ -1174,6 +1223,7 @@ function extractAuthorFields(event) {
     event?.author?.profileUrl ?? event?.author?.profile?.url ?? null;
 
   const accountCreatedAt =
+    event?.platformData?.authorCreatedAt ??
     event?.author?.accountCreatedAt ??
     event?.author?.profile?.createdAt ??
     null;
@@ -2868,6 +2918,12 @@ function buildFallbackAuthorProfiles(events) {
         event?.platformData?.authorVerified ??
         event?.author?.profile?.verified ??
         event?.author?.verified ??
+        null,
+
+      accountCreatedAt:
+        event?.platformData?.authorCreatedAt ??
+        event?.author?.accountCreatedAt ??
+        event?.author?.profile?.createdAt ??
         null,
     });
   }
@@ -4802,6 +4858,9 @@ function createDatabaseWorker() {
       } catch {
         // non-fatal dirty-flag write
       }
+
+      // Deterministic non-blocking Bot & Coordinated Campaign Detection update
+      void enqueueLiveCoordinationCheck(persistenceResult.trend.id).catch(() => {});
 
       // Throttled non-blocking SWR cache warmer so `/` & `/desk` stay instant with low cache lag
       const nowWarmMs = Date.now();

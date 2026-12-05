@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import { TOPICS, volOf, fmt, rng, hash, seriesFor, RANGES } from "@/lib/data";
+import { CampaignLikelihoodStrip, CoordinationInlineBadge } from "@/components/coordination/CoordinationPanel";
 
 const REPORT_SECTIONS = [
   { id: "sec-1", code: "§1", label: "Interest over time" },
@@ -249,6 +250,9 @@ export function TrendSidebar({
           </nav>
         </div>
 
+        {/* Paid / Bot Campaign Likelihood Card */}
+        <CampaignLikelihoodStrip coordination={topic?.coordination} />
+
         {/* 2. Platform Mix Card (Calibrated 3D Vertical Channel Pillar Spectrum) */}
         <div style={{ animationDelay: "100ms" }} className="ui-rise trends-paper-card-3d rounded-2xl p-5 w-full">
           <div className="flex items-center justify-between mb-4">
@@ -375,6 +379,11 @@ export function TrendSidebar({
                     <span className="block text-[10.5px] text-gray-500 mt-0.5 truncate font-medium">
                       {t.cat} · {fmt(volOf(t, null, "All India"))}
                     </span>
+                    {t.coordination && t.coordination.label !== "Organic" && (
+                      <div className="mt-1">
+                        <CoordinationInlineBadge coordination={t.coordination} compact />
+                      </div>
+                    )}
                   </div>
                   <div className="shrink-0 flex items-center gap-2">
                     <Sparkline t={t} range={range} active={isHover} />

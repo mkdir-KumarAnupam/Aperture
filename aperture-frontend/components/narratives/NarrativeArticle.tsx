@@ -1,55 +1,33 @@
 "use client";
 
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { REGIONS, fmt } from "@/lib/data";
+import dynamic from "next/dynamic";
+import { REGIONS, fmt } from "@/lib/core-data";
 import { PlatformIcon } from "@/components/trends/PlatformIcon";
-import { TrendMap } from "@/components/trends/TrendMap";
 import {
   PrintDossierAppendix,
   PrintDossierHeader,
 } from "@/components/trends/PrintDossierAppendix";
 import { narrativeClusterToReportTopic } from "@/lib/narrative-report";
 import { StickyReportBanner } from "@/components/StickyReportBanner";
+import { CountUpNumber } from "@/components/CountUpNumber";
+import { CoordinationInlineBadge, CoordinationPanel } from "@/components/coordination/CoordinationPanel";
 import { NarrativeSignals } from "./NarrativeSignals";
 import type {
   NarrativeClusterDetail,
   NarrativeGrowthPoint,
 } from "@/lib/narratives-service";
 
-function useCountUp(target: number, durationMs = 520): number {
-  const [val, setVal] = useState(target);
-  const currentRef = useRef(target);
-
-  useEffect(() => {
-    const reduced =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduced || !Number.isFinite(target)) {
-      currentRef.current = target;
-      setVal(target);
-      return;
-    }
-    const startVal = Number.isFinite(currentRef.current) ? currentRef.current : 0;
-    if (startVal === target) {
-      setVal(target);
-      return;
-    }
-    const startTime = performance.now();
-    let rafId = 0;
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - startTime) / durationMs);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const next = Math.round(startVal + (target - startVal) * eased);
-      currentRef.current = next;
-      setVal(next);
-      if (t < 1) rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [target, durationMs]);
-  return val;
-}
+const DynamicTrendMap = dynamic(
+  () => import("@/components/trends/TrendMap").then((m) => m.TrendMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-[500px] rounded-2xl border border-[#DCE2EC] bg-[#F8FAFD] skeleton-shimmer" />
+    ),
+  }
+);
 
 function formatDateLabel(iso: string | null | undefined): string {
   if (!iso) return "Recent";
@@ -142,22 +120,19 @@ function stancePillClass(s: string | null | undefined): string {
 
 function SlideKicker({ label }: { label: string }) {
   return (
-    <div className="slide-kicker presentation-only items-center gap-2 text-xs uppercase tracking-wider mb-2 select-none">
-      <span className="px-2 py-0.5 rounded-md bg-blue-50/90 border border-blue-100/80 font-bold text-blue-700 text-[10px] tracking-widest">
-        Story Brief
+    <div className="slide-kicker presentation-only items-center gap-2 text-xs font-semibold text-[#5B6472] mb-2 select-none">
+      <span className="text-[#2F65D9] uppercase tracking-[0.08em] text-[10.5px] font-bold shrink-0">
+        Narrative
       </span>
-      <span className="text-gray-900 font-bold tracking-tight text-xs line-clamp-1">
+      <span className="text-[#CBD5E1]">·</span>
+      <span className="text-gray-900 font-semibold tracking-tight text-xs line-clamp-1">
         {label}
-      </span>
-      <span className="text-gray-300">|</span>
-      <span className="text-gray-500 font-medium tracking-normal text-[11px] normal-case">
-        Executive Research Briefing
       </span>
     </div>
   );
 }
 
-function InteractiveVelocityChart({ points }: { points: NarrativeGrowthPoint[] }) {
+const InteractiveVelocityChart = memo(function InteractiveVelocityChart({ points }: { points: NarrativeGrowthPoint[] }) {
   const gradId = useId();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -166,15 +141,14 @@ function InteractiveVelocityChart({ points }: { points: NarrativeGrowthPoint[] }
     return (
       <div className="trends-plate-3d rounded-2xl p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-[#5B6472]">Latest Snapshot</p>
+          <p className="text-xs font-bold uppercase tracking-wider text-[#5B6472]">Latest Activity</p>
           <p className="text-2xl font-bold text-[#0F172A] tnum mt-1">
             {fmt(latest?.relevantEventCount || 0)} posts tracked
           </p>
         </div>
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#EDF2FC] border border-[#C8D8F5] text-xs font-semibold text-[#2F65D9]">
-          <span className="w-2 h-2 rounded-full bg-[#2F65D9] pulse-dot" aria-hidden="true" />
-          <span>{latest ? formatDateLabel(latest.capturedAt) : "Live monitoring"}</span>
-        </div>
+        <span className="text-xs font-medium text-[#5B6472]">
+          {latest ? `Updated ${formatDateLabel(latest.capturedAt)}` : "Waiting for activity"}
+        </span>
       </div>
     );
   }
@@ -207,13 +181,12 @@ function InteractiveVelocityChart({ points }: { points: NarrativeGrowthPoint[] }
   return (
     <div className="trends-plate-3d rounded-2xl p-5 space-y-3">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2 text-xs font-semibold text-[#334155]">
-          <span className="w-2 h-2 rounded-full bg-[#2F65D9] pulse-dot" aria-hidden="true" />
-          <span>{formatDateLabel(activePt.capturedAt)}</span>
-        </div>
-        <div className="px-2.5 py-1 rounded-lg bg-[#EDF2FC] border border-[#C8D8F5] text-xs font-bold text-[#2F65D9] tnum">
+        <span className="text-xs font-semibold text-[#475569]">
+          {formatDateLabel(activePt.capturedAt)}
+        </span>
+        <span className="text-xs font-bold text-[#2F65D9] tnum">
           {fmt(activePt.relevantEventCount)} posts
-        </div>
+        </span>
       </div>
 
       <svg
@@ -288,10 +261,9 @@ function InteractiveVelocityChart({ points }: { points: NarrativeGrowthPoint[] }
                 <circle
                   cx={pt.x}
                   cy={pt.y}
-                  r="8"
+                  r="7"
                   fill="#2F65D9"
-                  fillOpacity="0.18"
-                  className="pulse-dot"
+                  fillOpacity="0.16"
                 />
               )}
               <circle
@@ -314,7 +286,7 @@ function InteractiveVelocityChart({ points }: { points: NarrativeGrowthPoint[] }
       </div>
     </div>
   );
-}
+});
 
 export function NarrativeArticle({
   cluster,
@@ -343,11 +315,6 @@ export function NarrativeArticle({
   const [relatedLimit, setRelatedLimit] = useState(4);
   const [statesLimit, setStatesLimit] = useState(8);
   const titleRef = useRef<HTMLHeadingElement>(null);
-
-  const animatedPosts = useCountUp(cluster.totalEvents, 520);
-  const animatedTrends = useCountUp(cluster.trendCount, 460);
-  const animatedAngles = useCountUp(cluster.narrativeCount, 460);
-  const animatedEngagement = useCountUp(cluster.totalEngagement || 0, 500);
 
   const reportTopic = useMemo(
     () => narrativeClusterToReportTopic(cluster, range),
@@ -412,7 +379,7 @@ export function NarrativeArticle({
           </p>
 
           {cluster.keywords.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 mb-7">
+            <div className="flex flex-wrap gap-1.5 mb-5">
               {cluster.keywords.slice(0, 8).map((kw) => (
                 <button
                   key={kw}
@@ -426,6 +393,14 @@ export function NarrativeArticle({
             </div>
           )}
 
+          {cluster.coordination && (
+            <div className="mb-7">
+              <a href="#nar-sec-authenticity" className="inline-flex items-center hover:underline">
+                <CoordinationInlineBadge coordination={cluster.coordination} showType />
+              </a>
+            </div>
+          )}
+
           {/* 4-Card Tactile 3D KPI Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
             <div
@@ -433,21 +408,27 @@ export function NarrativeArticle({
               className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5"
             >
               <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">Posts</p>
-              <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">{fmt(animatedPosts)}</p>
+              <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">
+                <CountUpNumber value={cluster.totalEvents} />
+              </p>
             </div>
             <div
               style={{ animationDelay: "90ms" }}
               className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5"
             >
               <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">Trends</p>
-              <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#2F65D9] tnum mt-1">{fmt(animatedTrends)}</p>
+              <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#2F65D9] tnum mt-1">
+                <CountUpNumber value={cluster.trendCount} durationMs={380} />
+              </p>
             </div>
             <div
               style={{ animationDelay: "140ms" }}
               className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5"
             >
               <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">Story Angles</p>
-              <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">{fmt(animatedAngles)}</p>
+              <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">
+                <CountUpNumber value={cluster.narrativeCount} durationMs={380} />
+              </p>
             </div>
             <div
               style={{ animationDelay: "190ms" }}
@@ -457,9 +438,11 @@ export function NarrativeArticle({
                 {cluster.totalEngagement > 0 ? "Engagement" : "Stance"}
               </p>
               <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1 truncate">
-                {cluster.totalEngagement > 0
-                  ? fmt(animatedEngagement)
-                  : friendlyStance(cluster.dominantStance)}
+                {cluster.totalEngagement > 0 ? (
+                  <CountUpNumber value={cluster.totalEngagement} />
+                ) : (
+                  friendlyStance(cluster.dominantStance)
+                )}
               </p>
             </div>
           </div>
@@ -467,12 +450,10 @@ export function NarrativeArticle({
 
         {/* Slide 0 — Presentation Cover */}
         <section className="present-cover slide-panel">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50/90 border border-blue-100 text-blue-700 text-xs font-semibold uppercase tracking-wider mb-5">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
-            <span>{cluster.trendCount > 1 ? "Cross-Trend Story" : "Story Focus"}</span>
-            <span className="text-blue-300">|</span>
-            <span>{range === "all" ? "All Recorded" : `Window ${range}`}</span>
-          </div>
+          <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#2F65D9] mb-4">
+            {cluster.trendCount > 1 ? "Cross-trend story" : "Story overview"} ·{" "}
+            {range === "all" ? "All time" : range}
+          </p>
           <div className="mb-6">
             <h1 className="trends-title-slanted text-3xl sm:text-4xl lg:text-5xl font-bold text-white leading-tight tracking-tight">
               {cluster.label}
@@ -568,7 +549,12 @@ export function NarrativeArticle({
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
                     <span className="truncate">{tr.category || "Trending"}</span>
-                    <span className={`px-2 py-0.5 rounded-full font-semibold border ${tonePillClass(tr.latestSentiment)}`}>
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#475569] shrink-0">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: moodColorHex(tr.latestSentiment) }}
+                        aria-hidden="true"
+                      />
                       {friendlyTone(tr.latestSentiment)}
                     </span>
                   </div>
@@ -596,6 +582,12 @@ export function NarrativeArticle({
                   Show fewer
                 </button>
               )}
+            </div>
+          )}
+
+          {cluster.coordination && (
+            <div id="nar-sec-authenticity" className="scroll-mt-24">
+              <CoordinationPanel coordination={cluster.coordination} contextLabel="story cluster" />
             </div>
           )}
         </section>
@@ -633,27 +625,27 @@ export function NarrativeArticle({
                 >
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <h3 className="text-[0.9375rem] font-bold text-[#0F172A] leading-snug">{m.title}</h3>
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#475569] shrink-0">
                       {m.dominantSentiment && (
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${tonePillClass(
-                            m.dominantSentiment
-                          )}`}
-                        >
+                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: moodColorHex(m.dominantSentiment) }}
+                            aria-hidden="true"
+                          />
                           {friendlyTone(m.dominantSentiment)}
                         </span>
                       )}
+                      {m.dominantSentiment && m.dominantStance && (
+                        <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
+                      )}
                       {m.dominantStance && (
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${stancePillClass(
-                            m.dominantStance
-                          )}`}
-                        >
+                        <span className="font-medium text-[#5B6472]">
                           {friendlyStance(m.dominantStance)}
                         </span>
                       )}
                       {m.eventCount > 0 && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-[#EDF2FC] text-[#2F65D9] text-xs font-bold tnum shrink-0">
+                        <span className="font-bold text-[#2F65D9] tnum">
                           {fmt(m.eventCount)} posts
                         </span>
                       )}
@@ -761,7 +753,7 @@ export function NarrativeArticle({
               : "No state-level Indian author locations recorded for this story in the selected time window."}
           </p>
 
-          <TrendMap
+          <DynamicTrendMap
             topic={reportTopic}
             region={region}
             selectedState={selectedState}

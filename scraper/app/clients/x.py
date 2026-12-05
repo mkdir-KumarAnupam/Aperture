@@ -1544,6 +1544,38 @@ def _normalize_tweet(
                     )
                 )
             ),
+
+            "authorCreatedAt": (
+                parse_twitter_date(
+                    getattr(
+                        user,
+                        "created_at",
+                        None,
+                    )
+                )
+                if getattr(user, "created_at", None)
+                else None
+            ),
+
+            "authorFollowing": (
+                _optional_int(
+                    getattr(
+                        user,
+                        "following_count",
+                        None,
+                    )
+                )
+            ),
+
+            "authorTweets": (
+                _optional_int(
+                    getattr(
+                        user,
+                        "statuses_count",
+                        None,
+                    )
+                )
+            ),
         },
 
         match_type=relevance_label,

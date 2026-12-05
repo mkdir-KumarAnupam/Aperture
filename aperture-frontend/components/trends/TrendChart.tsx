@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { seriesFor, RANGES, C, volOf, fmt } from "@/lib/data";
+import { memo, useEffect, useRef, useState } from "react";
+import { seriesFor, RANGES, C, volOf, fmt } from "@/lib/core-data";
 
-export function TrendChart({
+export const TrendChart = memo(function TrendChart({
   topic,
   range,
   region,
@@ -949,4 +949,4 @@ export function TrendChart({
       </div>
     </>
   );
-}
+});

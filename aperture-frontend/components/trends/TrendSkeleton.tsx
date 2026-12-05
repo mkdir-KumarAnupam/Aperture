@@ -33,17 +33,12 @@ export function TrendSkeleton({
           Explore
         </button>
 
-        <div className="flex items-center gap-2.5 mt-4 mb-4">
-          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EDF2FC] border border-[#C8D8F5] text-[#2F65D9] text-[11px] font-bold uppercase tracking-[0.08em]">
-            <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-              <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
-            </svg>
-            <span>
-              {queryLabel ? `Loading briefing for “${queryLabel}”` : "Loading trend briefing"}
-            </span>
-          </span>
-          <div className="h-4 w-24 rounded-full skeleton-shimmer" />
+        <div className="flex items-center gap-2 mt-4 mb-4 text-xs font-medium text-[#5B6472]">
+          <svg className="w-3.5 h-3.5 animate-spin text-[#2F65D9]" viewBox="0 0 24 24" fill="none">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+            <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+          </svg>
+          <span>{queryLabel ? `Loading “${queryLabel}”` : "Loading trend"}</span>
         </div>
 
         <div className="h-11 sm:h-12 w-72 sm:w-[440px] max-w-full rounded-xl skeleton-shimmer mb-4" />
@@ -61,12 +56,9 @@ export function TrendSkeleton({
             {/* At A Glance Skeleton */}
             <div className="trends-paper-card-3d rounded-2xl p-5 w-full">
               <div className="flex items-center justify-between pb-3.5 mb-3.5 border-b border-[#E6EAF2]">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#2F65D9] animate-pulse" />
-                  <span className="text-[11px] font-bold text-[#5B6472] uppercase tracking-[0.15em]">
-                    At A Glance
-                  </span>
-                </div>
+                <span className="text-[11px] font-bold text-[#5B6472] uppercase tracking-[0.15em]">
+                  At A Glance
+                </span>
                 <div className="h-3 w-20 rounded skeleton-shimmer" />
               </div>
 

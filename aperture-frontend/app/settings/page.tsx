@@ -3,7 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { InteractiveDotGrid } from "@/components/InteractiveDotGrid";
 import { NavBar } from "@/components/NavBar";
-import { seamlessWavePath } from "@/lib/data";
+import { seamlessWavePath } from "@/lib/core-data";
 import {
   BUDGET_PRESETS,
   FIELD_MAP,

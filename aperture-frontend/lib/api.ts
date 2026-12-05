@@ -40,6 +40,31 @@ const clientDetailInFlight = new Map<
   Promise<{ source: "postgres" | "demo"; trend: LiveTrendDetail | null }>
 >();
 
+/** Pre-seed client SWR cache from SSR props so initial render and revisits are instant. */
+export function seedLiveTrendsCache(
+  trends?: LiveTrendSummary[] | null,
+  detail?: LiveTrendDetail | null,
+  detailQueryKey?: string | null,
+  range: string = "1H"
+) {
+  const expiresAt = Date.now() + CLIENT_CACHE_TTL_MS;
+  if (Array.isArray(trends) && trends.length > 0) {
+    clientTrendsCache.set("", {
+      expiresAt,
+      value: { source: "postgres", trends },
+    });
+  }
+  if (detail) {
+    const val = { source: "postgres" as const, trend: detail };
+    const idKey = `${String(detail.id || "").trim().toLowerCase()}::${range}`;
+    clientDetailCache.set(idKey, { expiresAt, value: val });
+    if (detailQueryKey) {
+      const qKey = `${detailQueryKey.trim().toLowerCase()}::${range}`;
+      clientDetailCache.set(qKey, { expiresAt, value: val });
+    }
+  }
+}
+
 export async function fetchLiveTrends(query?: string): Promise<{
   source: "postgres" | "demo";
   trends: LiveTrendSummary[];

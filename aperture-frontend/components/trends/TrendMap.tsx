@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { stateScore, REGION_OF, lerpColor, C } from "@/lib/data";
+import { stateScore, REGION_OF, lerpColor, C, STATES } from "@/lib/core-data";
 
 const EXTRA: Record<string, string> = {
   orissa:'Odisha',uttaranchal:'Uttarakhand',nctofdelhi:'Delhi',pondicherry:'Andhra Pradesh',puducherry:'Andhra Pradesh',chandigarh:'Punjab',lakshadweep:'Kerala',daman:'Gujarat',dadranagarhaveli:'Gujarat',damandiu:'Gujarat',
@@ -9,8 +9,6 @@ const EXTRA: Record<string, string> = {
 };
 
 const norm = (s: string) => (s||'').toLowerCase().replace(/&/g,' and ').replace(/\band\b/g,' ').replace(/[^a-z]/g,'');
-import { STATES } from "@/lib/data";
-
 const SN = STATES.map(([name]) => ({ name: name as string, n: norm(name as string) }));
 
 function matchState(label: string | null) {
@@ -25,12 +23,43 @@ function matchState(label: string | null) {
   return null;
 }
 
+const INDIA_SVG_URL = "/india.svg";
+let cachedIndiaSvg: string | null = null;
+let inflightIndiaSvg: Promise<string | null> | null = null;
+
+async function loadIndiaSvg(): Promise<string | null> {
+  if (cachedIndiaSvg) return cachedIndiaSvg;
+  if (!inflightIndiaSvg) {
+    inflightIndiaSvg = fetch(INDIA_SVG_URL)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const txt = await res.text();
+        cachedIndiaSvg = txt;
+        return txt;
+      })
+      .catch(() => null)
+      .finally(() => {
+        inflightIndiaSvg = null;
+      });
+  }
+  return inflightIndiaSvg;
+}
+
 export function TrendMap({ topic, region, selectedState, setSelectedState }: { topic: any; region: string; selectedState: string | null; setSelectedState: (s: string | null) => void; }) {
   const mapRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const pathMetaRef = useRef<Array<{ path: SVGPathElement; sName: string | null }>>([]);
+  const selectedStateRef = useRef<string | null>(selectedState);
+  selectedStateRef.current = selectedState;
+  const setSelectedStateRef = useRef(setSelectedState);
+  setSelectedStateRef.current = setSelectedState;
+
   const [zoom, setZoom] = useState(1);
-  const [mapSvgStr, setMapSvgStr] = useState<string | null>(null);
-  const [mapState, setMapState] = useState<'loading' | 'ok' | 'fail'>('loading');
-  const [tip, setTip] = useState<{ html: string; x: number; y: number } | null>(null);
+  const [mapSvgStr, setMapSvgStr] = useState<string | null>(() => cachedIndiaSvg);
+  const [mapState, setMapState] = useState<'loading' | 'ok' | 'fail'>(() =>
+    cachedIndiaSvg ? 'ok' : 'loading'
+  );
+  const [tip, setTip] = useState<{ name: string; score: string; x: number; y: number } | null>(null);
 
   const originState = useMemo(() => {
     const hubs: string[] = Array.isArray(topic?.hubs) ? topic.hubs : [];
@@ -51,36 +80,43 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
   );
 
   useEffect(() => {
-    async function fetchMap() {
-      try {
-        const res = await fetch('https://cdn.jsdelivr.net/npm/@svg-maps/india@1.0.1/india.svg');
-        if (res.ok) {
-          const txt = await res.text();
-          setMapSvgStr(txt);
-          setMapState('ok');
-        } else {
-          setMapState('fail');
-        }
-      } catch (e) {
+    if (cachedIndiaSvg) {
+      setMapSvgStr(cachedIndiaSvg);
+      setMapState('ok');
+      return;
+    }
+    let cancelled = false;
+    loadIndiaSvg().then((txt) => {
+      if (cancelled) return;
+      if (txt) {
+        setMapSvgStr(txt);
+        setMapState('ok');
+      } else {
         setMapState('fail');
       }
-    }
-    fetchMap();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  // Parse SVG & attach event listeners ONCE per SVG load
   useEffect(() => {
     if (mapState !== 'ok' || !mapSvgStr || !mapRef.current) return;
     const host = mapRef.current;
     host.innerHTML = '';
-    
+
     const doc = new DOMParser().parseFromString(mapSvgStr, 'image/svg+xml');
     const svg = doc.querySelector('svg');
     if (!svg) return;
-    
+
     svg.removeAttribute('width');
     svg.removeAttribute('height');
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-    svg.setAttribute('style', `width:100%;height:100%;transform-origin:center;transform:scale(${zoom});transition:transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1)`);
+    svg.setAttribute(
+      'style',
+      `width:100%;height:100%;transform-origin:center;transform:scale(${zoom});transition:transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1)`
+    );
 
     let defs = svg.querySelector('defs');
     if (!defs) {
@@ -121,9 +157,8 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
       defs.appendChild(pattern);
     }
 
-    let styleEl = svg.querySelector('style#mapHoverStyle');
-    if (!styleEl) {
-      styleEl = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    if (!svg.querySelector('style#mapHoverStyle')) {
+      const styleEl = document.createElementNS('http://www.w3.org/2000/svg', 'style');
       styleEl.setAttribute('id', 'mapHoverStyle');
       styleEl.textContent = `
         path.map-state {
@@ -140,12 +175,64 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
       svg.prepend(styleEl);
     }
 
-    const paths = svg.querySelectorAll('path');
-    paths.forEach(p => {
+    const mappedPaths: Array<{ path: SVGPathElement; sName: string | null }> = [];
+    svg.querySelectorAll('path').forEach((p) => {
       const id = p.getAttribute('name') || p.getAttribute('title') || p.getAttribute('id');
-      const sName = matchState(id);
-      if (!sName) { p.setAttribute('fill', '#f1f3f4'); return; }
+      mappedPaths.push({ path: p, sName: matchState(id) });
+    });
+    pathMetaRef.current = mappedPaths;
+    svgRef.current = svg;
 
+    const onMove = (ev: MouseEvent) => {
+      const target = (ev.target as Element)?.closest('path.map-state.in-region');
+      if (target) {
+        const sName = target.getAttribute('data-sname') || '';
+        const score = target.getAttribute('data-score') || '0';
+        const hostRect = host.getBoundingClientRect();
+        setTip({
+          name: sName,
+          score,
+          x: ev.clientX - hostRect.left,
+          y: ev.clientY - hostRect.top,
+        });
+      } else {
+        setTip(null);
+      }
+    };
+    const onLeave = () => setTip(null);
+    const onClick = (ev: MouseEvent) => {
+      const target = (ev.target as Element)?.closest('path.map-state.in-region');
+      if (target) {
+        const sName = target.getAttribute('data-sname');
+        if (sName) {
+          setSelectedStateRef.current(selectedStateRef.current === sName ? null : sName);
+        }
+      }
+    };
+
+    svg.addEventListener('mousemove', onMove);
+    svg.addEventListener('mouseleave', onLeave);
+    svg.addEventListener('click', onClick);
+    host.appendChild(svg);
+
+    return () => {
+      svg.removeEventListener('mousemove', onMove);
+      svg.removeEventListener('mouseleave', onLeave);
+      svg.removeEventListener('click', onClick);
+      pathMetaRef.current = [];
+      svgRef.current = null;
+    };
+  }, [mapState, mapSvgStr]);
+
+  // Update path fills/strokes cleanly in-place when data, region, or selection changes
+  useEffect(() => {
+    const entries = pathMetaRef.current;
+    if (entries.length === 0) return;
+    entries.forEach(({ path: p, sName }) => {
+      if (!sName) {
+        p.setAttribute('fill', '#f1f3f4');
+        return;
+      }
       const score = stateScore(topic, sName);
       const inRegion = region === 'All India' || REGION_OF[sName] === region;
       const isSelected = selectedState === sName;
@@ -163,6 +250,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
         p.setAttribute('data-sname', sName);
         p.setAttribute('data-score', String(score));
         if (isOrigin) p.setAttribute('data-origin', 'true');
+        else p.removeAttribute('data-origin');
       } else {
         p.classList.remove('in-region');
         p.removeAttribute('data-sname');
@@ -175,44 +263,19 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
       p.setAttribute('stroke-width', isOrigin || isSelected ? '2.5' : '1.5');
       if (isOrigin) p.parentNode?.appendChild(p);
     });
+  }, [mapState, mapSvgStr, topic, region, selectedState, originState]);
 
-    svg.addEventListener('mousemove', (ev) => {
-      const target = (ev.target as Element)?.closest('path.map-state.in-region');
-      if (target) {
-        const sName = target.getAttribute('data-sname');
-        const score = target.getAttribute('data-score');
-        const hostRect = host.getBoundingClientRect();
-        setTip({
-          html: `<p class="font-bold text-white mb-0.5">${sName}</p><p class="text-gray-400">Relevance score: <span class="text-white font-medium">${score}</span></p>`,
-          x: ev.clientX - hostRect.left,
-          y: ev.clientY - hostRect.top
-        });
-      } else {
-        setTip(null);
-      }
-    });
-
-    svg.addEventListener('mouseleave', () => {
-      setTip(null);
-    });
-
-    svg.addEventListener('click', (ev) => {
-      const target = (ev.target as Element)?.closest('path.map-state.in-region');
-      if (target) {
-        const sName = target.getAttribute('data-sname');
-        if (sName) {
-          setSelectedState(selectedState === sName ? null : sName);
-        }
-      }
-    });
-
-    host.appendChild(svg);
-  }, [mapState, mapSvgStr, topic, region, selectedState, zoom, setSelectedState, originState]);
+  // Update zoom transform without touching SVG DOM or listeners
+  useEffect(() => {
+    if (svgRef.current) {
+      svgRef.current.style.transform = `scale(${zoom})`;
+    }
+  }, [zoom]);
 
   return (
     <div className="relative w-full min-h-[500px] trends-plate-3d rounded-2xl overflow-hidden interactive-card trend-map-card">
       <div ref={mapRef} className="w-full h-[500px] flex items-center justify-center trend-map-inner">
-        {mapState === 'loading' && <p className="text-sm font-medium text-gray-400 animate-pulse">Loading map geometry...</p>}
+        {mapState === 'loading' && <p className="text-sm font-medium text-gray-400">Loading map...</p>}
         {mapState === 'fail' && <p className="text-sm text-gray-400">Map data unavailable.</p>}
       </div>
 
@@ -220,8 +283,12 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
         <div
           className="absolute z-20 pointer-events-none bg-gray-900 text-white shadow-xl rounded-md px-3 py-2 text-xs transition-all duration-75 ease-out"
           style={{ left: Math.min(tip.x + 14, 500), top: tip.y - 10 }}
-          dangerouslySetInnerHTML={{ __html: tip.html }}
-        ></div>
+        >
+          <p className="font-bold text-white mb-0.5">{tip.name}</p>
+          <p className="text-gray-400">
+            Relevance score: <span className="text-white font-medium">{tip.score}</span>
+          </p>
+        </div>
       )}
 
       <div className="absolute right-3 top-3 flex flex-col bg-[#FFFFFF] border border-[#DCE2EC] rounded-md shadow-sm text-gray-600 overflow-hidden">
@@ -229,7 +296,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
         <button onClick={() => setZoom((z) => Math.max(1, z - 0.5))} className="w-8 h-8 hover:bg-[#F4F6FA] hover:text-[#2F65D9] transition-colors text-lg cursor-pointer" aria-label="Zoom out">−</button>
       </div>
 
-      <div className="absolute bottom-4 left-4 bg-[#FFFFFF]/95 backdrop-blur-xs px-3 py-2 rounded-lg border border-[#DCE2EC] shadow-sm text-[10px] font-bold text-gray-600 uppercase tracking-widest flex items-center gap-2 select-none z-10">
+      <div className="absolute bottom-4 left-4 bg-[#FFFFFF]/95 px-3 py-2 rounded-lg border border-[#DCE2EC] shadow-sm text-[10px] font-bold text-gray-600 uppercase tracking-widest flex items-center gap-2 select-none z-10">
         <span>Low</span>
         <div className="segmented-scale">
           <span className="seg-1"></span><span className="seg-2"></span><span className="seg-3"></span><span className="seg-4"></span><span className="seg-5"></span>
@@ -237,7 +304,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
         <span>High</span>
       </div>
 
-      <div className="absolute bottom-4 right-4 bg-[#FFFFFF]/95 backdrop-blur-xs px-3 py-2 rounded-lg border border-[#DCE2EC] shadow-sm flex items-center gap-1.5 select-none z-10">
+      <div className="absolute bottom-4 right-4 bg-[#FFFFFF]/95 px-3 py-2 rounded-lg border border-[#DCE2EC] shadow-sm flex items-center gap-1.5 select-none z-10">
         <span 
           className="w-3.5 h-3.5 rounded-[3px] border border-[#f9ab00] shrink-0 shadow-xs" 
           style={{ 

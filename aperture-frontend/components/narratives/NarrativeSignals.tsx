@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { EMO } from "@/lib/data";
+import { EMO } from "@/lib/core-data";
 import type {
   BreakdownCounts,
   NarrativeEvidencePost,
@@ -39,7 +39,7 @@ function normalizePercentages<T extends object>(raw: T, keys: Array<keyof T>): R
   return out;
 }
 
-export function NarrativeSignals({
+export const NarrativeSignals = memo(function NarrativeSignals({
   clusterId,
   sentimentBreakdown,
   stanceBreakdown,
@@ -344,4 +344,4 @@ export function NarrativeSignals({
         )}
     </div>
   );
-}
+});

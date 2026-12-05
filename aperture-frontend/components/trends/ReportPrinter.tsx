@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { hash } from "@/lib/data";
+import { hash } from "@/lib/core-data";
 import {
   buildCompleteJsonExport,
   buildCompleteMarkdownReport,
@@ -26,7 +26,7 @@ const receiptToothPoints = Array.from(
 const receiptClipPath = `polygon(0 0, 100% 0, 100% calc(100% - ${receiptToothDepth}px), ${receiptToothPoints})`;
 
 const STATUS_LABELS: Record<ReportPrinterStage, string> = {
-  processing: "Compiling telemetry...",
+  processing: "Preparing report...",
   printing: "Printing your report...",
   complete: "Report complete",
 };

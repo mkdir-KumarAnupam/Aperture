@@ -11,7 +11,13 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&display=swap" />
+        <link
+          rel="preload"
+          href="/fonts/google-sans-latin.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
       </head>
       <body className="relative flex flex-col min-h-screen bg-[#F8F9FB] text-[#202124] overflow-x-clip">
         <SmoothRouteTransition>{children}</SmoothRouteTransition>

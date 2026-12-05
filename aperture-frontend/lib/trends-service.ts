@@ -15,6 +15,12 @@ import {
   type PressIntelData,
 } from "./press-domain-intel";
 import { Narrative, NarrativePlatformShare, NarrativePost, NarrativeSentiment, Platform } from "./types";
+import {
+  type CoordinationIntelligence,
+  type CoordinationSummary,
+  mapCoordinationDetailRow,
+  mapCoordinationSummaryRow,
+} from "./coordination-types";
 
 export interface LiveTrendSummary {
   id: string;
@@ -55,6 +61,7 @@ export interface LiveTrendSummary {
   timeWindowLabel?: string;
   growthAvailable?: boolean;
   emotionAvailable?: boolean;
+  coordination?: CoordinationSummary | null;
 }
 
 export interface LiveTrendDetail extends LiveTrendSummary {
@@ -224,6 +231,7 @@ export interface LiveTrendDetail extends LiveTrendSummary {
   activeRange?: string;
   pressIntel?: PressIntelData | null;
   domainIntelligence?: DomainIntelligenceData | null;
+  coordination?: CoordinationIntelligence | null;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -275,6 +283,7 @@ interface RawTrendDetailBundle {
   latestPostAt?: string | null;
   platformTotals?: { X: number; Reddit: number; Telegram: number; YouTube: number };
   windowStats?: WindowStatsMap;
+  coordination?: CoordinationIntelligence | null;
 }
 
 interface TrendsMemoryCache {
@@ -296,19 +305,19 @@ const DETAIL_SOFT_TTL_MS = Math.max(10_000, Number(process.env.DETAIL_SOFT_TTL_M
 const SERVER_CACHE_TTL_MS = LIST_SOFT_TTL_MS;
 const DETAIL_CACHE_TTL_MS = DETAIL_SOFT_TTL_MS;
 const REDIS_HARD_TTL_SEC = 24 * 3600;
-const REDIS_CACHE_PREFIX = "aperture:cache:v2:";
+const REDIS_CACHE_PREFIX = "aperture:cache:v4:";
 const DIRTY_LIST_KEY = "aperture:dirty:list";
 const DIRTY_TREND_PREFIX = "aperture:dirty:trend:";
 const MAX_DETAIL_CACHE_ENTRIES = 40;
 const MAX_BUILT_DETAIL_ENTRIES = 60;
 
 const globalForTrendsCache = globalThis as typeof globalThis & {
-  __apertureTrendsCacheV9?: TrendsMemoryCache;
+  __apertureTrendsCacheV11?: TrendsMemoryCache;
 };
 
 function getTrendsCache(): TrendsMemoryCache {
-  if (!globalForTrendsCache.__apertureTrendsCacheV9) {
-    globalForTrendsCache.__apertureTrendsCacheV9 = {
+  if (!globalForTrendsCache.__apertureTrendsCacheV11) {
+    globalForTrendsCache.__apertureTrendsCacheV11 = {
       keys: null,
       keysInFlight: null,
       keysRefreshing: false,
@@ -322,7 +331,7 @@ function getTrendsCache(): TrendsMemoryCache {
       refreshingDetails: new Set(),
     };
   }
-  return globalForTrendsCache.__apertureTrendsCacheV9;
+  return globalForTrendsCache.__apertureTrendsCacheV11;
 }
 
 function resolveSourcePostUrl(ev: any): string | null {
@@ -1393,8 +1402,14 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
       COALESCE(snap_stats.latest_score, 0)::numeric AS latest_score,
       snap_stats.latest_captured_at,
       ls.sentiment_data,
-      ls.google_trends_data
+      ls.google_trends_data,
+      tcs.coordination_score,
+      tcs.authenticity_label,
+      tcs.campaign_type,
+      tcs.confidence AS coord_confidence,
+      tcs.signals AS coord_signals
     FROM trends t
+    LEFT JOIN trend_coordination_snapshots tcs ON tcs.trend_id = t.id
     LEFT JOIN LATERAL (
       SELECT
         COUNT(*) AS event_count,
@@ -1447,7 +1462,7 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
       (COALESCE(ev_stats.event_count, 0) >= 30 AND COALESCE(snap_stats.snap_count, 0) >= 2) DESC,
       COALESCE(snap_stats.latest_captured_at, t.last_seen_at) DESC NULLS LAST,
       COALESCE(ev_stats.event_count, 0) DESC
-    LIMIT 100
+    LIMIT 250
     `
   );
 
@@ -1704,6 +1719,7 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
       timeWindowLabel,
       growthAvailable,
       emotionAvailable,
+      coordination: mapCoordinationSummaryRow(r),
     };
   });
 }
@@ -1740,13 +1756,13 @@ async function persistBundleAndBuiltToRedis(
   extraBuilt?: { range: string; detail: LiveTrendDetail }
 ) {
   const tasks: Promise<void>[] = [
-    setSwrJson(`${REDIS_CACHE_PREFIX}detail3:${bundle.id}`, bundle, REDIS_HARD_TTL_SEC, fetchedAt),
-    setSwrJson(`${REDIS_CACHE_PREFIX}built3:${bundle.id}:1H`, built1H, REDIS_HARD_TTL_SEC, fetchedAt),
+    setSwrJson(`${REDIS_CACHE_PREFIX}detail4:${bundle.id}`, bundle, REDIS_HARD_TTL_SEC, fetchedAt),
+    setSwrJson(`${REDIS_CACHE_PREFIX}built4:${bundle.id}:1H`, built1H, REDIS_HARD_TTL_SEC, fetchedAt),
   ];
   if (extraBuilt && extraBuilt.range !== "1H") {
     tasks.push(
       setSwrJson(
-        `${REDIS_CACHE_PREFIX}built3:${bundle.id}:${extraBuilt.range}`,
+        `${REDIS_CACHE_PREFIX}built4:${bundle.id}:${extraBuilt.range}`,
         extraBuilt.detail,
         REDIS_HARD_TTL_SEC,
         fetchedAt
@@ -1886,10 +1902,10 @@ export async function getLiveTrendDetail(
       return ensurePressAndDomainIntel(built);
     }
 
-    const redisBuilt = await getSwrJson<LiveTrendDetail>(`${REDIS_CACHE_PREFIX}built3:${candidateId}:${range}`);
+    const redisBuilt = await getSwrJson<LiveTrendDetail>(`${REDIS_CACHE_PREFIX}built4:${candidateId}:${range}`);
     if (redisBuilt?.data) {
       // Only reuse pre-built cache if its timestamp matches latest cached raw bundle
-      const redisBundleCheck = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail3:${candidateId}`);
+      const redisBundleCheck = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail4:${candidateId}`);
       if (!redisBundleCheck || redisBundleCheck.fetchedAt <= redisBuilt.fetchedAt) {
         const expiresAt = Math.max(now + 15_000, redisBuilt.fetchedAt + DETAIL_SOFT_TTL_MS);
         setBoundedBuiltCache(cache, builtKey, redisBuilt.data, expiresAt, redisBuilt.fetchedAt);
@@ -1911,14 +1927,14 @@ export async function getLiveTrendDetail(
       }
     }
 
-    const redisBundle = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail3:${candidateId}`);
+    const redisBundle = await getSwrJson<RawTrendDetailBundle>(`${REDIS_CACHE_PREFIX}detail4:${candidateId}`);
     if (redisBundle?.data && redisBundle.data.id) {
       const expiresAt = Math.max(now + 15_000, redisBundle.fetchedAt + DETAIL_SOFT_TTL_MS);
       cacheBundleAndAliasesInMemory(cache, redisBundle.data, redisBundle.fetchedAt, expiresAt, aliasKey);
       const built = buildTrendDetailFromEvents({ ...redisBundle.data, range });
       setBoundedBuiltCache(cache, builtKey, built, expiresAt, redisBundle.fetchedAt);
       void setSwrJson(
-        `${REDIS_CACHE_PREFIX}built3:${candidateId}:${range}`,
+        `${REDIS_CACHE_PREFIX}built4:${candidateId}:${range}`,
         built,
         REDIS_HARD_TTL_SEC,
         redisBundle.fetchedAt
@@ -2283,7 +2299,7 @@ async function fetchDetailBundleFromDb(
 
       if (!trendRow) return null;
 
-      const [snapsRes, eventsRes, narrRes, netRes, narLinksRes, narEventsRes, narSnapsRes] = await Promise.all([
+      const [snapsRes, eventsRes, narrRes, netRes, narLinksRes, narEventsRes, narSnapsRes, coordRes] = await Promise.all([
         pool.query(
           `
           WITH latest_snaps AS (
@@ -2531,6 +2547,26 @@ async function fetchDetailBundleFromDb(
             [trendRow.id]
           )
           .catch(() => ({ rows: [] as any[] })),
+        pool
+          .query(
+            `
+            SELECT
+              coordination_score,
+              authenticity_label,
+              campaign_type,
+              confidence,
+              signals,
+              evidence,
+              analyzed_event_count,
+              analyzed_author_count,
+              analyzed_at
+            FROM trend_coordination_snapshots
+            WHERE trend_id = $1
+            LIMIT 1
+            `,
+            [trendRow.id]
+          )
+          .catch(() => ({ rows: [] as any[] })),
       ]);
 
       const jsonbPool = Array.isArray(narrRes.rows[0]?.narratives) ? narrRes.rows[0].narratives : [];
@@ -2572,6 +2608,7 @@ async function fetchDetailBundleFromDb(
           YouTube: Number(trendRow.youtube_count || 0),
         },
         windowStats: buildWindowStatsFromRow(trendRow, allTimeVol),
+        coordination: mapCoordinationDetailRow(coordRes.rows[0] || null),
       };
 }
 
@@ -2595,6 +2632,7 @@ function buildTrendDetailFromEvents(params: {
   latestPostAt?: string | null;
   platformTotals?: { X: number; Reddit: number; Telegram: number; YouTube: number };
   windowStats?: WindowStatsMap;
+  coordination?: CoordinationIntelligence | null;
   range: string;
 }): LiveTrendDetail {
   const {
@@ -2617,6 +2655,7 @@ function buildTrendDetailFromEvents(params: {
     latestPostAt,
     platformTotals,
     windowStats,
+    coordination = null,
     range,
   } = params;
 
@@ -3090,6 +3129,7 @@ function buildTrendDetailFromEvents(params: {
       analyzeDomainIntelligenceFromDbEvents(events).totalLinks > 0
         ? analyzeDomainIntelligenceFromDbEvents(events)
         : latestSnap?.analytics?.domainIntelligence || null,
+    coordination,
   };
 }
 

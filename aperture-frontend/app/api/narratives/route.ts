@@ -12,12 +12,16 @@ export async function GET(request: NextRequest) {
       rawStatus === "established" || rawStatus === "provisional" ? rawStatus : "all";
     const sentiment = params.get("sentiment") || undefined;
     const stance = params.get("stance") || undefined;
+    const rawAuth = params.get("authenticity") || "all";
+    const authenticity =
+      rawAuth === "organic" || rawAuth === "mixed" || rawAuth === "coordinated" ? rawAuth : "all";
     const rawSort = params.get("sort") || "cross-trend";
     const sort =
       rawSort === "most-active" ||
       rawSort === "most-narratives" ||
       rawSort === "highest-cohesion" ||
-      rawSort === "most-recent"
+      rawSort === "most-recent" ||
+      rawSort === "most-coordinated"
         ? rawSort
         : "cross-trend";
     const minTrends = Math.max(0, Number.parseInt(params.get("minTrends") || "0", 10) || 0);
@@ -30,6 +34,7 @@ export async function GET(request: NextRequest) {
       status,
       sentiment,
       stance,
+      authenticity,
       minTrends,
       range,
       sort,

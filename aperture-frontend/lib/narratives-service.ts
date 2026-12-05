@@ -1,5 +1,11 @@
 import { getDbPool } from "./db";
-import { REGION_OF, STATES } from "./data";
+import { REGION_OF, STATES } from "./core-data";
+import {
+  type CoordinationIntelligence,
+  type CoordinationSummary,
+  mapCoordinationDetailRow,
+  mapCoordinationSummaryRow,
+} from "./coordination-types";
 
 export type ClusterStatus = "established" | "provisional" | "merged" | "archived";
 export type NarrativeTimeRange = "1H" | "6H" | "1D" | "7D" | "30D" | "all";
@@ -81,6 +87,7 @@ export interface NarrativeClusterSummary {
   topTrends: NarrativeClusterTrendLink[];
   activitySeries: number[];
   growthPct: number | null;
+  coordination?: CoordinationSummary | null;
 }
 
 export interface NarrativeExplorerSummary {
@@ -92,6 +99,8 @@ export interface NarrativeExplorerSummary {
   totalNarratives: number;
   clusteredNarratives: number;
   totalEventsCovered: number;
+  coordinatedClusters?: number;
+  mixedClusters?: number;
 }
 
 export interface NarrativeMemberDetail {
@@ -189,6 +198,7 @@ export interface NarrativeClusterDetail extends NarrativeClusterSummary {
     mergedAt: string;
   }>;
   relatedClusters: RelatedNarrativeCluster[];
+  coordination?: CoordinationIntelligence | null;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -324,7 +334,8 @@ export interface ListClustersOptions {
   stance?: string;
   minTrends?: number;
   range?: string;
-  sort?: "cross-trend" | "most-active" | "most-narratives" | "highest-cohesion" | "most-recent";
+  authenticity?: "all" | "organic" | "mixed" | "coordinated";
+  sort?: "cross-trend" | "most-active" | "most-narratives" | "highest-cohesion" | "most-recent" | "most-coordinated";
   limit?: number;
   offset?: number;
 }
@@ -377,7 +388,21 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
         JOIN narrative_pools p ON p.id = m.pool_id
         JOIN narrative_trend_links ntl ON ntl.narrative_id = m.narrative_id
         WHERE m.is_active = TRUE AND p.status IN ('established', 'provisional')
-      ) AS total_events_covered
+      ) AS total_events_covered,
+      (
+        SELECT COUNT(*)::int
+        FROM narrative_pool_coordination npc
+        JOIN narrative_pools p ON p.id = npc.pool_id
+        WHERE p.status IN ('established', 'provisional')
+          AND npc.authenticity_label = 'Coordinated Push'
+      ) AS coordinated_clusters,
+      (
+        SELECT COUNT(*)::int
+        FROM narrative_pool_coordination npc
+        JOIN narrative_pools p ON p.id = npc.pool_id
+        WHERE p.status IN ('established', 'provisional')
+          AND npc.authenticity_label = 'Mixed'
+      ) AS mixed_clusters
     FROM narrative_pools
   `);
 
@@ -391,6 +416,8 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
     totalNarratives: Number(sRow.total_narratives || 0),
     clusteredNarratives: Number(sRow.clustered_narratives || 0),
     totalEventsCovered: Number(sRow.total_events_covered || 0),
+    coordinatedClusters: Number(sRow.coordinated_clusters || 0),
+    mixedClusters: Number(sRow.mixed_clusters || 0),
   };
 
   const whereParts = [`p.status IN ('established', 'provisional')`];
@@ -437,6 +464,8 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
       ? `COALESCE(p.mean_cohesion, 0) DESC, p.narrative_count DESC`
       : sort === "most-recent"
       ? `COALESCE(MAX(ntl.last_seen_at), p.updated_at) DESC`
+      : sort === "most-coordinated"
+      ? `COALESCE(p.coordination_score, 0) DESC, total_events DESC`
       : `trend_count DESC, p.narrative_count DESC, total_events DESC`;
 
   const havings: string[] = [];
@@ -466,6 +495,12 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
         COALESCE(SUM(ntl.batch_count), 0)::int AS total_batches,
         MIN(ntl.first_seen_at) AS first_seen_at,
         MAX(ntl.last_seen_at) AS last_seen_at,
+        MAX(npc.coordination_score)::float8 AS coordination_score,
+        MAX(npc.authenticity_label) AS authenticity_label,
+        MAX(npc.campaign_type) AS campaign_type,
+        MAX(npc.confidence)::float8 AS coord_confidence,
+        MAX(npc.flagged_trend_count)::int AS flagged_trend_count,
+        (ARRAY_AGG(npc.signals) FILTER (WHERE npc.signals IS NOT NULL))[1] AS coord_signals,
         jsonb_agg(DISTINCT jsonb_build_object(
           'trendId', t.id,
           'trendKey', t.trend_key,
@@ -485,6 +520,8 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
         ON ntl.narrative_id = m.narrative_id
       LEFT JOIN trends t
         ON t.id = ntl.trend_id
+      LEFT JOIN narrative_pool_coordination npc
+        ON npc.pool_id = p.id
       WHERE ${whereParts.join(" AND ")}
       GROUP BY p.id
       ${havingSql}
@@ -572,12 +609,17 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
       topTrends: rawTrends.slice(0, 6),
       activitySeries: [],
       growthPct: null,
+      coordination: mapCoordinationSummaryRow(row),
     };
   });
 
+  const authenticityFilter = opts.authenticity || "all";
   const filtered = allMatched.filter((c) => {
     if (sentimentFilter && c.dominantSentiment !== sentimentFilter) return false;
     if (stanceFilter && c.dominantStance !== stanceFilter) return false;
+    if (authenticityFilter === "coordinated" && c.coordination?.label !== "Coordinated Push") return false;
+    if (authenticityFilter === "mixed" && c.coordination?.label !== "Mixed" && c.coordination?.label !== "Coordinated Push") return false;
+    if (authenticityFilter === "organic" && c.coordination && c.coordination.label !== "Organic") return false;
     return true;
   });
 
@@ -685,7 +727,7 @@ export async function getNarrativeClusterDetail(
   }
 
   const scopedParams: unknown[] = cutoffIso ? [p.id, cutoffIso] : [p.id];
-  const [membersRes, snapsRes, batchesRes, postsRes, mergesRes, relatedRes, platRes, geoRes] = await Promise.all([
+  const [membersRes, snapsRes, batchesRes, postsRes, mergesRes, relatedRes, platRes, geoRes, coordRes] = await Promise.all([
     pool.query(
       `
         SELECT
@@ -867,6 +909,26 @@ export async function getNarrativeClusterDetail(
       `,
       scopedParams
     ),
+    pool
+      .query(
+        `
+          SELECT
+            coordination_score,
+            authenticity_label,
+            campaign_type,
+            confidence,
+            signals,
+            evidence,
+            trend_count AS analyzed_author_count,
+            flagged_trend_count,
+            analyzed_at
+          FROM narrative_pool_coordination
+          WHERE pool_id = $1
+          LIMIT 1
+        `,
+        [p.id]
+      )
+      .catch(() => ({ rows: [] as any[] })),
   ]);
 
   const trendMap = new Map<string, NarrativeClusterTrendLink>();
@@ -1216,5 +1278,6 @@ export async function getNarrativeClusterDetail(
       trendCount: Number(r.trend_count || 0),
       similarity: Number(r.similarity || 0),
     })),
+    coordination: mapCoordinationDetailRow(coordRes.rows[0] || null),
   };
 }

@@ -1,19 +1,40 @@
-"use client";
-
 import { Suspense } from "react";
-import { useParams } from "next/navigation";
 import { NarrativesWorkspace } from "@/components/narratives/NarrativesWorkspace";
+import {
+  getNarrativeClusterDetail,
+  listNarrativeClusters,
+} from "@/lib/narratives-service";
 
-function NarrativeDetailContent() {
-  const params = useParams<{ id: string }>();
-  const clusterId = params?.id || null;
-  return <NarrativesWorkspace initialClusterId={clusterId} />;
-}
+export const dynamic = "force-dynamic";
 
-export default function NarrativeDetailPage() {
+export default async function NarrativeDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+
+  let initialListData = null;
+  let initialDetail = null;
+
+  try {
+    const [listRes, detailRes] = await Promise.all([
+      listNarrativeClusters({ sort: "cross-trend", limit: 12 }),
+      getNarrativeClusterDetail(id, "all"),
+    ]);
+    initialListData = listRes;
+    initialDetail = detailRes;
+  } catch {
+    // Gracefully fall back to client fetch
+  }
+
   return (
     <Suspense fallback={<div className="p-10 text-sm text-gray-500">Loading narrative report...</div>}>
-      <NarrativeDetailContent />
+      <NarrativesWorkspace
+        initialClusterId={id}
+        initialListData={initialListData}
+        initialDetail={initialDetail}
+      />
     </Suspense>
   );
 }

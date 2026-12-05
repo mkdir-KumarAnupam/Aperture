@@ -1,19 +1,36 @@
 "use client";
 
-import React, { useMemo } from "react";
-import { seamlessWavePath } from "@/lib/data";
+import React, { memo, useEffect, useMemo, useState } from "react";
+import { seamlessWavePath } from "@/lib/core-data";
 
 const NARRATIVE_WAVE_PRIMARY = [54, 34, 24, 38, 60, 48, 26, 40, 54];
 const NARRATIVE_WAVE_HARMONIC = [42, 60, 48, 28, 34, 56, 62, 40, 42];
 
-export function NarrativesWaveBackdrop() {
+export const NarrativesWaveBackdrop = memo(function NarrativesWaveBackdrop() {
   const topWaveD = useMemo(() => seamlessWavePath(NARRATIVE_WAVE_PRIMARY), []);
   const topHarmonicD = useMemo(() => seamlessWavePath(NARRATIVE_WAVE_HARMONIC), []);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    const sync = () => {
+      const belowHorizon = window.scrollY > 360;
+      setPaused(document.hidden || belowHorizon);
+    };
+    sync();
+    window.addEventListener("scroll", sync, { passive: true });
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.removeEventListener("scroll", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, []);
 
   return (
     <div
       aria-hidden="true"
-      className="trends-animated-wave pointer-events-none select-none fixed inset-0 z-0 overflow-hidden no-print"
+      className={`trends-animated-wave pointer-events-none select-none fixed inset-0 z-0 overflow-hidden no-print ${
+        paused ? "wave-paused" : ""
+      }`}
     >
       <div
         className="absolute inset-0"
@@ -72,4 +89,4 @@ export function NarrativesWaveBackdrop() {
       </div>
     </div>
   );
-}
+});

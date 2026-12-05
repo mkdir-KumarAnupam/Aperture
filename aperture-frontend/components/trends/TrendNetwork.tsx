@@ -1590,7 +1590,10 @@ export function TrendNetwork({
               className="w-7 h-7 rounded-full bg-white border border-gray-200/90 hover:border-gray-300 text-gray-600 hover:text-[#2F65D9] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               {isPlaying ? (
-                <span className="w-2 h-2 rounded-full bg-[#2F65D9] animate-pulse" />
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="5" width="4" height="14" rx="1" />
+                  <rect x="14" y="5" width="4" height="14" rx="1" />
+                </svg>
               ) : (
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <polygon points="6 4 20 12 6 20 6 4" />
@@ -1667,9 +1670,8 @@ export function TrendNetwork({
           <div className="flex flex-wrap items-start justify-between gap-4 px-5 sm:px-7 py-4 border-b border-gray-100 bg-white">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-blue-50/90 border border-blue-100 text-[#2F65D9] text-[10.5px] font-bold uppercase tracking-wider">
-                  <span className={`w-1.5 h-1.5 rounded-full bg-[#2F65D9] ${isVizPlaying ? "animate-pulse" : ""}`} />
-                  Visualize Mode
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#2F65D9]">
+                  Account Network
                 </span>
                 <span className="text-[11px] font-medium text-gray-500 bg-gray-50 border border-gray-200/70 px-2.5 py-0.5 rounded-full tnum">
                   {relationshipSummaryText}

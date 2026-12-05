@@ -1,11 +1,23 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { InteractiveDotGrid } from "@/components/InteractiveDotGrid";
 import { NavBar } from "@/components/NavBar";
-import { SystemArchitectureFlow } from "@/components/health/SystemArchitectureFlow";
 import { PlatformIcon } from "@/components/trends/PlatformIcon";
-import { seamlessWavePath } from "@/lib/data";
+import { seamlessWavePath } from "@/lib/core-data";
+
+const SystemArchitectureFlow = dynamic(
+  () => import("@/components/health/SystemArchitectureFlow").then((m) => m.SystemArchitectureFlow),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="bg-white rounded-2xl border border-[#DFE4EE] p-10 text-center text-[13px] text-[#5B6472]">
+        Loading architecture diagram...
+      </div>
+    ),
+  }
+);
 import type {
   HealthLogEntry,
   HealthSeverity,

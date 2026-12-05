@@ -1,25 +1,32 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { NavBar } from "@/components/NavBar";
 import { InteractiveDotGrid } from "@/components/InteractiveDotGrid";
-import { ReportPrinter } from "@/components/trends/ReportPrinter";
 import { narrativeClusterToReportTopic } from "@/lib/narrative-report";
 import { NarrativesWaveBackdrop } from "./NarrativesWaveBackdrop";
 import { NarrativesSidebar } from "./NarrativesSidebar";
 import { NarrativeArticle } from "./NarrativeArticle";
 import { NarrativeSkeleton } from "./NarrativeSkeleton";
-import { fmt } from "@/lib/data";
+import { fmt } from "@/lib/core-data";
+
+const ReportPrinter = dynamic(
+  () => import("@/components/trends/ReportPrinter").then((m) => m.ReportPrinter),
+  { ssr: false }
+);
 import type {
   NarrativeClusterDetail,
   NarrativeClusterSummary,
   NarrativeExplorerSummary,
   NarrativeTimeRange,
 } from "@/lib/narratives-service";
+import { CoordinationInlineBadge } from "@/components/coordination/CoordinationPanel";
 
-type WorkspaceSort = "cross-trend" | "most-active" | "most-narratives" | "most-recent";
+type WorkspaceSort = "cross-trend" | "most-active" | "most-narratives" | "most-recent" | "most-coordinated";
+type AuthenticityFilter = "all" | "coordinated" | "mixed" | "organic";
 
 const NARRATIVE_RANGES: Array<{ value: NarrativeTimeRange; label: string }> = [
   { value: "6H", label: "6H" },
@@ -195,34 +202,51 @@ function CardSparkline({ series }: { series: number[] }) {
 
 export function NarrativesWorkspace({
   initialClusterId = null,
+  initialListData = null,
+  initialDetail = null,
 }: {
   initialClusterId?: string | null;
+  initialListData?: {
+    summary: NarrativeExplorerSummary;
+    clusters: NarrativeClusterSummary[];
+    totalMatched: number;
+  } | null;
+  initialDetail?: NarrativeClusterDetail | null;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const querySelectedId = searchParams.get("story");
+
+  const resolvedInitialId = initialClusterId || querySelectedId || initialDetail?.id || initialListData?.clusters?.[0]?.id || null;
 
   const [viewMode, setViewMode] = useState<"story" | "browse">(
     initialClusterId || querySelectedId ? "story" : "story"
   );
   const [browseLayout, setBrowseLayout] = useState<"cards" | "table">("cards");
 
-  const [clusters, setClusters] = useState<NarrativeClusterSummary[]>([]);
-  const [summary, setSummary] = useState<NarrativeExplorerSummary | null>(null);
-  const [totalMatched, setTotalMatched] = useState(0);
-  const [loadingList, setLoadingList] = useState(true);
-
-  const [activeId, setActiveId] = useState<string | null>(
-    initialClusterId || querySelectedId || null
+  const [clusters, setClusters] = useState<NarrativeClusterSummary[]>(
+    () => initialListData?.clusters || []
   );
-  const [activeCluster, setActiveCluster] = useState<NarrativeClusterDetail | null>(null);
-  const [loadingDetail, setLoadingDetail] = useState(true);
+  const [summary, setSummary] = useState<NarrativeExplorerSummary | null>(
+    () => initialListData?.summary || null
+  );
+  const [totalMatched, setTotalMatched] = useState(
+    () => initialListData?.totalMatched || 0
+  );
+  const [loadingList, setLoadingList] = useState(!initialListData);
+
+  const [activeId, setActiveId] = useState<string | null>(resolvedInitialId);
+  const [activeCluster, setActiveCluster] = useState<NarrativeClusterDetail | null>(
+    () => initialDetail || null
+  );
+  const [loadingDetail, setLoadingDetail] = useState(!initialDetail);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [navSearch, setNavSearch] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [crossTrendOnly, setCrossTrendOnly] = useState(false);
   const [sentimentFilter, setSentimentFilter] = useState("all");
+  const [authenticityFilter, setAuthenticityFilter] = useState<AuthenticityFilter>("all");
   const [sortBy, setSortBy] = useState<WorkspaceSort>("cross-trend");
   const [limit, setLimit] = useState(12);
   const [range, setRange] = useState<NarrativeTimeRange>("all");
@@ -233,6 +257,14 @@ export function NarrativesWorkspace({
   const [curSlide, setCurSlide] = useState(0);
   const [totalSlides, setTotalSlides] = useState(8);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const detailCacheRef = useRef<Map<string, NarrativeClusterDetail>>(
+    (() => {
+      const m = new Map<string, NarrativeClusterDetail>();
+      if (initialDetail) m.set(`${initialDetail.id}::all`, initialDetail);
+      return m;
+    })()
+  );
+  const skipInitialListFetchRef = useRef(Boolean(initialListData));
 
   const [tableSortCol, setTableSortCol] = useState<"label" | "trends" | "angles" | "events">("trends");
   const [tableSortDir, setTableSortDir] = useState<"ascending" | "descending">("descending");
@@ -257,12 +289,12 @@ export function NarrativesWorkspace({
         if (searchQuery) qs.set("q", searchQuery);
         if (crossTrendOnly) qs.set("minTrends", "2");
         if (sentimentFilter !== "all") qs.set("sentiment", sentimentFilter);
+        if (authenticityFilter !== "all") qs.set("authenticity", authenticityFilter);
         if (range !== "all") qs.set("range", range);
         qs.set("sort", sortBy);
         qs.set("limit", String(limit));
 
         const res = await fetch(`/api/narratives?${qs.toString()}`, {
-          cache: "no-store",
           signal,
         });
         const data = await res.json();
@@ -285,10 +317,14 @@ export function NarrativesWorkspace({
         if (!signal?.aborted) setLoadingList(false);
       }
     },
-    [searchQuery, crossTrendOnly, sentimentFilter, range, sortBy, limit]
+    [searchQuery, crossTrendOnly, sentimentFilter, authenticityFilter, range, sortBy, limit]
   );
 
   useEffect(() => {
+    if (skipInitialListFetchRef.current) {
+      skipInitialListFetchRef.current = false;
+      return;
+    }
     const controller = new AbortController();
     void fetchList(controller.signal);
     return () => controller.abort();
@@ -299,11 +335,18 @@ export function NarrativesWorkspace({
       setLoadingDetail(false);
       return;
     }
+    const cacheKey = `${activeId}::${range}`;
+    const cached = detailCacheRef.current.get(cacheKey);
+    if (cached) {
+      setActiveCluster(cached);
+      setLoadingDetail(false);
+      return;
+    }
+
     const controller = new AbortController();
     setLoadingDetail(true);
     const qs = range !== "all" ? `?range=${encodeURIComponent(range)}` : "";
     fetch(`/api/narratives/${encodeURIComponent(activeId)}${qs}`, {
-      cache: "no-store",
       signal: controller.signal,
     })
       .then(async (res) => {
@@ -311,6 +354,11 @@ export function NarrativesWorkspace({
         if (!res.ok || !data.cluster) {
           throw new Error(data.error || "Story not found");
         }
+        if (detailCacheRef.current.size >= 25) {
+          const oldest = detailCacheRef.current.keys().next().value;
+          if (oldest) detailCacheRef.current.delete(oldest);
+        }
+        detailCacheRef.current.set(cacheKey, data.cluster);
         setActiveCluster(data.cluster);
       })
       .catch((err) => {
@@ -646,14 +694,11 @@ export function NarrativesWorkspace({
           </div>
 
           {summary && (
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#475569] tnum">
-              <span className="px-2.5 py-1 rounded-full bg-white/90 border border-[#DCE2EC]">
-                <strong className="text-[#2F65D9]">{fmt(summary.crossTrendClusters)}</strong> Multi-Trend Stories
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-white/90 border border-[#DCE2EC]">
-                <strong className="text-[#0F172A]">{fmt(summary.totalClusters)}</strong> Themes Tracked
-              </span>
-            </div>
+            <p className="text-xs font-medium text-[#5B6472] tnum">
+              <strong className="font-semibold text-[#2F65D9]">{fmt(summary.crossTrendClusters)}</strong> cross-trend
+              {" · "}
+              <strong className="font-semibold text-[#0F172A]">{fmt(summary.totalClusters)}</strong> stories
+            </p>
           )}
         </div>
 
@@ -717,12 +762,12 @@ export function NarrativesWorkspace({
                   e.preventDefault();
                   setSearchQuery(navSearch.trim());
                 }}
-                className="flex flex-col md:flex-row gap-3"
+                className="flex flex-col gap-3"
               >
                 <label htmlFor="browse-narrative-search" className="sr-only">
                   Search narratives, topics, or linked trends
                 </label>
-                <div className="relative flex-1">
+                <div className="relative w-full">
                   <svg
                     width="16"
                     height="16"
@@ -777,6 +822,18 @@ export function NarrativesWorkspace({
                     ]}
                   />
 
+                  <FilterDropdown<AuthenticityFilter>
+                    label="Filter by campaign authenticity"
+                    value={authenticityFilter}
+                    onChange={setAuthenticityFilter}
+                    options={[
+                      { value: "all", label: "All Authenticity" },
+                      { value: "organic", label: "Organic Only" },
+                      { value: "mixed", label: "Mixed & Pushed" },
+                      { value: "coordinated", label: "Coordinated Push" },
+                    ]}
+                  />
+
                   <FilterDropdown<WorkspaceSort>
                     label="Sort narratives"
                     value={sortBy}
@@ -786,6 +843,7 @@ export function NarrativesWorkspace({
                       { value: "most-active", label: "Most Posts" },
                       { value: "most-narratives", label: "Most Angles" },
                       { value: "most-recent", label: "Most Recent" },
+                      { value: "most-coordinated", label: "Most Coordinated" },
                     ]}
                   />
 
@@ -842,11 +900,11 @@ export function NarrativesWorkspace({
                     className="ui-rise trends-paper-card-3d rounded-2xl p-5 flex flex-col justify-between gap-4 hover:-translate-y-0.5 transition-all duration-150"
                   >
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${tonePillClass(c.dominantSentiment)}`}>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-[#475569]">
                           {friendlyTone(c.dominantSentiment)}
                         </span>
-                        <span className="text-[11px] font-bold text-[#2F65D9] tnum">
+                        <span className="font-bold text-[#2F65D9] tnum">
                           {c.trendCount} {c.trendCount === 1 ? "trend" : "trends"}
                         </span>
                       </div>
@@ -881,9 +939,17 @@ export function NarrativesWorkspace({
                     </div>
 
                     <div className="pt-3 border-t border-[#E6EAF2] flex items-center justify-between gap-2">
-                      <div className="text-xs font-bold text-[#0F172A] tnum">
-                        {fmt(c.totalEvents)}{" "}
-                        <span className="text-[11px] font-medium text-[#64748B]">posts</span>
+                      <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span className="text-xs font-bold text-[#0F172A] tnum">
+                          {fmt(c.totalEvents)}{" "}
+                          <span className="text-[11px] font-medium text-[#64748B]">posts</span>
+                        </span>
+                        {c.coordination && c.coordination.label !== "Organic" && (
+                          <>
+                            <span className="text-[#CBD5E1] text-xs" aria-hidden="true">·</span>
+                            <CoordinationInlineBadge coordination={c.coordination} compact />
+                          </>
+                        )}
                       </div>
                       <div className="flex items-center gap-2.5">
                         <CardSparkline series={c.activitySeries} />
@@ -962,6 +1028,7 @@ export function NarrativesWorkspace({
                           </button>
                         </th>
                         <th scope="col" className="px-3 py-3 font-semibold">Mood</th>
+                        <th scope="col" className="px-3 py-3 font-semibold">Authenticity</th>
                         <th scope="col" className="px-4 py-3 font-semibold">Trend</th>
                       </tr>
                     </thead>
@@ -987,6 +1054,13 @@ export function NarrativesWorkspace({
                             <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${tonePillClass(c.dominantSentiment)}`}>
                               {friendlyTone(c.dominantSentiment)}
                             </span>
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            {c.coordination ? (
+                              <CoordinationInlineBadge coordination={c.coordination} compact />
+                            ) : (
+                              <span className="text-xs text-[#94A3B8]">—</span>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <CardSparkline series={c.activitySeries} />

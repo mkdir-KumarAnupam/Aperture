@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { memo, useEffect, useState, useRef } from "react";
 
 const INFERENCE_SOURCE_LABELS: Record<string, string> = {
   llm_and_bio_inferred: "LLM + Bio Signals",
@@ -11,7 +11,7 @@ const INFERENCE_SOURCE_LABELS: Record<string, string> = {
 
 const COHORT_ACCENTS = ["#2F65D9", "#2F65D9", "#475569", "#64748b", "#94a3b8"];
 
-export function TrendDemographics({ topic }: { topic: any }) {
+export const TrendDemographics = memo(function TrendDemographics({ topic }: { topic: any }) {
   const [agesData, setAgesData] = useState<{ label: string; pct: number }[]>([]);
   const [genderData, setGenderData] = useState<{ label: string; pct: number; c: string }[]>([]);
   const [langsData, setLangsData] = useState<
@@ -451,4 +451,4 @@ export function TrendDemographics({ topic }: { topic: any }) {
       </div>
     </div>
   );
-}
+});

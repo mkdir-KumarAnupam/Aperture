@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useRef, useEffect, useMemo, useId, useCallback } from "react";
-import { EMO } from "@/lib/data";
+import { memo, useState, useRef, useEffect, useMemo, useId, useCallback } from "react";
+import { EMO } from "@/lib/core-data";
 import { Narrative } from "@/lib/types";
 
 interface TrendEmotionsProps {
@@ -29,7 +29,7 @@ function smoothLinePath(points: { x: number; y: number }[], minY: number, maxY: 
   return d;
 }
 
-export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotionsProps) {
+export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, compact = false }: TrendEmotionsProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const mixTabId = `${uid}-emo-mix-tab`;
   const timelineTabId = `${uid}-emo-timeline-tab`;
@@ -547,7 +547,10 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
                   className="w-6 h-6 rounded-full bg-[#F4F6FA] hover:bg-[#EDF2FC] border border-[#DCE2EC] hover:border-[#C8D8F5] text-[#475569] hover:text-[#2F65D9] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
                   {isPlayingTimeline ? (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#2F65D9] animate-pulse" />
+                    <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <rect x="6" y="5" width="4" height="14" rx="1" />
+                      <rect x="14" y="5" width="4" height="14" rx="1" />
+                    </svg>
                   ) : (
                     <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                       <polygon points="6 4 20 12 6 20 6 4" />
@@ -787,4 +790,4 @@ export function TrendEmotions({ topic, narrative, compact = false }: TrendEmotio
       )}
     </div>
   );
-}
+});

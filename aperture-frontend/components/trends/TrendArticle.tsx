@@ -1,50 +1,50 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { TrendChart } from "./TrendChart";
 import { TrendDemographics } from "./TrendDemographics";
 import { TrendEmotions } from "./TrendEmotions";
-import { TrendMap } from "./TrendMap";
-import { TrendNetwork } from "./TrendNetwork";
 import { NarrativeLandscape } from "./NarrativeLandscape";
 import { hash, rng, EMO, QUOTE, fmt, volOf, reachOf, regionFactor, getNarrativesForTopic } from "@/lib/data";
 import { useEffect, useRef, useState } from "react";
 import { PlatformIcon } from "./PlatformIcon";
 import { PrintDossierHeader, PrintDossierAppendix } from "./PrintDossierAppendix";
 import { StickyReportBanner } from "@/components/StickyReportBanner";
+import { CountUpNumber } from "@/components/CountUpNumber";
+import { CoordinationPanel } from "@/components/coordination/CoordinationPanel";
 
+const TrendMap = dynamic(
+  () => import("./TrendMap").then((m) => m.TrendMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-[500px] rounded-2xl border border-[#DCE2EC] bg-[#F8FAFD] skeleton-shimmer" />
+    ),
+  }
+);
 
-function useCountUp(target: number, durationMs = 520): number {
-  const [val, setVal] = useState(target);
-  const currentRef = useRef(target);
+const TrendNetwork = dynamic(
+  () => import("./TrendNetwork").then((m) => m.TrendNetwork),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-[460px] rounded-2xl border border-[#DCE2EC] bg-[#F8FAFD] skeleton-shimmer" />
+    ),
+  }
+);
 
-  useEffect(() => {
-    const reduced =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduced || !Number.isFinite(target)) {
-      currentRef.current = target;
-      setVal(target);
-      return;
-    }
-    const startVal = Number.isFinite(currentRef.current) ? currentRef.current : 0;
-    if (startVal === target) {
-      setVal(target);
-      return;
-    }
-    const startTime = performance.now();
-    let rafId = 0;
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - startTime) / durationMs);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const next = Math.round(startVal + (target - startVal) * eased);
-      currentRef.current = next;
-      setVal(next);
-      if (t < 1) rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [target, durationMs]);
-  return val;
+function TrendSlideKicker({ cat, name }: { cat: string; name: string }) {
+  return (
+    <div className="slide-kicker presentation-only items-center gap-2 text-xs font-semibold text-[#5B6472] mb-2 select-none">
+      <span className="text-[#2F65D9] font-bold uppercase tracking-[0.08em] text-[10.5px]">
+        {cat}
+      </span>
+      <span className="text-[#CBD5E1]">·</span>
+      <span className="text-gray-900 font-semibold tracking-tight text-xs line-clamp-1">
+        {name}
+      </span>
+    </div>
+  );
 }
 
 export function TrendArticle({
@@ -152,9 +152,6 @@ export function TrendArticle({
   const allTimeScaledVol = Math.round(Number(topic?.allTimeVol ?? topic?.vol ?? 0) * factor);
   const allTimeScaledReach = Math.round(Number(topic?.allTimeReach ?? topic?.reach ?? 0) * factor);
   const targetGrowth = Number(topic?.growth ?? 0);
-  const animatedVol = useCountUp(targetVol);
-  const animatedReach = useCountUp(targetReach);
-  const animatedGrowth = useCountUp(targetGrowth);
 
   return (
     <div
@@ -179,7 +176,7 @@ export function TrendArticle({
             {topic.name}
           </h1>
         </div>
-        <p className="text-[0.9375rem] sm:text-base text-[#475569] leading-[1.6] text-pretty max-w-3xl mb-7">
+        <p className="text-[0.9375rem] sm:text-base text-[#475569] leading-[1.6] text-pretty max-w-3xl mb-6">
           {topic.desc}
         </p>
 
@@ -197,7 +194,9 @@ export function TrendArticle({
             <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
               Mentions · {range}
             </p>
-            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">{fmt(animatedVol)}</p>
+            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">
+              <CountUpNumber value={targetVol} />
+            </p>
           </div>
           <div
             style={{ animationDelay: "90ms" }}
@@ -211,7 +210,9 @@ export function TrendArticle({
             <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
               Total Reach · {range}
             </p>
-            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">{fmt(animatedReach)}</p>
+            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">
+              <CountUpNumber value={targetReach} />
+            </p>
           </div>
           <div
             style={{ animationDelay: "140ms" }}
@@ -221,7 +222,10 @@ export function TrendArticle({
               Velocity · {range}
             </p>
             <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#2F65D9] tnum mt-1">
-              {animatedGrowth >= 0 ? `+${animatedGrowth}%` : `${animatedGrowth}%`}
+              <CountUpNumber
+                value={targetGrowth}
+                format={(n) => (n >= 0 ? `+${Math.round(n)}%` : `${Math.round(n)}%`)}
+              />
             </p>
           </div>
           <div
@@ -238,12 +242,9 @@ export function TrendArticle({
 
       {/* 00 — Presentation Cover */}
       <section className="present-cover slide-panel">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50/90 border border-blue-100 text-blue-700 text-xs font-semibold uppercase tracking-wider mb-5">
-          <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
-          <span>{topic.cat}</span>
-          <span className="text-blue-300">|</span>
-          <span>Executive Research Briefing</span>
-        </div>
+        <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#2F65D9] mb-4">
+          {topic.cat} · {range}
+        </p>
         <div className="mb-6">
           <h1 className="trends-title-slanted text-3xl sm:text-4xl lg:text-5xl font-bold text-white leading-tight tracking-tight">
             {topic.name}
@@ -273,12 +274,7 @@ export function TrendArticle({
 
       {/* 01 — chart */}
       <section id="sec-1" className="reveal in slide-panel scroll-mt-24">
-        <div className="slide-kicker presentation-only items-center gap-2 text-xs uppercase tracking-wider mb-2 select-none">
-          <span className="px-2 py-0.5 rounded-md bg-blue-50/90 border border-blue-100/80 font-bold text-blue-700 text-[10px] tracking-widest">{topic.cat}</span>
-          <span className="text-gray-900 font-bold tracking-tight text-xs">{topic.name}</span>
-          <span className="text-gray-300">|</span>
-          <span className="text-gray-500 font-medium tracking-normal text-[11px] normal-case">Executive Research Briefing</span>
-        </div>
+        <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-baseline justify-between gap-4 mb-2.5">
           <div className="flex items-center gap-2.5">
             <span className="marker">§1</span>
@@ -289,22 +285,17 @@ export function TrendArticle({
           </label>
         </div>
         <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-5">Mention volume through the selected window, indexed against the peak. Enable Forecast to inspect the six-step outlook.</p>
-        
+
         <TrendChart topic={topic} range={range} region={region} forecast={forecast} />
-        
+
       </section>
 
       {/* 02 — narrative landscape & emotional signals */}
       <section id="sec-2" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-24">
-        <div className="slide-kicker presentation-only items-center gap-2 text-xs uppercase tracking-wider mb-2 select-none">
-          <span className="px-2 py-0.5 rounded-md bg-blue-50/90 border border-blue-100/80 font-bold text-blue-700 text-[10px] tracking-widest">{topic.cat}</span>
-          <span className="text-gray-900 font-bold tracking-tight text-xs">{topic.name}</span>
-          <span className="text-gray-300">|</span>
-          <span className="text-gray-500 font-medium tracking-normal text-[11px] normal-case">Executive Research Briefing</span>
-        </div>
+        <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-center gap-2.5 mb-2">
           <span className="marker">§2</span>
-          <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">Narrative landscape</h2>
+          <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">Key narratives</h2>
         </div>
         <NarrativeLandscape
           narratives={topic.narratives || getNarrativesForTopic(topic.id)}
@@ -398,17 +389,12 @@ export function TrendArticle({
 
       {/* 03 — demographics */}
       <section id="sec-3" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel present-demo-panel scroll-mt-24">
-        <div className="slide-kicker presentation-only items-center gap-2 text-xs uppercase tracking-wider mb-2 select-none">
-          <span className="px-2 py-0.5 rounded-md bg-blue-50/90 border border-blue-100/80 font-bold text-blue-700 text-[10px] tracking-widest">{topic.cat}</span>
-          <span className="text-gray-900 font-bold tracking-tight text-xs">{topic.name}</span>
-          <span className="text-gray-300">|</span>
-          <span className="text-gray-500 font-medium tracking-normal text-[11px] normal-case">Executive Research Briefing</span>
-        </div>
+        <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-center justify-center lg:justify-start gap-2.5 mb-2 flex-wrap">
           <span className="marker">§3</span>
           <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">Who&apos;s talking</h2>
-          <span className="text-[0.6875rem] font-semibold text-[#5B6472] bg-[#F4F6FA] border border-[#DCE2EC] px-2.5 py-0.5 rounded-full">
-            Inferred audience signals
+          <span className="text-[11px] font-medium text-[#64748B]">
+            · Estimated audience profile
           </span>
         </div>
         <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-6">
@@ -419,12 +405,7 @@ export function TrendArticle({
 
       {/* 04 — map */}
       <section id="sec-4" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel present-map-panel scroll-mt-24">
-        <div className="slide-kicker presentation-only items-center gap-2 text-xs uppercase tracking-wider mb-2 select-none">
-          <span className="px-2 py-0.5 rounded-md bg-blue-50/90 border border-blue-100/80 font-bold text-blue-700 text-[10px] tracking-widest">{topic.cat}</span>
-          <span className="text-gray-900 font-bold tracking-tight text-xs">{topic.name}</span>
-          <span className="text-gray-300">|</span>
-          <span className="text-gray-500 font-medium tracking-normal text-[11px] normal-case">Executive Research Briefing</span>
-        </div>
+        <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2 map-header">
           <div className="flex items-center gap-2.5">
             <span className="marker">§4</span>
@@ -442,23 +423,18 @@ export function TrendArticle({
 
       {/* 05 — network */}
       <section id="sec-5" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-24">
-        <div className="slide-kicker presentation-only items-center gap-2 text-xs uppercase tracking-wider mb-2 select-none">
-          <span className="px-2 py-0.5 rounded-md bg-blue-50/90 border border-blue-100/80 font-bold text-blue-700 text-[10px] tracking-widest">{topic.cat}</span>
-          <span className="text-gray-900 font-bold tracking-tight text-xs">{topic.name}</span>
-          <span className="text-gray-300">|</span>
-          <span className="text-gray-500 font-medium tracking-normal text-[11px] normal-case">Executive Research Briefing</span>
-        </div>
+        <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <TrendNetwork topic={topic} range={range} sectionPrefix={<span className="marker">§5</span>} />
+        {topic?.coordination && (
+          <div id="sec-authenticity" className="scroll-mt-24">
+            <CoordinationPanel coordination={topic.coordination} contextLabel="trend" />
+          </div>
+        )}
       </section>
 
       {/* 06 — feed */}
       <section id="sec-6" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-24">
-        <div className="slide-kicker presentation-only items-center gap-2 text-xs uppercase tracking-wider mb-2 select-none">
-          <span className="px-2 py-0.5 rounded-md bg-blue-50/90 border border-blue-100/80 font-bold text-blue-700 text-[10px] tracking-widest">{topic.cat}</span>
-          <span className="text-gray-900 font-bold tracking-tight text-xs">{topic.name}</span>
-          <span className="text-gray-300">|</span>
-          <span className="text-gray-500 font-medium tracking-normal text-[11px] normal-case">Executive Research Briefing</span>
-        </div>
+        <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-center gap-2.5 mb-2">
           <span className="marker">§6</span>
           <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">What they&apos;re saying</h2>

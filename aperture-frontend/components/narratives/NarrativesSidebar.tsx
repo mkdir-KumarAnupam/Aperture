@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { fmt } from "@/lib/data";
+import { fmt } from "@/lib/core-data";
 import type {
   NarrativeClusterDetail,
   NarrativeClusterSummary,

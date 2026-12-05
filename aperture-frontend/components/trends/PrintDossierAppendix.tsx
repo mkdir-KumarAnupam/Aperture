@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { fmt } from "@/lib/data";
+import { fmt } from "@/lib/core-data";
 import { buildTrendDossierData } from "@/lib/trend-export";
 
 export function PrintDossierHeader({
@@ -23,7 +23,7 @@ export function PrintDossierHeader({
   return (
     <div className="hidden print:block mb-5 pb-3.5 border-b border-[#DCE2EC]">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[#475569]">
-        <span>Aperture Intelligence Dossier · {dossier.dossierRef}</span>
+        <span>Aperture Report · {dossier.dossierRef}</span>
         <span>
           {dossier.category} · {dossier.scopeLabel} · Window {dossier.range}
         </span>
@@ -53,10 +53,10 @@ export function PrintDossierAppendix({
     <div className="hidden print:block mt-10 pt-8 border-t-2 border-[#DCE2EC] space-y-7 text-[#0F172A]">
       <div className="print-avoid-break">
         <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#2F65D9] mb-1">
-          Complete Intelligence Appendix
+          Report Appendix
         </p>
         <h2 className="text-lg font-bold text-[#0F172A] tracking-tight">
-          Structured Data &amp; Evidence Ledger — {d.name}
+          Structured Data &amp; Evidence — {d.name}
         </h2>
         <p className="text-xs text-[#475569] mt-0.5">
           Full export of channel distribution, narrative descriptions, emotional evidence, regional state indices, KOL network metrics, and metadata captured for {d.scopeLabel} ({d.range}).

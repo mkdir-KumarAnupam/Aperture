@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect, useId, useRef } from "react";
 import Link from "next/link";
 import { createPortal } from "react-dom";
 import { Narrative, Platform, NarrativeSentiment } from "@/lib/types";
-import { fmt } from "@/lib/data";
+import { fmt } from "@/lib/core-data";
 import { PlatformIcon } from "./PlatformIcon";
 import { TrendEmotions } from "./TrendEmotions";
 
@@ -776,9 +776,8 @@ export function NarrativeLandscape({
                       {topicName}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-600 truncate">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse shrink-0" />
-                    <span className="truncate">Active Topic</span>
+                  <div className="text-[11px] font-medium text-[#5B6472] truncate">
+                    <span className="truncate">Active topic</span>
                   </div>
                 </div>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import type { NarrativeClusterSummary } from "@/lib/narratives-service";
-import { fmt } from "@/lib/data";
+import { fmt } from "@/lib/core-data";
 
 /**
  * Full-page skeleton loading layout matching the Narratives 2-column 3D paper layout,
@@ -109,14 +109,12 @@ export function NarrativeSkeleton({
           <div className="relative z-10 w-full timeline research-paper-sheet space-y-10">
             {/* Masthead Skeleton */}
             <header className="pb-8 border-b border-[#E3E8F1]">
-              <div className="flex items-center gap-2.5 mb-4">
-                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EDF2FC] border border-[#C8D8F5] text-[#2F65D9] text-[11px] font-bold uppercase tracking-[0.08em]">
-                  <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-                    <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
-                  </svg>
-                  <span>{queryLabel ? `Loading “${queryLabel}”` : "Loading narrative briefing"}</span>
-                </span>
+              <div className="flex items-center gap-2 mb-4 text-xs font-medium text-[#5B6472]">
+                <svg className="w-3.5 h-3.5 animate-spin text-[#2F65D9]" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                  <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                </svg>
+                <span>{queryLabel ? `Loading “${queryLabel}”` : "Loading story"}</span>
               </div>
 
               <div className="h-11 sm:h-12 w-72 sm:w-[460px] max-w-full rounded-xl skeleton-shimmer mb-4" />
