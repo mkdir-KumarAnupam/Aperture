@@ -518,8 +518,15 @@ export function HomeClient({
                           </p>
                         </div>
                         {item.growthAvailable !== false && typeof item.growth === "number" && (
-                          <span className="text-[12px] font-semibold text-[#2F65D9] tnum shrink-0">
-                            {formatGrowthLabel(item.growth)}
+                          <span
+                            title={`Post activity change: ${formatGrowthLabel(item.growth)} vs earlier`}
+                            className={`text-[11.5px] font-semibold tnum shrink-0 px-2 py-0.5 rounded-md ${
+                              item.growth >= 0
+                                ? "bg-[#ECFDF5] text-[#15803D]"
+                                : "bg-[#FEF2F2] text-[#B91C1C]"
+                            }`}
+                          >
+                            {item.growth >= 0 ? `↑ ${formatGrowthLabel(item.growth)} pace` : `↓ ${formatGrowthLabel(item.growth)}`}
                           </span>
                         )}
                       </button>
@@ -611,13 +618,14 @@ export function HomeClient({
                           <span className="truncate">{chip.label}</span>
                           {hasGrowth && (
                             <span
-                              className={`shrink-0 text-[12px] font-semibold tnum px-1.5 py-0.5 rounded-md ${
+                              title={`Post activity change: ${chip.growth >= 0 ? `+${Math.round(chip.growth)}%` : `${Math.round(chip.growth)}%`} vs earlier today`}
+                              className={`shrink-0 text-[11.5px] font-semibold tnum px-1.5 py-0.5 rounded-md ${
                                 chip.growth >= 0
                                   ? "text-[#18794E] bg-[#ECFDF5]"
                                   : "text-[#C0362C] bg-[#FEF2F2]"
                               }`}
                             >
-                              {formatGrowthLabel(chip.growth)}
+                              {chip.growth >= 0 ? `↑ ${formatGrowthLabel(chip.growth)}` : `↓ ${formatGrowthLabel(chip.growth)}`}
                             </span>
                           )}
                         </Link>

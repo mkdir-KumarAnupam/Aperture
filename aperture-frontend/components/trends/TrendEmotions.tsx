@@ -257,9 +257,12 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
             </div>
           )}
 
-          <div className="flex items-center gap-2 bg-[#F4F6FA] border border-[#DCE2EC] rounded-full px-3 py-1 shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]">
+          <div
+            title="Overall mood from 1 (mostly critical) to 5 (mostly positive)"
+            className="flex items-center gap-2 bg-[#F4F6FA] border border-[#DCE2EC] rounded-full px-3 py-1 shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]"
+          >
             <span className="text-[0.75rem] font-bold text-[#0F172A] tnum">
-              {sc}<span className="text-[#5B6472] font-semibold text-[0.6875rem] ml-1 uppercase tracking-[0.06em]">/5 Polarity</span>
+              {sc}<span className="text-[#5B6472] font-semibold text-[0.6875rem] ml-1 uppercase tracking-[0.06em]">/5 Mood</span>
             </span>
           </div>
         </div>

@@ -220,7 +220,7 @@ export function TrendArticle({
             className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6]"
           >
             <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
-              Velocity · {range}
+              Trend Pace · {range}
             </p>
             <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#2F65D9] tnum mt-1">
               <CountUpNumber
@@ -265,7 +265,7 @@ export function TrendArticle({
             <p className="text-3xl lg:text-4xl font-extrabold text-gray-900 tnum">{fmt(reachOf(topic, selectedState, region))}</p>
           </div>
           <div className="border-l border-gray-100 pl-6 lg:pl-8">
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Growth Velocity · {range}</p>
+            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Trend Pace · {range}</p>
             <p className="text-3xl lg:text-4xl font-extrabold text-blue-600 tnum">
               {formatGrowthLabel(topic.growth)}
             </p>
@@ -285,7 +285,7 @@ export function TrendArticle({
             <input type="checkbox" checked={forecast} onChange={(e) => setForecast(e.target.checked)} className="accent-[#2F65D9] w-3.5 h-3.5 cursor-pointer" /> Forecast
           </label>
         </div>
-        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-5">Mention volume through the selected window, indexed in points (0–100 pts) against the peak. Enable Forecast to inspect the six-step outlook.</p>
+        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-5">How actively people posted over time (100 pts = peak volume). Turn on Forecast to preview the next 6 steps.</p>
 
         <TrendChart topic={topic} range={range} region={region} forecast={forecast} />
 
@@ -384,7 +384,7 @@ export function TrendArticle({
           </span>
         </div>
         <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-6">
-          Languages are detected directly from collected posts; age, gender, and affinity cohorts are estimated from post context and author bios.
+          Detected directly from the languages people post in, with age, gender, and interest groups inferred from public bios.
         </p>
         <TrendDemographics topic={topic} />
       </section>
@@ -403,7 +403,7 @@ export function TrendArticle({
             </button>
           )}
         </div>
-        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-4 map-desc">Relevance score by state for this window. The origin region where the trend primarily started is highlighted in vibrant yellow.</p>
+        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-4 map-desc">Where across India people are talking most. Bright yellow shows where the conversation kicked off.</p>
         <TrendMap topic={topic} region={region} selectedState={selectedState} setSelectedState={setSelectedState} />
       </section>
 

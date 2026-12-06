@@ -1425,7 +1425,7 @@ export function TrendNetwork({
             <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">How it spread</h2>
           </div>
           <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mt-1.5">
-            Maps key interaction links, highlights Key Opinion Leaders, and traces how conversation and sentiment move across user segments.
+            Shows who is replying to or quoting whom, top voices driving reach, and how mood shifts across groups.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -1437,7 +1437,7 @@ export function TrendNetwork({
                 lens === "segments" ? "bg-[#FFFFFF] shadow-xs font-bold text-gray-900" : "hover:bg-[#FFFFFF]/60"
               }`}
             >
-              Segments
+              User Roles
             </button>
             <button
               type="button"
@@ -1446,7 +1446,7 @@ export function TrendNetwork({
                 lens === "sentiment" ? "bg-[#FFFFFF] shadow-xs font-bold text-gray-900" : "hover:bg-[#FFFFFF]/60"
               }`}
             >
-              Sentiment
+              Mood
             </button>
           </div>
 
@@ -1467,7 +1467,7 @@ export function TrendNetwork({
       {/* Quiet Single-Line Topology Summary */}
       <div className="flex items-center gap-3 text-xs text-gray-500 mb-3.5 h-5 overflow-hidden whitespace-nowrap">
         <span className="inline-flex items-center gap-1.5 shrink-0">
-          Top KOL <strong className="font-semibold text-gray-900 tnum">{topKolNode ? `@${topKolNode.label} (${fmtCount(topKolNode.followers)})` : "Pending"}</strong>
+          Top voice <strong className="font-semibold text-gray-900 tnum">{topKolNode ? `@${topKolNode.label} (${fmtCount(topKolNode.followers)})` : "Pending"}</strong>
         </span>
         {originSegment && peakSegment && (
           <>
@@ -1490,10 +1490,10 @@ export function TrendNetwork({
         {nodes.length === 0 ? (
           <div className="px-6 py-12 text-center bg-[#FAFBFD]">
             <p className="text-[13px] font-bold text-[#0F172A]">
-              No explicit interaction links observed yet
+              No reply or quote map yet
             </p>
             <p className="text-[12px] text-[#5B6472] mt-1 max-w-md mx-auto leading-relaxed">
-              This trend currently lacks connected reply, quote, mention, or shared-thread links across authors—Aperture leaves this state blank instead of synthesizing mock accounts.
+              Not enough direct replies, quotes, or mentions between accounts yet to draw a connection map.
             </p>
           </div>
         ) : (
@@ -1553,10 +1553,10 @@ export function TrendNetwork({
                   </span>
                 </div>
                 <div className="shrink-0 whitespace-nowrap flex items-center gap-2.5 text-[11px] text-gray-500 font-medium tnum">
-                  <span><strong className="text-gray-900">{fmtCount(activeNode.followers)}</strong> fol.</span>
-                  <span>KOL <strong className="text-[#2F65D9]">{activeNode.influenceScore}</strong></span>
-                  <span className="hidden sm:inline">PR <strong className="text-gray-900">{activeNode.pagerank.toFixed(1)}%</strong></span>
-                  <span className="hidden md:inline">Links <strong className="text-gray-900">{activeNode.inDegree}→{activeNode.outDegree}</strong></span>
+                  <span><strong className="text-gray-900">{fmtCount(activeNode.followers)}</strong> followers</span>
+                  <span>Influence <strong className="text-[#2F65D9]">{activeNode.influenceScore}</strong></span>
+                  <span className="hidden sm:inline">Reach <strong className="text-gray-900">{activeNode.pagerank.toFixed(1)}%</strong></span>
+                  <span className="hidden md:inline"><strong className="text-gray-900">{activeNode.inDegree}</strong> replies in · <strong className="text-gray-900">{activeNode.outDegree}</strong> out</span>
                 </div>
               </div>
               <p className="text-[11.5px] text-gray-500 truncate h-4 leading-4 mt-1">
@@ -1609,28 +1609,28 @@ export function TrendNetwork({
             {lens === "segments" ? (
               <div className="flex items-center gap-3.5 shrink-0">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#2F65D9] inline-block" /> Key Opinion Leader
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#2F65D9] inline-block" /> Key Voice
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-white border-2 border-[#16a34a] inline-block" /> Bridge
+                  <span className="w-2.5 h-2.5 rounded-xs bg-white border-2 border-[#16a34a] inline-block" /> Connector
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#fef3c7] border-2 border-[#d97706] inline-block" /> Seed
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#fef3c7] border-2 border-[#d97706] inline-block" /> Early Poster
                 </span>
               </div>
             ) : (
               <div className="flex items-center gap-3.5 shrink-0">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#16a34a] inline-block" /> Positive
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#16a34a] inline-block" /> Positive
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#f59e0b] inline-block" /> Mixed
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#f59e0b] inline-block" /> Mixed
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-white border-2 border-[#94a3b8] inline-block" /> Neutral
+                  <span className="w-2.5 h-2.5 rounded-xs bg-white border-2 border-[#94a3b8] inline-block" /> Neutral
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#dc2626] inline-block" /> Critical
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#dc2626] inline-block" /> Critical
                 </span>
               </div>
             )}

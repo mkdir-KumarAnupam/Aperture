@@ -650,7 +650,7 @@ export function DeskWorkspace({
                               {item.name}
                             </p>
                             <p className="text-[12px] text-[#5B6472] truncate">
-                              {item.cat} · n = {fmt(item.sampleSize ?? item.vol)}
+                              {item.cat} · {fmt(item.sampleSize ?? item.vol)} posts
                             </p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0 text-[12px] tnum">
@@ -901,7 +901,7 @@ export function DeskWorkspace({
                 </p>
                 {topic && (
                   <span className="text-[11.5px] text-[#838C9B] tnum">
-                    n = {fmt(sampleSizeCount)} posts · {timeWindowText}
+                    {fmt(sampleSizeCount)} posts · {timeWindowText}
                   </span>
                 )}
               </div>
@@ -962,10 +962,10 @@ export function DeskWorkspace({
                   {loadingInitial && !topic ? "—" : fmt(topic?.vol || 0)}
                 </p>
                 <p
-                  title={topic ? `n = ${fmt(sampleSizeCount)} posts · ${timeWindowText}` : ""}
+                  title={topic ? `${fmt(sampleSizeCount)} posts sampled · ${timeWindowText}` : ""}
                   className="mt-1.5 text-[11.5px] text-[#838C9B] tnum truncate"
                 >
-                  {topic ? `n = ${fmt(sampleSizeCount)} · ${timeWindowText}` : "—"}
+                  {topic ? `${fmt(sampleSizeCount)} posts · ${timeWindowText}` : "—"}
                 </p>
               </div>
 
@@ -1002,22 +1002,19 @@ export function DeskWorkspace({
                   {loadingInitial && !topic
                     ? "—"
                     : !showGrowthMetric
-                      ? "Insufficient data"
+                      ? "Too early to tell"
                       : formatGrowthLabel(topic!.growth)}
                 </p>
                 <p
-                  title={topic ? `${topic.snapshotCount ?? 1} snapshots · ${timeWindowText}` : ""}
+                  title={topic ? `${topic.snapshotCount ?? 1} check-ins · ${timeWindowText}` : ""}
                   className="mt-1.5 text-[11.5px] text-[#838C9B] tnum truncate"
                 >
-                  {topic ? `${topic.snapshotCount ?? 1} snaps · ${timeWindowText}` : "—"}
+                  {topic ? `${topic.snapshotCount ?? 1} updates · ${timeWindowText}` : "—"}
                 </p>
               </div>
 
               <div className="desk-tile-3d rounded-xl border border-[#E3E8F1] bg-gradient-to-b from-white to-[#FAFBFD] px-5 py-4">
-                <div className="flex items-center justify-between gap-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280]">Emotion</p>
-                  <span className="text-[11px] text-[#838C9B]">Inferred</span>
-                </div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280]">Main Mood</p>
                 <p
                   className={`mt-2 tnum tracking-tight ${
                     leadingEmotion === "Not enough data"
@@ -1039,7 +1036,7 @@ export function DeskWorkspace({
                     ))}
                   </div>
                 ) : (
-                  <p className="mt-1.5 text-[11.5px] text-[#838C9B]">n = {sampleSizeCount} sampled</p>
+                  <p className="mt-1.5 text-[11.5px] text-[#838C9B]">{sampleSizeCount} posts sampled</p>
                 )}
               </div>
             </div>
@@ -1047,7 +1044,7 @@ export function DeskWorkspace({
             {/* Quiet Methodology Note */}
             <div className="px-7 sm:px-8 py-3.5 border-t border-[#EEF0F4] bg-[#FAFBFD]">
               <p className="text-[11.5px] text-[#6B7280] leading-relaxed">
-                <span className="font-semibold text-[#4B5563]">Methodology &amp; limits:</span> Sampled from public X, Reddit, Telegram, and YouTube posts matching tracked topics — these platforms do not represent all of India. Summaries, emotions, and audience demographics are inferred by AI.
+                Based on public X, Reddit, Telegram, and YouTube posts matching each topic. Mood and audience insights are estimated from post context.
               </p>
             </div>
           </section>
@@ -1156,17 +1153,26 @@ export function DeskWorkspace({
                         </div>
 
                         <span
-                          className={`text-[12px] font-semibold tnum shrink-0 ${
+                          title={
+                            hasItemGrowth
+                              ? `Post activity change vs earlier: ${formatGrowthLabel(item.growth)}`
+                              : "Too early to calculate pace"
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold tnum shrink-0 ${
                             !hasItemGrowth
                               ? "text-[#9CA3AF] font-normal"
                               : item.growth >= 0
-                                ? "text-[#18794E]"
-                                : "text-[#C0362C]"
+                                ? "bg-[#ECFDF5] text-[#15803D]"
+                                : "bg-[#FEF2F2] text-[#B91C1C]"
                           }`}
                         >
                           {!hasItemGrowth
                             ? "—"
-                            : formatGrowthLabel(item.growth)}
+                            : item.growth >= 100
+                              ? `↑ ${formatGrowthLabel(item.growth)} surge`
+                              : item.growth >= 0
+                                ? `↑ ${formatGrowthLabel(item.growth)} pace`
+                                : `↓ ${formatGrowthLabel(item.growth)} slower`}
                         </span>
                       </div>
 

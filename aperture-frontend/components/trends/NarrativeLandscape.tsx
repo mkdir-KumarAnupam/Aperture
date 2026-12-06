@@ -7,6 +7,7 @@ import { Narrative, Platform, NarrativeSentiment } from "@/lib/types";
 import { fmt } from "@/lib/core-data";
 import { PlatformIcon } from "./PlatformIcon";
 import { TrendEmotions } from "./TrendEmotions";
+import { SlantedSignalBadge } from "@/components/ui/SlantedSignalBadge";
 
 interface NarrativeLandscapeProps {
   narratives?: Narrative[];
@@ -132,30 +133,14 @@ function SentimentBadge({ sentiment }: { sentiment?: NarrativeSentiment }) {
 
   switch (sentiment) {
     case "Positive":
-      return (
-        <span className="inline-flex items-center px-3 py-0.5 rounded-full text-xs font-semibold bg-[#E6F7ED] text-[#027A48]">
-          Positive
-        </span>
-      );
+      return <SlantedSignalBadge label="Positive" variant="positive" size="xs" />;
     case "Negative":
-      return (
-        <span className="inline-flex items-center px-3 py-0.5 rounded-full text-xs font-semibold bg-[#FEE4E2] text-[#D92D20]">
-          Negative
-        </span>
-      );
+      return <SlantedSignalBadge label="Negative" variant="negative" size="xs" />;
     case "Uncertain":
-      return (
-        <span className="inline-flex items-center px-3 py-0.5 rounded-full text-xs font-semibold bg-[#F2F4F7] text-[#344054]">
-          Uncertain
-        </span>
-      );
+      return <SlantedSignalBadge label="Mixed" variant="mixed" size="xs" />;
     case "Neutral":
     default:
-      return (
-        <span className="inline-flex items-center px-3 py-0.5 rounded-full text-xs font-semibold bg-[#F2F4F7] text-[#475569]">
-          Neutral
-        </span>
-      );
+      return <SlantedSignalBadge label="Neutral" variant="neutral" size="xs" />;
   }
 }
 
@@ -474,7 +459,7 @@ export function NarrativeLandscape({
                               : "bg-gray-50/70 text-gray-600 border-gray-200/70 hover:bg-gray-100 hover:text-gray-900 font-medium"
                           }`}
                         >
-                          {s === "all" ? "All Sentiment" : s}
+                          {s === "all" ? "All Moods" : s === "Uncertain" ? "Mixed" : s}
                         </button>
                       ))}
                     </div>
@@ -606,7 +591,7 @@ export function NarrativeLandscape({
                     }}
                     style={{ animationDelay: `${index * 55}ms` }}
                     className="ui-rise group narrative-row grid grid-cols-[24px_minmax(0,1.2fr)_auto_minmax(0,1.4fr)_auto_16px] sm:grid-cols-[28px_minmax(130px,200px)_70px_1fr_76px_16px] md:grid-cols-[28px_minmax(140px,210px)_72px_1fr_78px_16px] lg:grid-cols-[28px_minmax(150px,220px)_75px_1fr_80px_16px] items-center gap-2 sm:gap-3 md:gap-4 lg:gap-5 py-2.5 px-2.5 sm:px-3.5 hover:bg-[#F4F5F7]/85 cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset w-full"
-                    aria-label={`Narrative rank ${rankNumber}: ${narrative.title}. ${formattedPosts}. Sentiment: ${narrative.sentiment || "unspecified"}. Click to view details.`}
+                    aria-label={`Narrative rank ${rankNumber}: ${narrative.title}. ${formattedPosts}. Mood: ${narrative.sentiment === "Uncertain" ? "Mixed" : narrative.sentiment || "unspecified"}. Click to view details.`}
                   >
                     {/* 1. Rank Number */}
                     <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-[#EEF4FF] text-[#2F65D9] font-bold text-xs flex items-center justify-center shrink-0 border border-blue-100/60 shadow-2xs">

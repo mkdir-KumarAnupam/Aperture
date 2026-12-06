@@ -313,7 +313,7 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
               </h3>
               {profilesAnalyzed > 0 && (
                 <span className="text-[11px] font-medium text-gray-500 tnum">
-                  Sample: {profilesAnalyzed} {profilesAnalyzed === 1 ? "profile" : "profiles"}
+                  Based on {profilesAnalyzed} {profilesAnalyzed === 1 ? "profile" : "profiles"}
                 </span>
               )}
             </div>
@@ -366,12 +366,12 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-gray-500 py-4">Awaiting gender distribution signals.</p>
+              <p className="text-xs text-gray-500 py-4">Not enough profile clues yet.</p>
             )}
           </div>
 
           <p className="text-[11px] text-gray-500 mt-5 leading-relaxed">
-            Age, gender &amp; cohorts estimated via <span className="text-gray-700 font-medium">{sourceLabel}</span>. Languages detected from live posts.
+            Age, gender, and interests estimated from public bios. Languages come directly from live posts.
           </p>
         </div>
 
@@ -379,16 +379,16 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
         <div className="flex flex-col justify-between h-full md:border-l md:border-[#E6EAF2] md:pl-8 pt-6 md:pt-0 border-t md:border-t-0 border-[#E6EAF2]">
           <div className="flex items-center justify-between gap-2 mb-3.5">
             <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] whitespace-nowrap">
-              Key Cohorts
+              Main Interests
             </h3>
             <span className="text-[11px] font-medium text-gray-500">
-              {activeCohort ? `Selected 0${(selectedCohortIdx ?? 0) + 1}` : "Click bookmark"}
+              {activeCohort ? `Group 0${(selectedCohortIdx ?? 0) + 1}` : "Click tab"}
             </span>
           </div>
 
           {cohorts.length === 0 ? (
             <div className="my-auto py-6 text-center text-xs text-gray-500">
-              No cohorts inferred yet.
+              No interest groups found yet.
             </div>
           ) : (
             <div className="flex flex-col items-end justify-center gap-2 my-auto -mr-6 sm:-mr-7">
@@ -403,7 +403,7 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                     key={i}
                     aria-pressed={isSelected}
                     onClick={() => setSelectedCohortIdx(isSelected ? null : i)}
-                    title={`${c.c} — click to inspect affinity rank`}
+                    title={`${c.c} — click for details`}
                     style={{
                       width: widthPct,
                       borderRightColor: isSelected ? "#2F65D9" : accent,
@@ -416,11 +416,6 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0 transition-transform duration-200 group-hover:scale-125"
-                        style={{ backgroundColor: isSelected ? "#2F65D9" : accent }}
-                        aria-hidden="true"
-                      />
                       <span
                         className={`text-[12px] font-semibold truncate ${
                           isSelected ? "text-[#2F65D9]" : "text-gray-800 group-hover:text-gray-950"
@@ -444,7 +439,7 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
 
           {activeCohort && (
             <p className="mt-3 text-[11px] text-gray-600 bg-[#F4F5F7] border border-gray-200/80 rounded-lg px-3 py-1.5 leading-snug">
-              Rank #0{(selectedCohortIdx ?? 0) + 1} cluster (<span className="font-semibold text-gray-900">{activeCohort.c}</span>) inferred via {sourceLabel}.
+              Top group #0{(selectedCohortIdx ?? 0) + 1}: <span className="font-semibold text-gray-900">{activeCohort.c}</span>
             </p>
           )}
         </div>

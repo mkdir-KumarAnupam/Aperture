@@ -804,7 +804,7 @@ export function NarrativesWorkspace({
                         : "bg-white text-gray-700 border-[#DCE2EC] hover:bg-[#F6F8FC]"
                     }`}
                   >
-                    Multi-Trend Only
+                    Across 2+ Trends
                   </button>
 
                   <FilterDropdown
@@ -837,11 +837,11 @@ export function NarrativesWorkspace({
                     value={sortBy}
                     onChange={setSortBy}
                     options={[
-                      { value: "cross-trend", label: "Most Connected" },
+                      { value: "cross-trend", label: "Widest Spread" },
                       { value: "most-active", label: "Most Posts" },
-                      { value: "most-narratives", label: "Most Angles" },
+                      { value: "most-narratives", label: "Most Viewpoints" },
                       { value: "most-recent", label: "Most Recent" },
-                      { value: "most-coordinated", label: "Most Coordinated" },
+                      { value: "most-coordinated", label: "Most Pushed" },
                     ]}
                   />
 
