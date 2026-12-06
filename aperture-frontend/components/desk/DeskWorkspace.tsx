@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { NavBar } from "@/components/NavBar";
-import { fmt, seamlessWavePath } from "@/lib/core-data";
+import { fmt, formatGrowthLabel, seamlessWavePath } from "@/lib/core-data";
 import { TOPICS } from "@/lib/data";
 import { fetchLiveTrends, seedLiveTrendsCache } from "@/lib/api";
 import type { LiveTrendSummary } from "@/lib/trends-service";
@@ -664,7 +664,7 @@ export function DeskWorkspace({
                             >
                               {item.growthAvailable === false
                                 ? "Not enough data"
-                                : `${item.growth >= 0 ? "+" : ""}${item.growth}%`}
+                                : formatGrowthLabel(item.growth)}
                             </span>
                           </div>
                         </button>
@@ -1002,7 +1002,7 @@ export function DeskWorkspace({
                     ? "—"
                     : !showGrowthMetric
                       ? "Insufficient data"
-                      : `${topic!.growth >= 0 ? "+" : ""}${topic!.growth}%`}
+                      : formatGrowthLabel(topic!.growth)}
                 </p>
                 <p
                   title={topic ? `${topic.snapshotCount ?? 1} snapshots · ${timeWindowText}` : ""}
@@ -1164,7 +1164,7 @@ export function DeskWorkspace({
                         >
                           {!hasItemGrowth
                             ? "—"
-                            : `${item.growth >= 0 ? "+" : ""}${item.growth}%`}
+                            : formatGrowthLabel(item.growth)}
                         </span>
                       </div>
 

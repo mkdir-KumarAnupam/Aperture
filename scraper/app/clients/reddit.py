@@ -38,7 +38,10 @@ from app.processing.text import (
     extract_hashtags,
     extract_mentions,
     extract_urls,
+    filter_recent_events,
     fingerprint_text,
+    get_scrape_max_age_days,
+    recent_cutoff_dt,
 )
 
 
@@ -2285,6 +2288,8 @@ async def _fetch_pullpush_submissions(
         if or_query and or_query != clean_kw:
             candidate_queries.append(or_query)
 
+    after_unix = int(recent_cutoff_dt().timestamp())
+    max_age_seconds = get_scrape_max_age_days() * 86400
     for q_idx, pp_query in enumerate(candidate_queries):
         if len(results) >= limit or time.monotonic() >= deadline:
             break
@@ -2294,7 +2299,7 @@ async def _fetch_pullpush_submissions(
         url = (
             f"{PULLPUSH_BASE_URL}"
             f"?q={quote(pp_query, safe='|')}"
-            f"&size={fetch_size}&sort=desc"
+            f"&after={after_unix}&size={fetch_size}&sort=desc"
         )
         try:
             payload = await _pullpush_get(client, url)
@@ -2315,7 +2320,7 @@ async def _fetch_pullpush_submissions(
             if not isinstance(item, dict):
                 continue
             created_utc = float(item.get("created_utc") or 0)
-            if created_utc > 0 and (time.time() - created_utc) > 90 * 86400:
+            if created_utc > 0 and (time.time() - created_utc) > max_age_seconds:
                 continue
             if not _post_matches_query(item, clean_kw, allow_partial=True):
                 continue
@@ -2375,6 +2380,8 @@ async def _fetch_arctic_shift_search(
     last_rate_limit_exc: RedditRateLimitError | None = None
     deadline = time.monotonic() + 26.0
 
+    after_unix = int(recent_cutoff_dt().timestamp())
+
     # Stage 1: Recent-100 posts across up to 10 relevant Indian subreddits (single-flight cached 300s)
     async def _run_stage1_feeds() -> tuple[list[dict], int, RedditRateLimitError | None]:
         feed_sem = asyncio.Semaphore(2)
@@ -2386,7 +2393,7 @@ async def _fetch_arctic_shift_search(
                 return [], 0
             feed_url = (
                 f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
-                f"?subreddit={quote(sub, safe='')}&limit=100&sort=desc"
+                f"?subreddit={quote(sub, safe='')}&limit=100&sort=desc&after={after_unix}"
             )
             async with feed_sem:
                 if time.monotonic() >= deadline or feed_rl is not None:
@@ -2435,7 +2442,7 @@ async def _fetch_arctic_shift_search(
                 return [], 0
             curl = (
                 f"{ARCTIC_SHIFT_BASE_URL}/api/comments/search"
-                f"?subreddit={quote(sub, safe='')}&limit=100&sort=desc"
+                f"?subreddit={quote(sub, safe='')}&limit=100&sort=desc&after={after_unix}"
             )
             async with comment_sem:
                 if time.monotonic() >= deadline:
@@ -2516,7 +2523,7 @@ async def _fetch_arctic_shift_search(
             # Omit sort=desc when query= is passed; Arctic Shift returns 422 Timeout otherwise.
             url = (
                 f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search"
-                f"?subreddit={quote(sub, safe='')}&query={encoded_kw}&limit={per_sub}"
+                f"?subreddit={quote(sub, safe='')}&query={encoded_kw}&after={after_unix}&limit={per_sub}"
             )
             try:
                 payload = await _arctic_shift_get(client, url, retry_422=False)
@@ -2658,6 +2665,7 @@ async def _fetch_arctic_shift_search(
             if len(events) >= limit:
                 break
 
+    events = filter_recent_events(events)
     records_collected = len(events)
     return {
         "status": "success" if events else "success_empty",
@@ -2718,7 +2726,8 @@ async def fetch_reddit_search(
         f"{base_url}/search.json"
         f"?q={encoded_keyword}"
         f"&limit={limit}"
-        "&sort=relevance"
+        "&sort=new"
+        "&t=week"
         "&raw_json=1"
     )
 
@@ -2805,6 +2814,7 @@ async def fetch_reddit_search(
         if len(events) >= limit:
             break
 
+    events = filter_recent_events(events)
     raw_data = raw.get(
         "data"
     )

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import { TOPICS, volOf, fmt, rng, hash, seriesFor, RANGES } from "@/lib/data";
+import { TOPICS, volOf, fmt, formatGrowthLabel, rng, hash, seriesFor, RANGES } from "@/lib/data";
 import { CampaignLikelihoodStrip, CoordinationInlineBadge } from "@/components/coordination/CoordinationPanel";
 
 const REPORT_SECTIONS = [
@@ -239,11 +239,6 @@ export function TrendSidebar({
                     </span>
                     <span className="truncate">{sec.label}</span>
                   </span>
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full transition-[transform,opacity,background-color] duration-150 shrink-0 ${
-                      active ? "bg-[#2F65D9] scale-100 opacity-100" : "bg-transparent scale-50 opacity-0"
-                    }`}
-                  />
                 </button>
               );
             })}
@@ -387,8 +382,8 @@ export function TrendSidebar({
                   </div>
                   <div className="shrink-0 flex items-center gap-2">
                     <Sparkline t={t} range={range} active={isHover} />
-                    <span className={`text-[11px] font-bold w-9 text-right tnum ${t.growth >= 0 ? "text-[#2F65D9]" : "text-gray-600"}`}>
-                      {t.growth >= 0 ? `+${t.growth}%` : `${t.growth}%`}
+                    <span className={`text-[11px] font-bold w-10 text-right tnum ${t.growth >= 0 ? "text-[#2F65D9]" : "text-gray-600"}`}>
+                      {formatGrowthLabel(t.growth)}
                     </span>
                   </div>
                 </button>

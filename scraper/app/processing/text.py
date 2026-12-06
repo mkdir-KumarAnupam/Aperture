@@ -25,7 +25,7 @@ import html
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from langdetect import LangDetectException, detect_langs
@@ -547,6 +547,86 @@ def has_keyword(
             flags=re.IGNORECASE,
         )
     )
+
+
+# ============================================================================
+# RECENCY FILTERING
+# ============================================================================
+
+def get_scrape_max_age_days() -> int:
+    """Maximum age (in days) allowed for scraped live trend events."""
+    raw = os.getenv("SCRAPE_MAX_AGE_DAYS", "14").strip()
+    try:
+        return max(1, min(90, int(raw)))
+    except ValueError:
+        return 14
+
+
+DEFAULT_SCRAPE_MAX_AGE_DAYS = get_scrape_max_age_days()
+
+
+def recent_cutoff_dt(max_age_days: int | None = None) -> datetime:
+    """UTC datetime representing the oldest acceptable publication timestamp."""
+    days = get_scrape_max_age_days() if max_age_days is None else max(1, int(max_age_days))
+    return datetime.now(timezone.utc) - timedelta(days=days)
+
+
+def recent_cutoff_iso(max_age_days: int | None = None) -> str:
+    """UTC RFC3339 cutoff string for upstream search APIs (e.g. YouTube publishedAfter)."""
+    return recent_cutoff_dt(max_age_days).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_event_datetime(value: str | None) -> datetime | None:
+    """Parse an ISO-8601 timestamp into UTC-aware datetime, returning None if invalid."""
+    if not value or not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def is_recent_timestamp(
+    value: str | None,
+    max_age_days: int | None = None,
+    *,
+    allow_missing: bool = False,
+) -> bool:
+    """Return True if timestamp is within [now - max_age_days, now + 1 day]."""
+    dt = parse_event_datetime(value)
+    if dt is None:
+        return allow_missing
+    now = datetime.now(timezone.utc)
+    if dt > now + timedelta(days=1):
+        return False
+    return dt >= recent_cutoff_dt(max_age_days)
+
+
+def filter_recent_events(
+    events: list[dict] | None,
+    max_age_days: int | None = None,
+    *,
+    allow_missing: bool = False,
+) -> list[dict]:
+    """Filter normalized canonical events to exclude stale multi-month/multi-year posts."""
+    if not events:
+        return []
+    days = get_scrape_max_age_days() if max_age_days is None else max(1, int(max_age_days))
+    kept: list[dict] = []
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        time_block = ev.get("time") or ev.get("timestamps")
+        pub = time_block.get("publishedAt") if isinstance(time_block, dict) else ev.get("publishedAt")
+        if is_recent_timestamp(pub, days, allow_missing=allow_missing):
+            kept.append(ev)
+    return kept
 
 
 # ============================================================================

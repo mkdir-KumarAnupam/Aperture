@@ -43,6 +43,8 @@ from app.processing.text import (
     extract_mentions,
     extract_urls,
     fingerprint_text,
+    get_scrape_max_age_days,
+    is_recent_timestamp,
 )
 
 from app.processing.schema import (
@@ -248,17 +250,10 @@ def _parse_tme_channel_messages(page_html: str) -> list[dict]:
     return parser.messages
 
 
-def _is_recent_iso(published_at: str | None, max_age_days: int = 90) -> bool:
-    """Return True if timestamp is missing or within max_age_days."""
-    if not published_at:
-        return True
-    try:
-        pub_dt = dt_module.datetime.fromisoformat(published_at.replace("Z", "+00:00"))
-        if pub_dt.tzinfo is None:
-            pub_dt = pub_dt.replace(tzinfo=dt_module.timezone.utc)
-        return (dt_module.datetime.now(dt_module.timezone.utc) - pub_dt).total_seconds() <= max_age_days * 86400
-    except Exception:
-        return True
+def _is_recent_iso(published_at: str | None, max_age_days: int | None = None) -> bool:
+    """Return True only if timestamp parses within recent max_age_days."""
+    days = get_scrape_max_age_days() if max_age_days is None else max_age_days
+    return is_recent_timestamp(published_at, days, allow_missing=False)
 
 
 def _parse_telegram_proxy():

@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { SmoothRouteTransition } from "@/components/SmoothRouteTransition";
+import { AppCapabilitiesProvider } from "@/lib/app-capabilities";
+import { isLocalSettingsAllowed } from "@/lib/settings-service";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -7,7 +10,14 @@ export const metadata: Metadata = {
   description: "Real-time social listening and trend intelligence."
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  let settingsEnabled = false;
+  try {
+    settingsEnabled = isLocalSettingsAllowed(await headers());
+  } catch {
+    settingsEnabled = false;
+  }
+
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
@@ -20,7 +30,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         />
       </head>
       <body className="relative flex flex-col min-h-screen bg-[#F8F9FB] text-[#202124] overflow-x-clip">
-        <SmoothRouteTransition>{children}</SmoothRouteTransition>
+        <AppCapabilitiesProvider settingsEnabled={settingsEnabled}>
+          <SmoothRouteTransition>{children}</SmoothRouteTransition>
+        </AppCapabilitiesProvider>
       </body>
     </html>
   );

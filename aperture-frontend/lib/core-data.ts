@@ -204,3 +204,18 @@ export function seamlessWavePath(cyclePoints: number[]) {
   }
   return d;
 }
+
+/**
+ * Format growth velocity without extreme 1500%/2000% synthetic percentages.
+ * Converts 100%+ surges into readable multipliers (e.g. 2.5x, 4.2x) cleanly.
+ */
+export function formatGrowthLabel(growth: number): string {
+  const rounded = Math.round(Number(growth) || 0);
+  if (rounded >= 100) {
+    const mult = 1 + rounded / 100;
+    const formatted = mult >= 10 ? String(Math.round(mult)) : mult.toFixed(1).replace(/\.0$/, "");
+    return `${formatted}×`;
+  }
+  if (rounded > 0) return `+${rounded}%`;
+  return `${rounded}%`;
+}

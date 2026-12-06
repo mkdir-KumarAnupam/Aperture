@@ -113,6 +113,7 @@ export function formatCampaignTypeLabel(campaignType?: string | null): string {
 export function getAuthenticityTone(label: AuthenticityLabel) {
   if (label === "Coordinated Push") {
     return {
+      slantedVariant: "coordinated" as const,
       dotClass: "bg-[#DC2626]",
       textClass: "text-[#B91C1C]",
       badgeClass: "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]",
@@ -123,15 +124,17 @@ export function getAuthenticityTone(label: AuthenticityLabel) {
   }
   if (label === "Mixed") {
     return {
+      slantedVariant: "mixed" as const,
       dotClass: "bg-[#D97706]",
       textClass: "text-[#B45309]",
       badgeClass: "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]",
       barColor: "#D97706",
-      displayLabel: "Mixed Signals",
-      shortLabel: "Mixed Push",
+      displayLabel: "Mixed",
+      shortLabel: "Mixed",
     };
   }
   return {
+    slantedVariant: "organic" as const,
     dotClass: "bg-[#16A34A]",
     textClass: "text-[#15803D]",
     badgeClass: "bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]",

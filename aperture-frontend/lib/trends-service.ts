@@ -1089,15 +1089,17 @@ function computeGrowth(snapshots: any[], latestScore: number): number {
     const first = Number(snapshots[0].post_count || 0);
     const last = Number(snapshots[snapshots.length - 1].post_count || 0);
     if (first > 0 && last !== first) {
-      return Math.round(((last - first) / first) * 100);
+      const denom = Math.max(first, 5);
+      return Math.max(-95, Math.min(450, Math.round(((last - first) / denom) * 100)));
     }
     const maxC = Math.max(...snapshots.map((s) => Number(s.post_count || 0)));
     const minC = Math.min(...snapshots.map((s) => Number(s.post_count || 0)));
     if (minC > 0 && maxC > minC) {
-      return Math.round(((maxC - minC) / minC) * 100);
+      const denom = Math.max(minC, 5);
+      return Math.max(-95, Math.min(450, Math.round(((maxC - minC) / denom) * 100)));
     }
   }
-  return Math.max(0, Math.round(latestScore || 0));
+  return Math.max(0, Math.min(450, Math.round(latestScore || 0)));
 }
 
 function classifyLanguageLabel(code?: string | null): string {
@@ -3365,7 +3367,7 @@ function buildRealTimeSeries(
     return {
       at: bucketCount > 1 ? idx / (bucketCount - 1) : 0.5,
       t: shortSnippet,
-      v: `${cnt} posts (${totNorm[idx] ?? 0}/100)`,
+      v: `${totNorm[idx] ?? 0} pts (${cnt} posts)`,
     };
   });
 

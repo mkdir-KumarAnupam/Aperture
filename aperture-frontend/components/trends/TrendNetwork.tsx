@@ -1331,14 +1331,6 @@ export function TrendNetwork({
                     "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease, box-shadow 240ms ease, background-color 220ms ease",
                 }}
               >
-                {freshlyIgnited && (
-                  <span
-                    aria-hidden="true"
-                    className="net-pulse-ring absolute -inset-1.5 rounded-full border-2 pointer-events-none"
-                    style={{ borderColor: strokeCol }}
-                  />
-                )}
-
                 {showPhoto ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -1475,7 +1467,6 @@ export function TrendNetwork({
       {/* Quiet Single-Line Topology Summary */}
       <div className="flex items-center gap-3 text-xs text-gray-500 mb-3.5 h-5 overflow-hidden whitespace-nowrap">
         <span className="inline-flex items-center gap-1.5 shrink-0">
-          <span className="w-2 h-2 rounded-full bg-[#2F65D9]" />
           Top KOL <strong className="font-semibold text-gray-900 tnum">{topKolNode ? `@${topKolNode.label} (${fmtCount(topKolNode.followers)})` : "Pending"}</strong>
         </span>
         {originSegment && peakSegment && (

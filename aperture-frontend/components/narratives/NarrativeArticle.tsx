@@ -13,6 +13,7 @@ import { narrativeClusterToReportTopic } from "@/lib/narrative-report";
 import { StickyReportBanner } from "@/components/StickyReportBanner";
 import { CountUpNumber } from "@/components/CountUpNumber";
 import { CoordinationInlineBadge, CoordinationPanel } from "@/components/coordination/CoordinationPanel";
+import { SlantedSignalBadge, sentimentToSlantedVariant } from "@/components/ui/SlantedSignalBadge";
 import { NarrativeSignals } from "./NarrativeSignals";
 import type {
   NarrativeClusterDetail,
@@ -549,14 +550,11 @@ export function NarrativeArticle({
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
                     <span className="truncate">{tr.category || "Trending"}</span>
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#475569] shrink-0">
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: moodColorHex(tr.latestSentiment) }}
-                        aria-hidden="true"
-                      />
-                      {friendlyTone(tr.latestSentiment)}
-                    </span>
+                    <SlantedSignalBadge
+                      label={friendlyTone(tr.latestSentiment)}
+                      variant={sentimentToSlantedVariant(tr.latestSentiment)}
+                      size="xs"
+                    />
                   </div>
                 </Link>
               ))}
@@ -627,14 +625,11 @@ export function NarrativeArticle({
                     <h3 className="text-[0.9375rem] font-bold text-[#0F172A] leading-snug">{m.title}</h3>
                     <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#475569] shrink-0">
                       {m.dominantSentiment && (
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: moodColorHex(m.dominantSentiment) }}
-                            aria-hidden="true"
-                          />
-                          {friendlyTone(m.dominantSentiment)}
-                        </span>
+                        <SlantedSignalBadge
+                          label={friendlyTone(m.dominantSentiment)}
+                          variant={sentimentToSlantedVariant(m.dominantSentiment)}
+                          size="xs"
+                        />
                       )}
                       {m.dominantSentiment && m.dominantStance && (
                         <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
@@ -957,7 +952,7 @@ export function NarrativeArticle({
             )}
           </div>
 
-          <div className="normal-feed-box interactive-card trends-plate-3d rounded-2xl overflow-hidden">
+          <div className="normal-feed-box trends-plate-3d rounded-2xl overflow-hidden">
             <div key={`${platformFilter}-${feedSort}`} className="max-h-[420px] overflow-y-auto scroll p-2">
               {visibleVoices.length === 0 ? (
                 <div className="p-6 text-center text-sm text-gray-500">

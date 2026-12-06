@@ -399,6 +399,7 @@ function buildLLMFallbackPrompts(pool, state, { forceMultiAngle = false } = {}) 
     ? `You are a narrative intelligence engine decomposing social media discussions under a broader trend into 2 to 4 DISTINCT, single-angle sub-narratives.
 A trend is an overarching umbrella topic; underneath it, audiences hold separate focused conversations (for example: one celebrating excellence/legacy, one expressing grief/remorse, one criticizing corruption/politics/controversy).
 NEVER merge distinct angles into one broad umbrella narrative, and NEVER refuse with a single match.
+Do NOT invent vague filler or near-duplicate spam categories (such as "Bot spam", "Concentrated bot spam", "Hashtag spam", or "General chatter")—focus on concrete claims or, if a genuine scam/promo template dominates, group all such off-topic promos strictly under one title: "Automated Promotional & Tag Spam".
 Even if EXISTING NARRATIVES has an umbrella summary, propose 2 to 4 focused, single-angle narratives capturing each genuine line of discussion in the batch (max 22 words each, ending with a period), along with a concise 3-6 word title and matching postIds.
 
 Respond ONLY in strict JSON:
@@ -406,6 +407,7 @@ Respond ONLY in strict JSON:
     : `You are a narrative intelligence engine classifying a batch of social media posts against existing sub-narratives.
 - If existing narratives already cover the dominant line of discussion clearly, match the existing narrativeId.
 - Otherwise propose 1 to 3 distinct, single-angle sub-narratives (max 25 words each, ending with a period), each with a concise 3-6 word title and the postIds that belong to it.
+- Reuse exact canonical themes rather than spawning near-duplicate spam/noise titles (group unrelated promotional/bot spam under "Automated Promotional & Tag Spam").
 
 Respond in strict JSON format using ONE of:
 1) {"decision": "multi", "clusters": [{"narrativeId": "<optional existing id if matched>", "title": "<3-6 word title>", "newNarrative": "<complete 1-sentence angle ending with period>", "keywords": ["kw1", "kw2"], "sentiment": "positive|negative|neutral|mixed", "stance": "support|oppose|neutral|discussing", "eventIds": ["postId1", "postId2"]}]}

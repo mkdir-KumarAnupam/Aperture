@@ -11,7 +11,7 @@ Production rules:
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import random
 import time
 from types import SimpleNamespace
@@ -46,6 +46,8 @@ from app.config import (
     logger,
 )
 
+
+from app.processing.text import filter_recent_events, get_scrape_max_age_days
 
 SCHEMA_VERSION = "1.0.0"
 COLLECTOR_VERSION = "2.1.0"
@@ -1680,7 +1682,7 @@ async def fetch_x_trends() -> dict:
             })
 
         return {
-            "status": "success",
+            "status": "success" if events else "success_empty",
             "trends": formatted,
         }
 
@@ -1927,16 +1929,27 @@ async def _twitterapi_io_get(path: str, params: dict) -> dict:
     raise RuntimeError("TwitterAPI.io request failed")
 
 
+def _with_recent_since(keyword: str) -> str:
+    """Constrain X search queries to recent tweets unless caller set since:."""
+    clean = str(keyword or "").strip()
+    if not clean or re.search(r"\bsince:\d{4}-\d{2}-\d{2}\b", clean, re.IGNORECASE):
+        return clean
+    window_days = min(7, get_scrape_max_age_days())
+    since_date = (datetime.now(timezone.utc) - timedelta(days=window_days)).strftime("%Y-%m-%d")
+    return f"{clean} since:{since_date}"
+
+
 async def _fetch_twitterapi_io_tweets(keyword: str, limit: int) -> dict:
     raw_primary: list[dict] = []
     cursor: str | None = None
     pages_fetched = 0
     max_pages = max(1, (limit + 19) // 20)
     has_more = False
+    scoped_query = _with_recent_since(keyword)
 
     while len(raw_primary) < limit and pages_fetched < max_pages:
         params: dict[str, str] = {
-            "query": keyword,
+            "query": scoped_query,
             "queryType": "Latest",
         }
         if cursor:
@@ -1984,11 +1997,12 @@ async def _fetch_twitterapi_io_tweets(keyword: str, limit: int) -> dict:
             seen_event_ids.add(eid)
         events.append(ev)
 
+    events = filter_recent_events(events)
     primary_ids = {ev.get("eventId") for ev in formatted if ev.get("eventId")}
     relationship_count = sum(1 for ev in events if ev.get("eventId") not in primary_ids)
 
     return {
-        "status": "success",
+        "status": "success" if events else "success_empty",
         "events": events,
         "pagination": {
             "requestedLimit": limit,
@@ -2073,7 +2087,7 @@ async def fetch_x_tweets(
                     raise
 
         try:
-            tweets = await _search_with_retry(keyword)
+            tweets = await _search_with_retry(_with_recent_since(keyword))
         except (
             TwikitTooManyRequests,
             TwikitAccountLocked,
@@ -2085,7 +2099,7 @@ async def fetch_x_tweets(
         except Exception as search_exc:
             stripped_kw = keyword.strip()
             if " " in stripped_kw and not (stripped_kw.startswith('"') and stripped_kw.endswith('"')):
-                tweets = await _search_with_retry(f'"{stripped_kw}"')
+                tweets = await _search_with_retry(_with_recent_since(f'"{stripped_kw}"'))
             else:
                 raise search_exc
 
@@ -2221,7 +2235,9 @@ async def fetch_x_tweets(
 
             events.append(event)
 
-        # Count actual relationship events that survived deduplication.
+        events = filter_recent_events(events)
+
+        # Count actual relationship events that survived deduplication & recency filter.
         primary_ids = {
             event.get("eventId")
             for event in formatted
@@ -2242,7 +2258,7 @@ async def fetch_x_tweets(
         # ────────────────────────────────────────────────────────────────
 
         return {
-            "status": "success",
+            "status": "success" if events else "success_empty",
 
             "events": events,
 

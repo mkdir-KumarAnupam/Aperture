@@ -30,6 +30,7 @@ export function SmoothRouteTransition({
   useEffect(() => {
     router.prefetch("/");
     router.prefetch("/desk");
+    router.prefetch("/narratives");
     router.prefetch("/health");
   }, [router]);
 
@@ -45,7 +46,7 @@ export function SmoothRouteTransition({
       phaseTimerRef.current = window.setTimeout(() => {
         pendingDirRef.current = null;
         setPhase("idle");
-      }, 3500);
+      }, 900);
     });
 
     return () => {

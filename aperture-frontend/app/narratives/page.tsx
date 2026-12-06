@@ -25,10 +25,9 @@ export default async function NarrativesPage({
       limit: 12,
     });
     initialListData = listRes;
-    const targetId = requestedStoryId || listRes.clusters[0]?.id || null;
-    initialClusterId = targetId;
-    if (targetId) {
-      initialDetail = await getNarrativeClusterDetail(targetId, "all");
+    if (requestedStoryId) {
+      initialClusterId = requestedStoryId;
+      initialDetail = await getNarrativeClusterDetail(requestedStoryId, "all");
     }
   } catch {
     // Gracefully fall back to client fetch if DB is temporarily unreachable during SSR

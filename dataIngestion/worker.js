@@ -148,6 +148,48 @@ async function getNarrativeClusterer() {
 const liveClusterQueue = [];
 let activeClusterTasks = 0;
 const MAX_ACTIVE_CLUSTER_TASKS = 2;
+let narrativeConsolidationTimer = null;
+let narrativeConsolidationTimeout = null;
+const NARRATIVE_CONSOLIDATION_INTERVAL_MS = 15 * 60 * 1000;
+
+async function runPeriodicNarrativeConsolidation() {
+  if (shuttingDown || !pgPool) return;
+  if (String(process.env.DISABLE_LIVE_NARRATIVE_CLUSTERING || "").toLowerCase() === "true") return;
+
+  if (localSharedRedis) {
+    try {
+      const locked = await localSharedRedis.set("aperture:nar_consolidate_lock", String(process.pid), "EX", 720, "NX");
+      if (!locked) return;
+    } catch {
+      // Proceed cleanly if Redis lock check transiently fails
+    }
+  }
+
+  try {
+    const mod = await getNarrativeClusterer();
+    if (!mod) return;
+    let totalMerged = 0;
+    if (typeof mod.consolidateSimilarPools === "function") {
+      const mergeRes = await mod.consolidateSimilarPools({
+        pool: pgPool,
+        cacheRedis: localSharedRedis,
+        maxMerges: 40,
+      });
+      totalMerged = Number(mergeRes?.mergedCount || 0);
+      if (totalMerged > 0) {
+        log("Clusterer", `Periodic consolidation merged ${totalMerged} near-duplicate pool(s).`);
+      }
+    }
+    if (typeof mod.relabelPendingPools === "function") {
+      const relabelRes = await mod.relabelPendingPools({ pool: pgPool, limit: 15 });
+      if (Number(relabelRes?.updated || 0) > 0) {
+        log("Clusterer", `Periodic relabel updated ${relabelRes.updated} narrative pool(s).`);
+      }
+    }
+  } catch (err) {
+    console.warn(`[Clusterer] Periodic consolidation skipped: ${err?.message || err}`);
+  }
+}
 
 function scheduleClusterDrain() {
   while (activeClusterTasks < MAX_ACTIVE_CLUSTER_TASKS && liveClusterQueue.length > 0) {
@@ -4086,7 +4128,7 @@ async function generateCachedTrendDescription(trendLabel, events) {
     return null;
   }
 
-  const cacheKey = `trend:desc:${trendLabel}`;
+  const cacheKey = `trend:desc:v2:${trendLabel}`;
 
   try {
     const cached = await localSharedRedis.get(cacheKey);
@@ -4111,20 +4153,54 @@ async function generateCachedTrendDescription(trendLabel, events) {
    *
    *   event.text
    */
-  const contextEvents = (events || [])
+  const nowMs = Date.now();
+  const seenSnippets = new Set();
+  const rankedEvents = (events || [])
     .filter(
       (event) =>
         typeof event?.content?.text === "string" &&
         event.content.text.trim().length > 10,
     )
-    .slice(0, 10)
-    .map((event) => `- ${event.content.text.trim()}`)
-    .join("\n");
+    .map((event) => {
+      const pubRaw = event?.time?.publishedAt || event?.publishedAt || event?.observedAt;
+      const pubMs = pubRaw ? Date.parse(pubRaw) : NaN;
+      const ageHours = Number.isFinite(pubMs)
+        ? Math.max(0, (nowMs - pubMs) / 3600000)
+        : 9999;
+      const likes = Number(event?.engagement?.likes || 0);
+      const replies = Number(event?.engagement?.replies || 0);
+      const reposts = Number(event?.engagement?.reposts || 0);
+      const engagement = likes + replies * 2 + reposts * 2;
+      const recencyBoost = ageHours <= 24 ? 500 - ageHours * 10 : Math.max(0, 200 - ageHours);
+      const score = recencyBoost + Math.log10(1 + Math.max(0, engagement)) * 80;
+      return { event, ageHours, score };
+    })
+    .sort((a, b) => b.score - a.score);
 
+  const contextLines = [];
+  for (const { event, ageHours } of rankedEvents) {
+    const rawText = event.content.text.trim().replace(/\s+/g, " ");
+    const normKey = rawText.toLowerCase().slice(0, 80);
+    if (seenSnippets.has(normKey)) continue;
+    seenSnippets.add(normKey);
+    const plat = String(event?.platform || "post").toUpperCase();
+    const ageLabel = Number.isFinite(ageHours) && ageHours < 168
+      ? ageHours < 24
+        ? `${Math.max(1, Math.round(ageHours))}h ago`
+        : `${Math.round(ageHours / 24)}d ago`
+      : "recent";
+    const titlePrefix = typeof event?.content?.title === "string" && event.content.title.trim()
+      ? `${event.content.title.trim().slice(0, 90)} — `
+      : "";
+    contextLines.push(`- [${plat}, ${ageLabel}] ${titlePrefix}${rawText.slice(0, 240)}`);
+    if (contextLines.length >= 14) break;
+  }
+
+  const contextEvents = contextLines.join("\n");
   const trendContext = contextEvents.length > 0 ? contextEvents : null;
 
   try {
-    log("Trend", `Fetching description via Gemini rotation (Groq fallback) for trend: ${trendLabel}`);
+    log("Trend", `Fetching contextual description via Gemini rotation (Groq fallback) for trend: ${trendLabel}`);
 
     const description = await generateTrendDescription(
       trendLabel,
@@ -4132,18 +4208,17 @@ async function generateCachedTrendDescription(trendLabel, events) {
     );
 
     if (description) {
-      try {
-        /*
-         * Cache for 24 hours.
-         *
-         * This avoids repeatedly spending
-         * Groq requests for the same trend.
-         */
-        await localSharedRedis.setex(cacheKey, 60 * 60 * 24, description);
+      if (trendContext) {
+        try {
+          /*
+           * Cache for 4 hours so descriptions evolve cleanly as current events change.
+           */
+          await localSharedRedis.setex(cacheKey, 60 * 60 * 4, description);
 
-        log("Trend", `Description cached for 24h | trend=${trendLabel}`);
-      } catch (err) {
-        error("Trend", `Description cache write failed: ${err.message}`);
+          log("Trend", `Description cached for 4h | trend=${trendLabel}`);
+        } catch (err) {
+          error("Trend", `Description cache write failed: ${err.message}`);
+        }
       }
 
       return description;
@@ -5180,6 +5255,21 @@ async function startWorkers() {
       }
     }
 
+    if (narrativeConsolidationTimer) clearInterval(narrativeConsolidationTimer);
+    if (narrativeConsolidationTimeout) clearTimeout(narrativeConsolidationTimeout);
+    narrativeConsolidationTimeout = setTimeout(() => {
+      void runPeriodicNarrativeConsolidation();
+    }, 45_000);
+    if (typeof narrativeConsolidationTimeout.unref === "function") {
+      narrativeConsolidationTimeout.unref();
+    }
+    narrativeConsolidationTimer = setInterval(() => {
+      void runPeriodicNarrativeConsolidation();
+    }, NARRATIVE_CONSOLIDATION_INTERVAL_MS);
+    if (typeof narrativeConsolidationTimer.unref === "function") {
+      narrativeConsolidationTimer.unref();
+    }
+
     console.log("\n========================================");
 
     console.log("BullMQ workers are online.");
@@ -5248,6 +5338,14 @@ async function shutdown(signal) {
   if (workerHeartbeatTimer) {
     clearInterval(workerHeartbeatTimer);
     workerHeartbeatTimer = null;
+  }
+  if (narrativeConsolidationTimeout) {
+    clearTimeout(narrativeConsolidationTimeout);
+    narrativeConsolidationTimeout = null;
+  }
+  if (narrativeConsolidationTimer) {
+    clearInterval(narrativeConsolidationTimer);
+    narrativeConsolidationTimer = null;
   }
 
   console.log(`\nReceived ${signal}. ` + `Shutting down BullMQ workers...`);

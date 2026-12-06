@@ -221,11 +221,6 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
           )}
 
           <div className="flex items-center gap-2 bg-[#F4F6FA] border border-[#DCE2EC] rounded-full px-3 py-1 shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]">
-            <span
-              className="w-2 h-2 rounded-full shrink-0"
-              style={{ backgroundColor: sc >= 3.8 ? "#10b981" : sc >= 2.6 ? "#2F65D9" : "#ef4444" }}
-              aria-hidden="true"
-            />
             <span className="text-[0.75rem] font-bold text-[#0F172A] tnum">
               {sc}<span className="text-[#5B6472] font-semibold text-[0.6875rem] ml-1 uppercase tracking-[0.06em]">/5 Polarity</span>
             </span>

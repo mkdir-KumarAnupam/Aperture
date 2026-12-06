@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { InteractiveDotGrid } from "@/components/InteractiveDotGrid";
 import { fetchLiveTrends, seedLiveTrendsCache } from "@/lib/api";
-import { fmt, seamlessWavePath } from "@/lib/core-data";
+import { fmt, formatGrowthLabel, seamlessWavePath } from "@/lib/core-data";
 import { consumeSkipDropOnce, isModifiedClick, navigateSmooth } from "@/lib/route-transition";
 import type { LiveTrendSummary } from "@/lib/trends-service";
 
@@ -512,7 +512,7 @@ export function HomeClient({
                         </div>
                         {item.growthAvailable !== false && typeof item.growth === "number" && (
                           <span className="text-[12px] font-semibold text-[#2F65D9] tnum shrink-0">
-                            {item.growth >= 0 ? `+${item.growth}%` : `${item.growth}%`}
+                            {formatGrowthLabel(item.growth)}
                           </span>
                         )}
                       </button>
@@ -610,7 +610,7 @@ export function HomeClient({
                                   : "text-[#C0362C] bg-[#FEF2F2]"
                               }`}
                             >
-                              {chip.growth >= 0 ? `+${chip.growth}%` : `${chip.growth}%`}
+                              {formatGrowthLabel(chip.growth)}
                             </span>
                           )}
                         </Link>
@@ -672,17 +672,11 @@ export function HomeClient({
         </div>
       </main>
 
-      {/* Kinetic Multi-Layer Slow Wave + Rising Sparks (lifted slightly) */}
+      {/* Kinetic Multi-Layer Slow Wave */}
       <div
         aria-hidden="true"
         className="pointer-events-none select-none fixed inset-x-0 bottom-0 h-[31vh] z-0 overflow-hidden"
       >
-        {/* Rising micro-sparks along the bottom wave */}
-        <div className="home-spark absolute bottom-3 left-[14%] w-1.5 h-1.5 rounded-full bg-[#2F65D9]/35" style={{ animationDelay: "0s" }} />
-        <div className="home-spark absolute bottom-5 left-[28%] w-1 h-1 rounded-full bg-[#FF9933]/45" style={{ animationDelay: "2.2s", animationDuration: "9.5s" }} />
-        <div className="home-spark absolute bottom-2 left-[47%] w-1.5 h-1.5 rounded-full bg-[#2F65D9]/30" style={{ animationDelay: "4.1s", animationDuration: "10.5s" }} />
-        <div className="home-spark absolute bottom-6 left-[64%] w-1 h-1 rounded-full bg-[#138808]/40" style={{ animationDelay: "1.4s", animationDuration: "8.2s" }} />
-        <div className="home-spark absolute bottom-3 left-[82%] w-1.5 h-1.5 rounded-full bg-[#2F65D9]/35" style={{ animationDelay: "3.5s", animationDuration: "9.8s" }} />
 
         <div className="wave-flow-secondary w-[200%] h-full opacity-80">
           <svg

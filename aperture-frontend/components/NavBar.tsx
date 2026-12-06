@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { isModifiedClick, navigateSmooth } from "@/lib/route-transition";
+import { useSettingsEnabled } from "@/lib/app-capabilities";
 
 export function NavBar({
   activeTab = "Overview",
@@ -21,6 +22,7 @@ export function NavBar({
 }) {
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
+  const settingsEnabled = useSettingsEnabled();
   const isResearch = variant === "research";
   const isPaper = surface === "paper";
 
@@ -116,21 +118,23 @@ export function NavBar({
             >
               Health
             </Link>
-            <Link
-              href="/settings"
-              onClick={(e) => {
-                if (isModifiedClick(e)) return;
-                e.preventDefault();
-                navigateSmooth(router, "/settings", "forward");
-              }}
-              className={`px-3 py-1 rounded-[9px] transition-all duration-200 ${
-                activeTab === "Settings"
-                  ? "bg-white text-gray-900 font-semibold shadow-[inset_0_1px_0_#fff,0_2px_0_#E2E7F0,0_4px_10px_-4px_rgba(15,23,42,0.12)]"
-                  : "text-gray-600 hover:text-gray-900 font-medium"
-              }`}
-            >
-              Settings
-            </Link>
+            {settingsEnabled && (
+              <Link
+                href="/settings"
+                onClick={(e) => {
+                  if (isModifiedClick(e)) return;
+                  e.preventDefault();
+                  navigateSmooth(router, "/settings", "forward");
+                }}
+                className={`px-3 py-1 rounded-[9px] transition-all duration-200 ${
+                  activeTab === "Settings"
+                    ? "bg-white text-gray-900 font-semibold shadow-[inset_0_1px_0_#fff,0_2px_0_#E2E7F0,0_4px_10px_-4px_rgba(15,23,42,0.12)]"
+                    : "text-gray-600 hover:text-gray-900 font-medium"
+                }`}
+              >
+                Settings
+              </Link>
+            )}
           </div>
         ) : (
           <div className="hidden md:flex items-center text-sm">
@@ -186,21 +190,23 @@ export function NavBar({
             >
               Health
             </Link>
-            <Link
-              href="/settings"
-              onClick={(e) => {
-                if (isModifiedClick(e)) return;
-                e.preventDefault();
-                navigateSmooth(router, "/settings", "forward");
-              }}
-              className={`px-3 py-1.5 ${
-                activeTab === "Settings"
-                  ? "border-blue-600 border-b-2 font-medium text-blue-600"
-                  : "rounded-md text-gray-500 hover:text-gray-900 transition-colors duration-300"
-              }`}
-            >
-              Settings
-            </Link>
+            {settingsEnabled && (
+              <Link
+                href="/settings"
+                onClick={(e) => {
+                  if (isModifiedClick(e)) return;
+                  e.preventDefault();
+                  navigateSmooth(router, "/settings", "forward");
+                }}
+                className={`px-3 py-1.5 ${
+                  activeTab === "Settings"
+                    ? "border-blue-600 border-b-2 font-medium text-blue-600"
+                    : "rounded-md text-gray-500 hover:text-gray-900 transition-colors duration-300"
+                }`}
+              >
+                Settings
+              </Link>
+            )}
           </div>
         )}
       </div>
@@ -209,7 +215,6 @@ export function NavBar({
         {rightSlot || (
           <>
             <span className="hidden sm:inline-flex items-center gap-1.5 bg-[#F4F5F7] border border-gray-200/80 px-3 py-1 rounded-xl text-gray-700 text-xs font-medium">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#1a73e8]" aria-hidden="true" />
               India · National
             </span>
             <Link

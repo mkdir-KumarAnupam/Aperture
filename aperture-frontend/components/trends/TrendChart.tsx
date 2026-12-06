@@ -93,8 +93,8 @@ export const TrendChart = memo(function TrendChart({
     const fc = 6;
     const total = forecast ? n + fc : n;
 
-    // Generous vertical space so diamond markers (y=245) and date axis labels (y=282) sit cleanly clear of zero line (y=230)
-    const L = 40;
+    // Generous left & vertical space for "100 pts" axis labels, diamond markers (y=245), and date labels (y=282)
+    const L = 52;
     const T = 16;
     const W = 1000 - L - 16;
     const H = 214;
@@ -281,7 +281,7 @@ export const TrendChart = memo(function TrendChart({
         fill: "#64748b",
         "font-weight": "500",
       });
-      tx.textContent = String(g);
+      tx.textContent = g === 0 ? "0" : `${g} pts`;
       svg.appendChild(tx);
     });
 
@@ -562,10 +562,10 @@ export const TrendChart = memo(function TrendChart({
             focusedIdx >= 0 && focusedIdx !== pIdx && hasRaw
               ? `<span class="text-gray-500 font-medium">${rawText}</span>`
               : hasRaw
-                ? `<span class="text-gray-500 font-medium">${rawText} · </span>${idxStr}/100`
-                : `${idxStr}/100`;
+                ? `<span class="text-gray-500 font-medium">${rawText} · </span>${idxStr} pts`
+                : `${idxStr} pts`;
           const rowHighlight = focusedIdx === pIdx ? "font-semibold text-gray-900" : "text-gray-600";
-          tooltipRows += `<div class="flex justify-between items-center gap-4 mt-1.5 text-[11px]"><span class="flex items-center gap-1.5 ${rowHighlight}"><span class="w-1.5 h-1.5 rounded-full" style="background:${p.c}"></span> ${p.id}</span><span class="font-bold text-gray-900 tnum">${valueHtml}</span></div>`;
+          tooltipRows += `<div class="flex justify-between items-center gap-4 mt-1.5 text-[11px]"><span class="flex items-center gap-1.5 ${rowHighlight}"><span class="w-2 h-1.5 rounded-xs" style="background:${p.c}"></span> ${p.id}</span><span class="font-bold text-gray-900 tnum">${valueHtml}</span></div>`;
         });
       }
 
@@ -766,7 +766,7 @@ export const TrendChart = memo(function TrendChart({
               Projected Peak:
             </span>
             <span className="text-gray-900 font-bold text-[12px] tnum">
-              {forecastPeakIndex} / 100 INDEX
+              {forecastPeakIndex} PTS
             </span>
           </div>
           <div className="bg-[#F4F6FA] border border-[#DCE2EC] px-3 py-1.5 rounded-xl flex items-center gap-2.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]">
@@ -841,7 +841,6 @@ export const TrendChart = memo(function TrendChart({
                 className="inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-700 bg-[#F4F6FA] hover:bg-[#E4E9F2] border border-[#DCE2EC] px-2 py-0.5 rounded-md cursor-pointer active:scale-[0.97] transition-[background-color,transform] duration-150 tnum"
                 title="Clear pinned interval (Esc)"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-[#2F65D9]" />
                 <span>Pinned: {pinnedBucket.label}</span>
                 <span className="font-bold text-gray-500">×</span>
               </button>
@@ -857,7 +856,7 @@ export const TrendChart = memo(function TrendChart({
                     ? `No ${focusedMeta.label} posts in window`
                     : focusedRawPeak !== null
                       ? `Scaled to ${focusedMeta.label} peak (${focusedRawPeak} post${focusedRawPeak === 1 ? "" : "s"} max)`
-                      : `Scaled to ${focusedMeta.label} 0–100`}
+                      : `Scaled to ${focusedMeta.label} 0–100 pts`}
                 </span>
                 <span className="font-bold">×</span>
               </button>

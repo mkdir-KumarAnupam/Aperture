@@ -8,6 +8,7 @@ import {
   type CoordinationIntelligence,
   type CoordinationSummary,
 } from "@/lib/coordination-types";
+import { SlantedSignalBadge } from "@/components/ui/SlantedSignalBadge";
 
 function formatClusterClassLabel(classification: string): string {
   if (classification === "giveaway_contest") return "Giveaway / Contest";
@@ -53,13 +54,12 @@ export function CoordinationInlineBadge({
 
   return (
     <span
-      className="inline-flex items-center gap-1.5 text-[0.71875rem] font-medium text-[#475569] tnum"
+      className="inline-flex items-center gap-2 text-[0.71875rem] font-medium text-[#475569] tnum"
       title={`Paid / Bot Likelihood: ${coordination.score}% (${formatCampaignTypeLabel(coordination.campaignType)})`}
     >
-      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tone.dotClass}`} aria-hidden="true" />
-      <span className={`font-semibold ${tone.textClass}`}>{labelText}</span>
-      <span className="text-[#64748B]">
-        {compact ? `${roundedScore}%` : `${roundedScore}%`}
+      <SlantedSignalBadge label={labelText} variant={tone.slantedVariant} size="xs" />
+      <span className="font-semibold text-[#334155]">
+        {roundedScore}%
       </span>
       {showType && coordination.label !== "Organic" && (
         <span className="text-[#64748B] hidden sm:inline">
@@ -144,11 +144,8 @@ export function CampaignLikelihoodStrip({
         </span>
       </div>
 
-      <div className="flex items-baseline justify-between gap-2">
-        <span className={`inline-flex items-center gap-1.5 text-[0.875rem] font-bold tracking-[-0.01em] ${tone.textClass}`}>
-          <span className={`w-2 h-2 rounded-full shrink-0 ${tone.dotClass}`} aria-hidden="true" />
-          {likelihoodWord}
-        </span>
+      <div className="flex items-center justify-between gap-2">
+        <SlantedSignalBadge label={likelihoodWord} variant={tone.slantedVariant} size="xs" />
         <span className="text-[1.375rem] leading-none font-extrabold tracking-[-0.025em] text-[#0F172A] tnum">
           {roundedScore}%
         </span>
@@ -250,11 +247,8 @@ export function CoordinationPanel({
         </div>
 
         <div className="shrink-0 sm:text-right">
-          <div className="flex sm:justify-end items-baseline gap-2.5">
-            <span className={`inline-flex items-center gap-1.5 text-[0.8125rem] font-bold ${tone.textClass}`}>
-              <span className={`w-2 h-2 rounded-full ${tone.dotClass}`} aria-hidden="true" />
-              {tone.displayLabel}
-            </span>
+          <div className="flex sm:justify-end items-center gap-2.5">
+            <SlantedSignalBadge label={tone.displayLabel} variant={tone.slantedVariant} size="sm" />
             <span className="text-[1.5rem] leading-none font-extrabold tracking-[-0.025em] text-[#0F172A] tnum">
               {roundedScore}%
             </span>
@@ -316,7 +310,7 @@ export function CoordinationPanel({
                   href={`/trends?topic=${encodeURIComponent(ft.trendLabel)}`}
                   className="inline-flex items-center gap-2 rounded-xl border border-[#DCE3EF] bg-white hover:border-[#2F65D9] px-3 py-1.5 text-[0.8125rem] font-semibold text-[#0F172A] shadow-2xs transition-colors tnum"
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full ${ftTone.dotClass}`} aria-hidden="true" />
+                  <SlantedSignalBadge label={ftTone.shortLabel} variant={ftTone.slantedVariant} size="xs" />
                   <span>{ft.trendLabel}</span>
                   <span className="text-[#64748B] font-medium">{Math.round(ft.coordinationScore)}%</span>
                 </Link>

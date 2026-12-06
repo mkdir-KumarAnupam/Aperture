@@ -5,13 +5,14 @@ import { TrendChart } from "./TrendChart";
 import { TrendDemographics } from "./TrendDemographics";
 import { TrendEmotions } from "./TrendEmotions";
 import { NarrativeLandscape } from "./NarrativeLandscape";
-import { hash, rng, EMO, QUOTE, fmt, volOf, reachOf, regionFactor, getNarrativesForTopic } from "@/lib/data";
+import { hash, rng, EMO, QUOTE, fmt, formatGrowthLabel, volOf, reachOf, regionFactor, getNarrativesForTopic } from "@/lib/data";
 import { useEffect, useRef, useState } from "react";
 import { PlatformIcon } from "./PlatformIcon";
 import { PrintDossierHeader, PrintDossierAppendix } from "./PrintDossierAppendix";
 import { StickyReportBanner } from "@/components/StickyReportBanner";
 import { CountUpNumber } from "@/components/CountUpNumber";
 import { CoordinationPanel } from "@/components/coordination/CoordinationPanel";
+import { SlantedSignalBadge, sentimentToSlantedVariant } from "@/components/ui/SlantedSignalBadge";
 
 const TrendMap = dynamic(
   () => import("./TrendMap").then((m) => m.TrendMap),
@@ -224,7 +225,7 @@ export function TrendArticle({
             <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#2F65D9] tnum mt-1">
               <CountUpNumber
                 value={targetGrowth}
-                format={(n) => (n >= 0 ? `+${Math.round(n)}%` : `${Math.round(n)}%`)}
+                format={(n) => formatGrowthLabel(n)}
               />
             </p>
           </div>
@@ -266,7 +267,7 @@ export function TrendArticle({
           <div className="border-l border-gray-100 pl-6 lg:pl-8">
             <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Growth Velocity · {range}</p>
             <p className="text-3xl lg:text-4xl font-extrabold text-blue-600 tnum">
-              {topic.growth >= 0 ? `+${topic.growth}%` : `${topic.growth}%`}
+              {formatGrowthLabel(topic.growth)}
             </p>
           </div>
         </div>
@@ -284,7 +285,7 @@ export function TrendArticle({
             <input type="checkbox" checked={forecast} onChange={(e) => setForecast(e.target.checked)} className="accent-[#2F65D9] w-3.5 h-3.5 cursor-pointer" /> Forecast
           </label>
         </div>
-        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-5">Mention volume through the selected window, indexed against the peak. Enable Forecast to inspect the six-step outlook.</p>
+        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-5">Mention volume through the selected window, indexed in points (0–100 pts) against the peak. Enable Forecast to inspect the six-step outlook.</p>
 
         <TrendChart topic={topic} range={range} region={region} forecast={forecast} />
 
@@ -363,15 +364,11 @@ export function TrendArticle({
                           <span className="px-1.5 py-0.5 rounded text-[0.625rem] font-semibold bg-[#EEF2F7] text-[#475569] uppercase">
                             {art.lang || "en"}
                           </span>
-                          <span
+                          <SlantedSignalBadge
+                            label={art.sentimentLabel === "positive" ? "Positive" : art.sentimentLabel === "negative" ? "Critical" : "Neutral"}
+                            variant={sentimentToSlantedVariant(art.sentimentLabel)}
+                            size="xs"
                             title={`Headline tone: ${art.sentimentLabel || "neutral"}`}
-                            className={`w-2 h-2 rounded-full ${
-                              art.sentimentLabel === "positive"
-                                ? "bg-[#16A34A]"
-                                : art.sentimentLabel === "negative"
-                                  ? "bg-[#DC2626]"
-                                  : "bg-[#94A3B8]"
-                            }`}
                           />
                         </div>
                       </div>
@@ -533,7 +530,7 @@ export function TrendArticle({
                 )
               : filtered;
           return (
-            <div className="normal-feed-box interactive-card trends-plate-3d rounded-2xl overflow-hidden">
+            <div className="normal-feed-box trends-plate-3d rounded-2xl overflow-hidden">
               <div key={`${platformFilter}-${feedSort}`} className="max-h-[400px] overflow-y-auto scroll p-2">
                 {visibleFeed.length === 0 ? (
                   <div className="p-6 text-center text-sm text-gray-500">

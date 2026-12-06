@@ -9,6 +9,8 @@ import {
   computeCentroidFromSum,
   mergeKeywordLists,
   computeKeywordOverlap,
+  normalizeNarrativeStemTokens,
+  computeStemSimilarity,
 } from '../src/narrativeClusterer.js';
 
 test('buildNarrativeEmbeddingText formats title, description, and keywords cleanly', () => {
@@ -69,4 +71,11 @@ test('computeKeywordOverlap scores shared fraction symmetrically', () => {
   assert.equal(computeKeywordOverlap(['Fog', 'Delhi'], ['fog', 'Amritsar']), 0.5);
   assert.equal(computeKeywordOverlap([], ['fog']), 0);
   assert.equal(computeKeywordOverlap(['A', 'B'], ['b', 'a']), 1);
+});
+
+test('computeStemSimilarity groups near-identical filler/qualifier variants cleanly', () => {
+  assert.deepEqual(normalizeNarrativeStemTokens('Concentrated bot spam'), ['bot', 'spam']);
+  assert.ok(computeStemSimilarity('Bot spam', 'Concentrated bot spam') >= 0.99);
+  assert.ok(computeStemSimilarity('Hashtag Spam and Trends', 'Hashtag Spam and Tagging') >= 0.65);
+  assert.ok(computeStemSimilarity('Delimitation Bill Debates', 'UEFA Champions League Final') < 0.2);
 });

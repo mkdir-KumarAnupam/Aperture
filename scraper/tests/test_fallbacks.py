@@ -42,6 +42,10 @@ def test_post_matches_query_partial_and_unicode():
 
 
 def test_fetch_pullpush_submissions_parses_and_dedupes(monkeypatch):
+    import time
+    recent_ts = time.time() - 3600
+    old_ts = time.time() - (3 * 365 * 86400)
+
     async def fake_pullpush_get(client, url):
         return {
             "data": [
@@ -51,11 +55,19 @@ def test_fetch_pullpush_submissions_parses_and_dedupes(monkeypatch):
                     "selftext": "Testing telephoto zoom in India",
                     "subreddit": "IndiaTech",
                     "author": "tech_tester",
-                    "created_utc": 1791832644.0,
+                    "created_utc": recent_ts,
                     "score": 42,
                     "num_comments": 5,
                     "permalink": "/r/IndiaTech/comments/abc123/test/",
                     "url": "https://www.reddit.com/r/IndiaTech/comments/abc123/test/",
+                },
+                {
+                    "id": "stale2023",
+                    "title": "vivo X500 Series old rumor from 2023",
+                    "selftext": "Ancient post on Dec 5 2023",
+                    "subreddit": "IndiaTech",
+                    "author": "old_user",
+                    "created_utc": old_ts,
                 },
                 {
                     "id": "noise999",
@@ -63,13 +75,12 @@ def test_fetch_pullpush_submissions_parses_and_dedupes(monkeypatch):
                     "selftext": "Nothing here",
                     "subreddit": "funny",
                     "author": "someone",
-                    "created_utc": 1791832600.0,
+                    "created_utc": recent_ts - 44,
                 },
             ]
         }
 
     monkeypatch.setattr("app.clients.reddit._pullpush_get", fake_pullpush_get)
-    import time
 
     seen = set()
     rows, pages = asyncio.run(
@@ -87,6 +98,9 @@ def test_fetch_pullpush_submissions_parses_and_dedupes(monkeypatch):
 
 
 def test_arctic_shift_expands_thread_comments_and_skips_automod(monkeypatch):
+    import time
+    recent_ts = time.time() - 3600
+
     async def fake_arctic_shift_get(client, url, retry_422=True):
         if "/api/posts/search" in url and "subreddit=india&limit=100" in url:
             return {
@@ -98,7 +112,7 @@ def test_arctic_shift_expands_thread_comments_and_skips_automod(monkeypatch):
                         "subreddit": "india",
                         "author": "local_user",
                         "author_fullname": "t2_user1",
-                        "created_utc": 1791832644.0,
+                        "created_utc": recent_ts,
                         "score": 120,
                         "num_comments": 10,
                         "permalink": "/r/india/comments/p100/punjab_flood_relief_update/",
@@ -117,7 +131,7 @@ def test_arctic_shift_expands_thread_comments_and_skips_automod(monkeypatch):
                         "parent_id": "t3_p100",
                         "score": 999,
                         "subreddit": "india",
-                        "created_utc": 1791832650.0,
+                        "created_utc": recent_ts + 6,
                     },
                     {
                         "id": "c_human",
@@ -128,7 +142,7 @@ def test_arctic_shift_expands_thread_comments_and_skips_automod(monkeypatch):
                         "parent_id": "t3_p100",
                         "score": 45,
                         "subreddit": "india",
-                        "created_utc": 1791832660.0,
+                        "created_utc": recent_ts + 16,
                     },
                 ]
             }
@@ -301,3 +315,32 @@ def test_extract_concise_topics_and_discover_trends_blending(monkeypatch):
     cf_res = asyncio.run(discover_trends(mode="cookie_free", limit=5))
     assert cf_res["mode"] == "cookie_free"
     assert len(cf_res["trends"]) == 5
+
+
+def test_scrape_recency_filters_drop_historical_posts():
+    from datetime import datetime, timedelta, timezone
+    from app.clients.telegram import _is_recent_iso
+    from app.clients.x import _with_recent_since
+    from app.clients.youtube import _parse_youtube_timestamp
+    from app.processing.text import filter_recent_events, is_recent_timestamp
+
+    now = datetime.now(timezone.utc)
+    fresh_iso = (now - timedelta(hours=3)).isoformat().replace("+00:00", "Z")
+    old_2023_iso = "2023-12-05T12:00:00Z"
+    yt_old_3yr = _parse_youtube_timestamp("3 years ago")
+
+    assert is_recent_timestamp(fresh_iso) is True
+    assert is_recent_timestamp(old_2023_iso) is False
+    assert is_recent_timestamp(yt_old_3yr) is False
+    assert is_recent_timestamp(None) is False
+    assert _is_recent_iso(old_2023_iso) is False
+    assert _is_recent_iso(None) is False
+    assert "since:" in _with_recent_since("Rahul Gandhi")
+
+    filtered = filter_recent_events([
+        {"eventId": "fresh", "time": {"publishedAt": fresh_iso}},
+        {"eventId": "stale_2023", "time": {"publishedAt": old_2023_iso}},
+        {"eventId": "stale_yt", "time": {"publishedAt": yt_old_3yr}},
+        {"eventId": "missing_ts", "time": {"publishedAt": None}},
+    ])
+    assert [ev["eventId"] for ev in filtered] == ["fresh"]

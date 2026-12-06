@@ -1322,11 +1322,8 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {/* Subtle Lower Horizon Wave + Floating Micro-Sparks */}
+          {/* Subtle Lower Horizon Wave */}
           <div className="absolute inset-x-0 bottom-0 h-[19vh] min-h-[120px] overflow-hidden opacity-85">
-            <div className="home-spark absolute bottom-3 left-[15%] w-1.5 h-1.5 rounded-full bg-[#2F65D9]/30" style={{ animationDelay: "0s" }} />
-            <div className="home-spark absolute bottom-5 left-[48%] w-1 h-1 rounded-full bg-[#0EA5E9]/35" style={{ animationDelay: "2.4s", animationDuration: "9.5s" }} />
-            <div className="home-spark absolute bottom-4 left-[81%] w-1.5 h-1.5 rounded-full bg-[#2F65D9]/25" style={{ animationDelay: "4.1s", animationDuration: "10.2s" }} />
 
             <div className="wave-flow-secondary w-[200%] h-full opacity-75">
               <svg viewBox="0 0 2000 400" preserveAspectRatio="none" className="w-full h-full">
@@ -1552,7 +1549,6 @@ export default function SettingsPage() {
                   className={`${SLAB_3D} border-[#F5C6C6] bg-gradient-to-r from-[#FFFDFD] to-[#FFF8F8] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-2 h-2 rounded-full bg-[#C0362C] animate-pulse shrink-0" aria-hidden="true" />
                     <p
                       title={
                         isTwitterApiActive
@@ -2642,7 +2638,6 @@ export default function SettingsPage() {
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-[#2F65D9] animate-pulse shrink-0" />
                         <p className="text-[13px] font-bold text-[#0F172A] tnum">
                           {lastDockRef.current.count} pending change{lastDockRef.current.count === 1 ? "" : "s"}
                         </p>

@@ -71,5 +71,5 @@ export function navigateSmooth(
   navTimerId = window.setTimeout(() => {
     navTimerId = null;
     router.push(href);
-  }, 165);
+  }, 55);
 }

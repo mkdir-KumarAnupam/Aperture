@@ -218,11 +218,6 @@ export function NarrativesSidebar({
                     </span>
                     <span className="truncate">{sec.label}</span>
                   </span>
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full transition-[transform,opacity,background-color] duration-150 shrink-0 ${
-                      active ? "bg-[#2F65D9] scale-100 opacity-100" : "bg-transparent scale-50 opacity-0"
-                    }`}
-                  />
                 </button>
               );
             })}

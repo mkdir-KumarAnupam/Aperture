@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { InteractiveDotGrid } from "@/components/InteractiveDotGrid";
 import { NavBar } from "@/components/NavBar";
 import { PlatformIcon } from "@/components/trends/PlatformIcon";
+import { SlantedSignalBadge } from "@/components/ui/SlantedSignalBadge";
 import { seamlessWavePath } from "@/lib/core-data";
 
 const SystemArchitectureFlow = dynamic(
@@ -1627,16 +1628,11 @@ export default function HealthReportPage() {
                   }`}
                 >
                   <span>System Flowchart</span>
-                  {report && (
-                    <span
-                      className={`inline-block w-2 h-2 rounded-full ${
-                        report.overallStatus === "critical"
-                          ? "bg-[#C0362C]"
-                          : report.overallStatus === "warning"
-                            ? "bg-[#D97706]"
-                            : "bg-[#18794E]"
-                      }`}
-                      aria-hidden="true"
+                  {report && report.overallStatus !== "healthy" && (
+                    <SlantedSignalBadge
+                      label={report.overallStatus === "critical" ? "Alert" : "Warn"}
+                      variant={report.overallStatus === "critical" ? "negative" : "mixed"}
+                      size="xs"
                     />
                   )}
                 </button>
@@ -2212,8 +2208,14 @@ export default function HealthReportPage() {
                             </div>
 
                             <div className="text-right shrink-0 tnum">
-                              <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#111827]">
-                                <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[comp.status]}`} />
+                              <span className="inline-flex items-center gap-2 text-[12px] font-semibold text-[#111827]">
+                                {comp.status !== "healthy" && (
+                                  <SlantedSignalBadge
+                                    label={comp.status === "critical" ? "Down" : "Warn"}
+                                    variant={comp.status === "critical" ? "negative" : "mixed"}
+                                    size="xs"
+                                  />
+                                )}
                                 {comp.latencyMs !== null ? `${comp.latencyMs}ms` : "Async"}
                               </span>
                               <div className="mt-1.5 w-14 h-1 rounded-full bg-[#E9EDF5] overflow-hidden ml-auto">
@@ -2820,7 +2822,11 @@ export default function HealthReportPage() {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[llm.status]}`} />
+                            <SlantedSignalBadge
+                              label={llm.status === "critical" ? "Down" : llm.status === "warning" ? "Cooling" : "Live"}
+                              variant={llm.status === "critical" ? "negative" : llm.status === "warning" ? "mixed" : "positive"}
+                              size="xs"
+                            />
                             <span className="font-bold text-[13.5px] text-[#111827] truncate">{llm.provider}</span>
                             <span className="text-[11px] font-medium text-[#838C9B] truncate">{llm.model}</span>
                           </div>
@@ -3005,7 +3011,11 @@ export default function HealthReportPage() {
                           className="w-full flex items-center justify-between gap-2.5 text-left group cursor-pointer"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_DOT[item.severity]}`} />
+                            <SlantedSignalBadge
+                              label={item.severity === "critical" ? "Alert" : item.severity === "warning" ? "Warn" : "OK"}
+                              variant={item.severity === "critical" ? "negative" : item.severity === "warning" ? "mixed" : "positive"}
+                              size="xs"
+                            />
                             <div className="min-w-0">
                               <p className="text-[13px] font-semibold text-[#111827] group-hover:text-[#2F65D9] truncate">
                                 {item.title}

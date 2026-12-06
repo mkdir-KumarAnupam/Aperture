@@ -411,7 +411,7 @@ export function NarrativeLandscape({
                 <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
               </svg>
               {hasActiveFilters && (
-                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+                <span className="sr-only">Filters active</span>
               )}
             </button>
 

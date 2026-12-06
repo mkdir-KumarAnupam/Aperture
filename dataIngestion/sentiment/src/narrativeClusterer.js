@@ -26,10 +26,10 @@ const {
 } = require('../../geminiClient.js');
 
 export const DEFAULT_EMBEDDING_VERSION = process.env.NARRATIVE_EMBEDDING_VERSION || 'v1';
-export const DEFAULT_HIGH_THRESHOLD = parseFloat(process.env.NARRATIVE_CLUSTER_HIGH_THRESHOLD || '0.925');
-export const DEFAULT_LOW_THRESHOLD = parseFloat(process.env.NARRATIVE_CLUSTER_LOW_THRESHOLD || '0.870');
+export const DEFAULT_HIGH_THRESHOLD = parseFloat(process.env.NARRATIVE_CLUSTER_HIGH_THRESHOLD || '0.905');
+export const DEFAULT_LOW_THRESHOLD = parseFloat(process.env.NARRATIVE_CLUSTER_LOW_THRESHOLD || '0.845');
 export const DEFAULT_AMBIGUOUS_MARGIN = parseFloat(process.env.NARRATIVE_CLUSTER_MARGIN || '0.025');
-export const DEFAULT_MERGE_THRESHOLD = parseFloat(process.env.NARRATIVE_POOL_MERGE_THRESHOLD || '0.935');
+export const DEFAULT_MERGE_THRESHOLD = parseFloat(process.env.NARRATIVE_POOL_MERGE_THRESHOLD || '0.905');
 export const REDIS_ASSIGN_PREFIX = 'aperture:nar_cluster:';
 export const REDIS_ASSIGN_TTL_S = 7 * 24 * 3600;
 
@@ -109,6 +109,40 @@ export function computeKeywordOverlap(kwA, kwB) {
     if (setB.has(item)) hits++;
   }
   return hits / Math.min(setA.size, setB.size);
+}
+
+const STEM_STOPWORDS = new Set([
+  'the', 'a', 'an', 'and', 'or', 'for', 'of', 'in', 'on', 'to', 'over', 'with',
+  'by', 'from', 'around', 'about', 'amid', 'across', 'after', 'during',
+  'concentrated', 'coordinated', 'widespread', 'massive', 'intense', 'heated',
+  'ongoing', 'online', 'viral', 'automated', 'general', 'miscellaneous',
+  'discussions', 'discussion', 'debates', 'debate', 'chatter', 'updates', 'update',
+  'posts', 'post', 'trends', 'trend', 'miscellaneous', 'unrelated', 'spamming',
+]);
+
+export function normalizeNarrativeStemTokens(label) {
+  return String(label || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .map((tok) => tok.trim())
+    .filter((tok) => tok.length >= 2 && !STEM_STOPWORDS.has(tok))
+    .map((tok) => (tok.length > 4 && tok.endsWith('s') && !tok.endsWith('ss') ? tok.slice(0, -1) : tok));
+}
+
+export function computeStemSimilarity(labelA, labelB) {
+  const toksA = new Set(normalizeNarrativeStemTokens(labelA));
+  const toksB = new Set(normalizeNarrativeStemTokens(labelB));
+  if (toksA.size === 0 || toksB.size === 0) return 0;
+  let shared = 0;
+  for (const t of toksA) {
+    if (toksB.has(t)) shared++;
+  }
+  const minLen = Math.min(toksA.size, toksB.size);
+  const unionLen = new Set([...toksA, ...toksB]).size;
+  const overlapCoeff = minLen > 0 ? shared / minLen : 0;
+  const jaccard = unionLen > 0 ? shared / unionLen : 0;
+  return Number(((overlapCoeff * 0.65) + (jaccard * 0.35)).toFixed(4));
 }
 
 function clampNumeric(val, min = 0, max = 1) {
@@ -447,12 +481,22 @@ export async function assignNarrativeToCluster({
   let assignmentMethod = 'new_provisional';
   let tiebreakMeta = { mode: 'dp_means', top1Sim: Number(sim1.toFixed(5)) };
 
+  const top1StemMatch = candidates.find(
+    (c) => c.similarity >= Math.max(0.82, lowThreshold - 0.025) && computeStemSimilarity(narrative.title, c.label) >= 0.78
+  );
+
   if (top1 && sim1 >= highThreshold && margin >= ambiguousMargin) {
     // Clear, unambiguous cosine match
     chosenPool = top1;
     chosenSim = sim1;
     assignmentMethod = top1.status === 'established' ? 'established_match' : 'provisional_match';
     tiebreakMeta.decision = 'direct_high_threshold';
+  } else if (top1StemMatch) {
+    // Near-identical normalized stem (e.g. "Bot spam" vs "Concentrated bot spam")
+    chosenPool = top1StemMatch;
+    chosenSim = top1StemMatch.similarity;
+    assignmentMethod = top1StemMatch.status === 'established' ? 'established_match' : 'provisional_match';
+    tiebreakMeta.decision = 'canonical_stem_match';
   } else if (top1 && sim1 >= lowThreshold) {
     // Borderline gray zone OR close top-2 race -> optional JEV / Decision tie-breaker
     const eligible = candidates.filter((c) => c.similarity >= lowThreshold - 0.04);
@@ -747,11 +791,11 @@ export async function relabelPendingPools({ pool, limit = 50, dryRun = false }) 
       )
       .join('\n');
 
-    const prompt = `Synthesize a canonical cross-trend narrative cluster title and summary from these grouped narratives:\n\n${memberText}\n\nRespond ONLY with strict JSON:\n{"label":"<concise 4-7 word theme title>","description":"<1-2 clear sentences summarizing the overarching narrative across these discussions>","keywords":["kw1","kw2","kw3","kw4","kw5"]}`;
+    const prompt = `Synthesize one canonical cross-trend narrative cluster title and summary from these grouped narratives:\n\n${memberText}\n\nRules:\n- Keep title specific, grammatically clean, and 3-7 words (no filler qualifiers like "Concentrated", no typos/repeated words).\n- Capture the distinct substantive claim or spam category across these members.\n\nRespond ONLY with strict JSON:\n{"label":"<concise 3-7 word theme title>","description":"<1-2 clear sentences summarizing the overarching narrative across these discussions>","keywords":["kw1","kw2","kw3","kw4","kw5"]}`;
 
     const res = await callGeminiText({
       prompt,
-      systemInstruction: 'You are a concise editorial analyst naming cross-trend social media narrative clusters. Return valid JSON only.',
+      systemInstruction: 'You are a concise editorial analyst naming cross-trend social media narrative clusters cleanly without redundancy or typos. Return valid JSON only.',
       responseMimeType: 'application/json',
       maxOutputTokens: 280,
       opLabel: 'relabel_narrative_cluster',
@@ -807,6 +851,7 @@ export async function consolidateSimilarPools({
   dryRun = false,
   verifyWithTiebreaker = true,
 }) {
+  const candidateFloor = Math.min(mergeThreshold, 0.84);
   const pairsRes = await pool.query(
     `
       SELECT
@@ -836,7 +881,7 @@ export async function consolidateSimilarPools({
       ORDER BY centroid_sim DESC
       LIMIT $2
     `,
-    [mergeThreshold, maxMerges * 2]
+    [candidateFloor, maxMerges * 3]
   );
 
   const mergedSourceIds = new Set();
@@ -850,9 +895,17 @@ export async function consolidateSimilarPools({
 
     const sim = Number(pair.centroid_sim || 0);
     const kwOverlap = computeKeywordOverlap(pair.target_kw, pair.source_kw);
+    const stemSim = computeStemSimilarity(pair.target_label, pair.source_label);
 
-    // For moderate merges (< 0.96), confirm with Decision/JEV tie-breaker unless skipped
-    if (verifyWithTiebreaker && sim < 0.96) {
+    const eligibleByStem = sim >= 0.84 && (stemSim >= 0.72 || kwOverlap >= 0.7);
+    if (sim < mergeThreshold && !eligibleByStem) {
+      continue;
+    }
+
+    const strongAutoMerge = sim >= 0.945 || (stemSim >= 0.78 && sim >= 0.86);
+
+    // For moderate merges below auto-merge floor, confirm with Decision/JEV tie-breaker unless skipped
+    if (verifyWithTiebreaker && !strongAutoMerge) {
       const tb = await runBoundaryTieBreaker({
         narrative: {
           title: pair.source_label,
@@ -870,7 +923,7 @@ export async function consolidateSimilarPools({
         ],
         cacheRedis,
       });
-      if (!tb.ok || tb.matchedPoolId !== pair.target_id || tb.confidence < 0.58) {
+      if (!tb.ok || tb.matchedPoolId !== pair.target_id || tb.confidence < 0.55) {
         continue;
       }
     }

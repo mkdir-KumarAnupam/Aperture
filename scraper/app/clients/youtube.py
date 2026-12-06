@@ -30,7 +30,10 @@ from app.processing.text import (
     extract_hashtags,
     extract_mentions,
     extract_urls,
+    filter_recent_events,
     fingerprint_text,
+    is_recent_timestamp,
+    recent_cutoff_iso,
 )
 
 _BROWSER_HEADERS = {
@@ -311,6 +314,10 @@ def _walk_video_renderers(data: dict, max_videos: int) -> list[dict]:
                     except Exception:
                         pass
                     views_txt = _extract_runs_text(vr.get("viewCountText"))
+                    pub_txt = _extract_runs_text(vr.get("publishedTimeText"))
+                    pub_iso = _parse_youtube_timestamp(pub_txt)
+                    if pub_iso and not is_recent_timestamp(pub_iso):
+                        return
                     videos.append({
                         "videoId": str(vid),
                         "title": title.strip() or vid,
@@ -594,6 +601,7 @@ async def _fetch_youtube_innertube(keyword: str, limit: int) -> dict:
         if len(events) >= limit:
             break
 
+    events = filter_recent_events(events)
     active_author_ids = {
         ev.get("author", {}).get("authorId")
         for ev in events
@@ -602,7 +610,7 @@ async def _fetch_youtube_innertube(keyword: str, limit: int) -> dict:
     author_profiles = [p for aid, p in profiles_by_id.items() if aid in active_author_ids]
 
     return {
-        "status": "success",
+        "status": "success" if events else "success_empty",
         "events": events,
         "authorProfiles": author_profiles,
         "pagination": {
@@ -652,6 +660,7 @@ async def _fetch_youtube_data_api(keyword: str, limit: int) -> dict | None:
                         "type": "video",
                         "regionCode": "IN",
                         "order": "relevance",
+                        "publishedAfter": recent_cutoff_iso(),
                         "maxResults": max_videos,
                         "key": api_key,
                     },
@@ -785,6 +794,7 @@ async def _fetch_youtube_data_api(keyword: str, limit: int) -> dict | None:
                     if len(events) >= limit:
                         break
 
+                events = filter_recent_events(events)
                 active_author_ids = {
                     ev.get("author", {}).get("authorId")
                     for ev in events
@@ -792,7 +802,7 @@ async def _fetch_youtube_data_api(keyword: str, limit: int) -> dict | None:
                 }
                 author_profiles = [p for aid, p in profiles_by_id.items() if aid in active_author_ids]
                 return {
-                    "status": "success",
+                    "status": "success" if events else "success_empty",
                     "events": events[:limit],
                     "authorProfiles": author_profiles,
                     "pagination": {
@@ -830,7 +840,7 @@ async def fetch_youtube_search(keyword: str, limit: int = 30) -> dict:
         return await _fetch_youtube_innertube(q, limit)
 
     res = await _run_single(clean_kw)
-    events = list(res.get("events") or [])
+    events = filter_recent_events(list(res.get("events") or []))
     profiles = list(res.get("authorProfiles") or [])
     bilingual = expand_bilingual_queries(clean_kw)
     latin_alias = bilingual.get("latin")

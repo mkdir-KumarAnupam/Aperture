@@ -130,14 +130,15 @@ async function callGroqChat(payload, opLabel) {
  */
 async function generateTrendDescription(trendLabel, trendContext = null) {
   const contextText = Array.isArray(trendContext)
-    ? trendContext.filter(Boolean).slice(0, 10).join("\n")
+    ? trendContext.filter(Boolean).slice(0, 14).join("\n")
     : trendContext;
+  const todayIso = new Date().toISOString().slice(0, 10);
 
   const systemPrompt =
-    "You are an AI assistant that briefly describes internet trends. Provide a concise 1-2 sentence description explaining what the given trend or topic is about. Do not add conversational fluff like 'This trend is about...' or 'Here is a description...'. Just provide the factual description.";
+    "You are a real-time newsroom editor explaining why a topic is trending RIGHT NOW. Write 1-2 crisp, direct factual sentences leading with the specific current event, remark, match, release, controversy, or viral trigger driving online discussion today—NEVER write a generic encyclopedia biography of a well-known person, party, or brand. Only mention background identity briefly if essential context. Do not include filler like 'This trend is about...' or meta-commentary.";
   const userPrompt = contextText
-    ? `Please describe this trend/topic: "${trendLabel}".\n\nHere are some recent posts about this trend for context:\n${contextText}`
-    : `Please describe this trend/topic: "${trendLabel}"`;
+    ? `Today's date: ${todayIso}\nTrend: "${trendLabel}"\n\nExplain what is driving or popularizing "${trendLabel}" right now based on these recent posts:\n${contextText}`
+    : `Today's date: ${todayIso}\nTrend: "${trendLabel}"\n\nBriefly state the likely current topic/context without writing a generic career biography.`;
 
   // 1. Primary: Rotated Gemini keys
   const geminiRes = await callGeminiText({

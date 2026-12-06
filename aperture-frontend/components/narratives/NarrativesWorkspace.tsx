@@ -24,6 +24,7 @@ import type {
   NarrativeTimeRange,
 } from "@/lib/narratives-service";
 import { CoordinationInlineBadge } from "@/components/coordination/CoordinationPanel";
+import { SlantedSignalBadge, sentimentToSlantedVariant } from "@/components/ui/SlantedSignalBadge";
 
 type WorkspaceSort = "cross-trend" | "most-active" | "most-narratives" | "most-recent" | "most-coordinated";
 type AuthenticityFilter = "all" | "coordinated" | "mixed" | "organic";
@@ -217,10 +218,10 @@ export function NarrativesWorkspace({
   const searchParams = useSearchParams();
   const querySelectedId = searchParams.get("story");
 
-  const resolvedInitialId = initialClusterId || querySelectedId || initialDetail?.id || initialListData?.clusters?.[0]?.id || null;
+  const resolvedInitialId = initialClusterId || querySelectedId || initialDetail?.id || null;
 
   const [viewMode, setViewMode] = useState<"story" | "browse">(
-    initialClusterId || querySelectedId ? "story" : "story"
+    initialClusterId || querySelectedId ? "story" : "browse"
   );
   const [browseLayout, setBrowseLayout] = useState<"cards" | "table">("cards");
 
@@ -277,6 +278,8 @@ export function NarrativesWorkspace({
     } else if (querySelectedId) {
       setActiveId(querySelectedId);
       setViewMode("story");
+    } else {
+      setViewMode("browse");
     }
   }, [initialClusterId, querySelectedId]);
 
@@ -305,11 +308,6 @@ export function NarrativesWorkspace({
         setSummary(data.summary || null);
         setClusters(rows);
         setTotalMatched(Number(data.totalMatched || 0));
-
-        setActiveId((prev) => {
-          if (prev) return prev;
-          return rows[0]?.id || null;
-        });
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
         setErrorMsg(err instanceof Error ? err.message : "Unable to load narratives");
@@ -331,7 +329,7 @@ export function NarrativesWorkspace({
   }, [fetchList]);
 
   useEffect(() => {
-    if (!activeId) {
+    if (viewMode !== "story" || !activeId) {
       setLoadingDetail(false);
       return;
     }
@@ -370,7 +368,7 @@ export function NarrativesWorkspace({
       });
 
     return () => controller.abort();
-  }, [activeId, range]);
+  }, [viewMode, activeId, range]);
 
   useEffect(() => {
     setSelectedState(null);
@@ -461,6 +459,13 @@ export function NarrativesWorkspace({
 
   const handleSelectStory = useCallback(
     (id: string) => {
+      const cached = detailCacheRef.current.get(`${id}::${range}`);
+      if (!cached) {
+        setLoadingDetail(true);
+      } else {
+        setActiveCluster(cached);
+        setLoadingDetail(false);
+      }
       setActiveId(id);
       setViewMode("story");
       if (initialClusterId) {
@@ -469,7 +474,7 @@ export function NarrativesWorkspace({
         router.replace(`/narratives?story=${encodeURIComponent(id)}`);
       }
     },
-    [initialClusterId, router]
+    [initialClusterId, range, router]
   );
 
   const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -661,37 +666,30 @@ export function NarrativesWorkspace({
           )}
         </div>
         {/* Top Action & Summary Strip */}
-        <div className={`${isPresentation ? "hidden" : "flex"} flex-wrap items-center justify-between gap-3 pb-2`}>
-          <div
-            role="group"
-            aria-label="Narratives view mode"
-            className="inline-flex items-center bg-[#EEF1F6] border border-[#DCE2EC] rounded-xl p-0.5 text-xs font-medium text-gray-600 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)]"
-          >
+        <div className={`${isPresentation ? "hidden" : "flex"} flex-wrap items-center justify-between gap-3 pb-1`}>
+          {viewMode === "story" ? (
             <button
               type="button"
-              aria-pressed={viewMode === "story"}
-              onClick={() => setViewMode("story")}
-              className={`px-3 py-1 rounded-[9px] cursor-pointer transition-all duration-150 whitespace-nowrap ${
-                viewMode === "story"
-                  ? "bg-white shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC] font-bold text-gray-900"
-                  : "hover:text-gray-900 hover:bg-white/60"
-              }`}
+              onClick={() => {
+                setViewMode("browse");
+                if (initialClusterId) {
+                  router.push("/narratives");
+                } else {
+                  router.replace("/narratives");
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#F4F6FA] border border-[#DCE2EC] hover:border-[#2F65D9]/45 text-xs font-semibold text-gray-800 hover:text-[#2F65D9] shadow-2xs transition-colors cursor-pointer"
             >
-              Story View
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M19 12H5M12 19l-7-7 7-7" />
+              </svg>
+              All Narratives
             </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === "browse"}
-              onClick={() => setViewMode("browse")}
-              className={`px-3 py-1 rounded-[9px] cursor-pointer transition-all duration-150 whitespace-nowrap ${
-                viewMode === "browse"
-                  ? "bg-white shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC] font-bold text-gray-900"
-                  : "hover:text-gray-900 hover:bg-white/60"
-              }`}
-            >
-              Browse All
-            </button>
-          </div>
+          ) : (
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-[#0F172A]">
+              Narratives
+            </h1>
+          )}
 
           {summary && (
             <p className="text-xs font-medium text-[#5B6472] tnum">
@@ -901,9 +899,11 @@ export function NarrativesWorkspace({
                   >
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-semibold text-[#475569]">
-                          {friendlyTone(c.dominantSentiment)}
-                        </span>
+                        <SlantedSignalBadge
+                          label={friendlyTone(c.dominantSentiment)}
+                          variant={sentimentToSlantedVariant(c.dominantSentiment)}
+                          size="xs"
+                        />
                         <span className="font-bold text-[#2F65D9] tnum">
                           {c.trendCount} {c.trendCount === 1 ? "trend" : "trends"}
                         </span>
@@ -1051,9 +1051,11 @@ export function NarrativesWorkspace({
                           <td className="px-3 py-3 text-right tnum font-medium">{c.narrativeCount}</td>
                           <td className="px-3 py-3 text-right tnum font-semibold">{fmt(c.totalEvents)}</td>
                           <td className="px-3 py-3 whitespace-nowrap">
-                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${tonePillClass(c.dominantSentiment)}`}>
-                              {friendlyTone(c.dominantSentiment)}
-                            </span>
+                            <SlantedSignalBadge
+                              label={friendlyTone(c.dominantSentiment)}
+                              variant={sentimentToSlantedVariant(c.dominantSentiment)}
+                              size="xs"
+                            />
                           </td>
                           <td className="px-3 py-3 whitespace-nowrap">
                             {c.coordination ? (
