@@ -178,7 +178,8 @@ export function DeskWorkspace({
 
   const todaySpotlightTopics = useMemo(() => {
     const todays = substantialTopics.filter((t) => isSameLocalDay(t.lastSeenAt));
-    return todays.length > 0 ? todays : substantialTopics;
+    const base = todays.length > 0 ? todays : substantialTopics;
+    return [...base].sort((a, b) => (b.vol ?? 0) - (a.vol ?? 0));
   }, [substantialTopics]);
 
   const visibleSpotlightTopics = useMemo(() => {
@@ -740,7 +741,7 @@ export function DeskWorkspace({
         <div
           onMouseEnter={() => setDeskHovered(true)}
           onMouseLeave={() => setDeskHovered(false)}
-          className="mt-9 grid grid-cols-1 lg:grid-cols-[1.72fr_1fr] gap-8 items-start"
+          className="mt-9 grid grid-cols-1 lg:grid-cols-[1.72fr_1fr] gap-8 items-stretch"
           style={{ perspective: "1500px" }}
         >
           {/* LEFT COLUMN: FEATURED BRIEF */}
@@ -749,7 +750,7 @@ export function DeskWorkspace({
             onPointerMove={(e) => updateTilt(briefRef.current, e, setBriefTilt)}
             onPointerLeave={() => setBriefTilt({ rx: 0, ry: 0 })}
             aria-label="Featured brief"
-            className="desk-slab-3d bg-white rounded-2xl border border-[#DFE4EE] overflow-hidden transition-transform duration-300 ease-out will-change-transform"
+            className="desk-slab-3d bg-white rounded-2xl border border-[#DFE4EE] overflow-hidden transition-transform duration-300 ease-out will-change-transform flex flex-col lg:h-full"
             style={{
               transform: `rotateX(${briefTilt.rx}deg) rotateY(${briefTilt.ry}deg)`,
               transformStyle: "preserve-3d",
@@ -893,7 +894,7 @@ export function DeskWorkspace({
             )}
 
             {/* Quoted Evidence Posts — Lifted 3D Floating Cards */}
-            <div className="p-7 sm:p-8" style={{ transform: "translateZ(14px)" }}>
+            <div className="p-7 sm:p-8 flex-1" style={{ transform: "translateZ(14px)" }}>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280]">
                   Quoted evidence posts
@@ -1057,7 +1058,7 @@ export function DeskWorkspace({
             onPointerMove={(e) => updateTilt(spotlightRef.current, e, setSpotlightTilt)}
             onPointerLeave={() => setSpotlightTilt({ rx: 0, ry: 0 })}
             aria-label="Today's spotlight breaking topics"
-            className="desk-slab-3d bg-white rounded-2xl border border-[#DFE4EE] overflow-hidden transition-transform duration-300 ease-out will-change-transform"
+            className="desk-slab-3d bg-white rounded-2xl border border-[#DFE4EE] overflow-hidden transition-transform duration-300 ease-out will-change-transform flex flex-col lg:h-full"
             style={{
               transform: `rotateX(${spotlightTilt.rx}deg) rotateY(${spotlightTilt.ry}deg)`,
               transformStyle: "preserve-3d",
@@ -1099,17 +1100,18 @@ export function DeskWorkspace({
             </div>
 
             {loadingInitial && visibleSpotlightTopics.length === 0 ? (
-              <div className="p-6 space-y-4">
+              <div className="p-6 space-y-4 flex-1">
                 {[0, 1, 2, 3, 4].map((i) => (
                   <div key={i} className="h-20 rounded-xl skeleton-shimmer" />
                 ))}
               </div>
             ) : visibleSpotlightTopics.length === 0 ? (
-              <div className="p-7 text-[14px] text-[#6B7280]">
+              <div className="p-7 text-[14px] text-[#6B7280] flex-1">
                 No breaking topics recorded for today yet. Switch to &ldquo;All&rdquo; to inspect recent archived briefings.
               </div>
             ) : (
-              <div className="max-h-[650px] overflow-y-auto overscroll-contain divide-y divide-[#F0F2F5]">
+              <div className="relative flex-1 min-h-[360px]">
+                <div className="max-h-[560px] lg:max-h-none lg:absolute lg:inset-0 overflow-y-auto overscroll-contain divide-y divide-[#F0F2F5]">
                 {visibleSpotlightTopics.map((item, idx) => {
                   const isSelected = topic?.id === item.id;
                   const leadPost = item.posts?.[0];
@@ -1198,6 +1200,7 @@ export function DeskWorkspace({
                     </div>
                   );
                 })}
+                </div>
               </div>
             )}
           </aside>

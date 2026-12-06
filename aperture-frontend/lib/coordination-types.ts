@@ -96,17 +96,18 @@ export function normalizeAuthenticityLabel(raw: unknown): AuthenticityLabel {
 export function formatCampaignTypeLabel(campaignType?: string | null): string {
   switch (campaignType) {
     case "giveaway_contest":
-      return "Giveaway / Contest";
+      return "Giveaway push";
+    case "toolkit_script":
     case "script_amplification":
-      return "Scripted Toolkit";
+      return "Copy-paste campaign";
     case "cross_trend_ring":
-      return "Shared Promoter Ring";
+      return "Repeat booster accounts";
     case "burst_push":
-      return "Coordinated Surge";
+      return "Sudden posting rush";
     case "mixed_campaign":
-      return "Mixed Activity";
+      return "Mixed push";
     default:
-      return "Organic Discussion";
+      return "Real chatter";
   }
 }
 

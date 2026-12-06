@@ -2037,10 +2037,13 @@ dialog.report-printer-dialog[open]::backdrop {
 }
 
 .route-shell {
-  will-change: transform, opacity;
   transition:
     transform 130ms cubic-bezier(0.4, 0, 0.85, 1),
     opacity 120ms cubic-bezier(0.4, 0, 0.85, 1);
+}
+
+.route-shell:not([data-route-phase="idle"]) {
+  will-change: transform, opacity;
 }
 
 .route-shell[data-route-phase="exiting-forward"] {

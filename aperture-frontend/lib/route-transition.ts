@@ -9,15 +9,25 @@ type StartExitHandler = (direction: TransitionDirection, targetPath: string) => 
 let exitHandler: StartExitHandler | null = null;
 let navTimerId: number | null = null;
 let skipDropOnce = false;
+let homeIntroPlayed = false;
 
 export function registerTransitionExitHandler(handler: StartExitHandler | null) {
   exitHandler = handler;
 }
 
-export function consumeSkipDropOnce(): boolean {
-  if (!skipDropOnce) return false;
+export function shouldSkipHomeDrop(): boolean {
+  return skipDropOnce || homeIntroPlayed;
+}
+
+export function markHomeIntroPlayed(): void {
+  homeIntroPlayed = true;
   skipDropOnce = false;
-  return true;
+}
+
+export function consumeSkipDropOnce(): boolean {
+  const skip = skipDropOnce || homeIntroPlayed;
+  skipDropOnce = false;
+  return skip;
 }
 
 function normalizePath(href: string): string {

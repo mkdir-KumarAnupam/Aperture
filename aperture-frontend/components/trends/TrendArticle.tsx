@@ -317,7 +317,7 @@ export function TrendArticle({
                 Press context
               </h3>
               <p className="text-[0.8125rem] text-[#525E70]">
-                Google News India RSS coverage compared against live social sentiment.
+                What Indian news outlets are reporting alongside social chatter.
               </p>
             </div>
 
@@ -360,17 +360,6 @@ export function TrendArticle({
                         <span className="text-[0.6875rem] font-bold uppercase tracking-wide text-[#475569] truncate">
                           {art.publisher || "Indian Press"}
                         </span>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="px-1.5 py-0.5 rounded text-[0.625rem] font-semibold bg-[#EEF2F7] text-[#475569] uppercase">
-                            {art.lang || "en"}
-                          </span>
-                          <SlantedSignalBadge
-                            label={art.sentimentLabel === "positive" ? "Positive" : art.sentimentLabel === "negative" ? "Critical" : "Neutral"}
-                            variant={sentimentToSlantedVariant(art.sentimentLabel)}
-                            size="xs"
-                            title={`Headline tone: ${art.sentimentLabel || "neutral"}`}
-                          />
-                        </div>
                       </div>
                       <p className="text-[0.8125rem] font-semibold text-[#0F172A] group-hover:text-[#2F65D9] line-clamp-2 leading-snug">
                         {art.title}

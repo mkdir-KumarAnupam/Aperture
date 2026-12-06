@@ -12,8 +12,8 @@ import { SlantedSignalBadge } from "@/components/ui/SlantedSignalBadge";
 
 function formatClusterClassLabel(classification: string): string {
   if (classification === "giveaway_contest") return "Giveaway / Contest";
-  if (classification === "toolkit_script") return "Scripted Toolkit";
-  return "Repeated Slogan";
+  if (classification === "toolkit_script") return "Copy-paste template";
+  return "Repeated post";
 }
 
 function ChevronIcon() {
@@ -54,12 +54,12 @@ export function CoordinationInlineBadge({
 
   return (
     <span
-      className="inline-flex items-center gap-2 text-[0.71875rem] font-medium text-[#475569] tnum"
-      title={`Paid / Bot Likelihood: ${coordination.score}% (${formatCampaignTypeLabel(coordination.campaignType)})`}
+      className="inline-flex items-center gap-1.5 text-[0.71875rem] font-medium text-[#475569] tnum"
+      title={`Likelihood this is pushed or coordinated: ${coordination.score}% (${formatCampaignTypeLabel(coordination.campaignType)})`}
     >
       <SlantedSignalBadge label={labelText} variant={tone.slantedVariant} size="xs" />
       <span className="font-semibold text-[#334155]">
-        {roundedScore}%
+        {roundedScore}% push
       </span>
       {showType && coordination.label !== "Organic" && (
         <span className="text-[#64748B] hidden sm:inline">
@@ -89,32 +89,32 @@ export function CampaignLikelihoodStrip({
 
   const likelihoodWord =
     coordination.label === "Coordinated Push"
-      ? "High"
+      ? "Likely Pushed"
       : coordination.label === "Mixed"
-        ? "Moderate"
-        : "Low · Organic";
+        ? "Mixed Signals"
+        : "Mostly Real";
 
   const reasonParts: string[] = [];
   if (coordination.label !== "Organic") {
     reasonParts.push(formatCampaignTypeLabel(coordination.campaignType));
   }
   if ((sig.scriptSharePct ?? 0) >= 8) {
-    reasonParts.push(`${Math.round(sig.scriptSharePct ?? 0)}% repeated copy`);
+    reasonParts.push(`${Math.round(sig.scriptSharePct ?? 0)}% copy-paste posts`);
   }
   const sharedAccounts = sig.ringCount ?? sig.ringAccountCount ?? 0;
   if (sharedAccounts >= 2) {
-    reasonParts.push(`${sharedAccounts} co-promoters`);
+    reasonParts.push(`${sharedAccounts} repeat accounts`);
   }
   if (reasonParts.length === 0 && (sig.peakBurstSharePct ?? 0) >= 35) {
-    reasonParts.push(`${Math.round(sig.peakBurstSharePct ?? 0)}% burst in 15m`);
+    reasonParts.push(`${Math.round(sig.peakBurstSharePct ?? 0)}% rush in 15m`);
   }
 
   const subtitle =
     reasonParts.length > 0
       ? reasonParts.slice(0, 3).join(" · ")
       : coordination.label === "Organic"
-        ? "Minimal repeated copy or shared promoter overlap"
-        : "Mixed coordination indicators in sampled posts";
+        ? "Looks like genuine people talking, with very little copy-pasting."
+        : "Some repeated messages or overlap alongside real conversation.";
 
   const scrollTargetId = href.startsWith("#") ? href.slice(1) : href;
 
@@ -134,21 +134,26 @@ export function CampaignLikelihoodStrip({
     >
       <div className="flex items-center justify-between gap-2 mb-3">
         <p className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em]">
-          Bot / Paid Check
+          How Real Is This?
         </p>
         <span className="text-[0.6875rem] font-semibold text-[#2F65D9] whitespace-nowrap">
-          {coordination.label === "Organic" ? "Checks" : "Evidence"}{" "}
+          Details{" "}
           <span aria-hidden="true" className="inline-block transition-transform duration-150 group-hover:translate-y-0.5">
             ↓
           </span>
         </span>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-baseline justify-between gap-2">
         <SlantedSignalBadge label={likelihoodWord} variant={tone.slantedVariant} size="xs" />
-        <span className="text-[1.375rem] leading-none font-extrabold tracking-[-0.025em] text-[#0F172A] tnum">
-          {roundedScore}%
-        </span>
+        <div className="text-right leading-none">
+          <span className="text-[1.25rem] font-extrabold tracking-[-0.025em] text-[#0F172A] tnum">
+            {roundedScore}%
+          </span>
+          <span className="block text-[0.625rem] font-semibold text-[#64748B] mt-0.5">
+            push likelihood
+          </span>
+        </div>
       </div>
 
       <div
@@ -197,27 +202,27 @@ export function CoordinationPanel({
 
   const signalTiles = [
     {
-      label: "Template Copy",
+      label: "Copy-paste posts",
       score: Math.round(sig.scriptClusterScore ?? 0),
       caption:
         (sig.scriptClusterCount ?? 0) > 0
-          ? `${Math.round(sig.scriptSharePct ?? 0)}% matching · ${sig.scriptClusterCount} templates`
-          : "No copied scripts found",
+          ? `${Math.round(sig.scriptSharePct ?? 0)}% shared matching wording (${sig.scriptClusterCount} groups)`
+          : "No copy-pasted posts spotted",
     },
     {
-      label: "Posting Burst",
+      label: "Posting rush",
       score: Math.round(sig.burstScore ?? 0),
-      caption: `${Math.round(sig.peakBurstSharePct ?? 0)}% peak in 15 min`,
+      caption: `${Math.round(sig.peakBurstSharePct ?? 0)}% arrived in one 15-min burst`,
     },
     {
-      label: "Co-Promoters",
+      label: "Repeat accounts",
       score: Math.round(sig.crossTrendRingScore ?? 0),
-      caption: `${ringCount} shared across 3+ trends`,
+      caption: `${ringCount} accounts boosting 3+ trends`,
     },
     {
-      label: "Account Profile",
+      label: "Small / new accounts",
       score: Math.round(sig.accountAnomalyScore ?? 0),
-      caption: `${Math.round(sig.lowFollowerRatePct ?? 0)}% low-reach · ${Math.round(sig.digitTailRatePct ?? 0)}% digit-tail`,
+      caption: `${Math.round(sig.lowFollowerRatePct ?? 0)}% small accounts · ${Math.round(sig.emptyBioRatePct ?? 0)}% blank bios`,
     },
   ];
 
@@ -227,19 +232,19 @@ export function CoordinationPanel({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
         <div className="min-w-0">
           <h3 className="text-[1.125rem] font-bold text-[#0F172A] tracking-[-0.015em]">
-            Authenticity &amp; campaign check
+            How real is this conversation?
           </h3>
           <p className="text-[0.875rem] text-[#525E70] mt-1 leading-relaxed max-w-2xl">
             {coordination.campaignType === "giveaway_contest"
-              ? "Repeated contest and giveaway copy is driving hashtag volume across participating accounts."
+              ? "Giveaway and contest replies are driving much of the post volume around this topic."
               : coordination.label === "Coordinated Push"
-                ? `Strong coordinated copy or synchronized promoter activity detected across this ${contextLabel}.`
+                ? `Strong signs of copy-paste campaigning or coordinated accounts pushing this ${contextLabel}.`
                 : coordination.label === "Mixed"
-                  ? "Moderate template repetition or shared promoter overlap alongside organic conversation."
-                  : "Consistent with organic conversation; minimal repeated scripts or promoter pack overlap."}
+                  ? "A mix of everyday discussion and some repeated messaging or shared promoter accounts."
+                  : "Looks like genuine people talking, with very little copy-pasting or repeat boosting."}
             {coordination.analyzedEventCount > 0 && (
               <span className="text-[#64748B] tnum">
-                {" "}· Based on {coordination.analyzedEventCount.toLocaleString()} posts across{" "}
+                {" "}· Checked {coordination.analyzedEventCount.toLocaleString()} posts from{" "}
                 {coordination.analyzedAuthorCount.toLocaleString()} accounts.
               </span>
             )}
@@ -249,9 +254,14 @@ export function CoordinationPanel({
         <div className="shrink-0 sm:text-right">
           <div className="flex sm:justify-end items-center gap-2.5">
             <SlantedSignalBadge label={tone.displayLabel} variant={tone.slantedVariant} size="sm" />
-            <span className="text-[1.5rem] leading-none font-extrabold tracking-[-0.025em] text-[#0F172A] tnum">
-              {roundedScore}%
-            </span>
+            <div className="leading-none">
+              <span className="text-[1.375rem] font-extrabold tracking-[-0.025em] text-[#0F172A] tnum">
+                {roundedScore}%
+              </span>
+              <span className="block text-[0.65rem] font-semibold text-[#64748B] mt-0.5">
+                push score
+              </span>
+            </div>
           </div>
           <div className="mt-2 sm:ml-auto w-32 h-2 rounded-full bg-[#E6EAF2] overflow-hidden shadow-[inset_0_1px_1px_rgba(15,23,42,0.06)]" aria-hidden="true">
             <div
@@ -312,7 +322,7 @@ export function CoordinationPanel({
                 >
                   <SlantedSignalBadge label={ftTone.shortLabel} variant={ftTone.slantedVariant} size="xs" />
                   <span>{ft.trendLabel}</span>
-                  <span className="text-[#64748B] font-medium">{Math.round(ft.coordinationScore)}%</span>
+                  <span className="text-[#64748B] font-medium">{Math.round(ft.coordinationScore)}% push</span>
                 </Link>
               );
             })}
@@ -328,13 +338,13 @@ export function CoordinationPanel({
               <summary className="list-none flex items-center justify-between gap-3 px-5 py-4 text-[0.875rem] font-bold text-[#0F172A] cursor-pointer hover:bg-white/60 transition-colors select-none">
                 <span className="flex items-center gap-2.5 min-w-0">
                   <ChevronIcon />
-                  <span>Repeated campaign scripts</span>
+                  <span>Repeated messages being shared</span>
                   <span className="text-[0.75rem] font-semibold text-[#64748B] bg-[#EEF2F7] px-2.5 py-0.5 rounded-full tnum">
                     {topScripts.length}
                   </span>
                 </span>
                 <span className="text-[0.75rem] font-medium text-[#64748B] shrink-0">
-                  Matched templates
+                  Matching posts
                 </span>
               </summary>
 
@@ -379,8 +389,8 @@ export function CoordinationPanel({
                       className="text-[0.8125rem] font-semibold text-[#2F65D9] hover:text-[#1D4ED8] cursor-pointer active:scale-[0.98] transition-transform"
                     >
                       {showAllScripts
-                        ? "Show fewer templates"
-                        : `Show ${topScripts.length - 2} more templates`}
+                        ? "Show fewer posts"
+                        : `Show ${topScripts.length - 2} more repeated posts`}
                     </button>
                   </div>
                 )}
@@ -396,13 +406,13 @@ export function CoordinationPanel({
               <summary className="list-none flex items-center justify-between gap-3 px-5 py-4 text-[0.875rem] font-bold text-[#0F172A] cursor-pointer hover:bg-white/60 transition-colors select-none">
                 <span className="flex items-center gap-2.5 min-w-0">
                   <ChevronIcon />
-                  <span>Cross-trend co-promoter accounts</span>
+                  <span>Accounts pushing multiple trends</span>
                   <span className="text-[0.75rem] font-semibold text-[#64748B] bg-[#EEF2F7] px-2.5 py-0.5 rounded-full tnum">
                     {amplifierRings.length}
                   </span>
                 </span>
                 <span className="text-[0.75rem] font-medium text-[#64748B] shrink-0">
-                  Active across 3+ trends
+                  Seen across 3+ trends
                 </span>
               </summary>
 
@@ -414,21 +424,21 @@ export function CoordinationPanel({
               >
                 <table className="w-full text-left border-collapse text-[0.8125rem]">
                   <caption id={tableCaptionId} className="sr-only">
-                    Cross-trend unverified accounts co-occurring in this {contextLabel}
+                    Accounts appearing repeatedly across multiple trends in this {contextLabel}
                   </caption>
                   <thead className="sticky top-0 bg-[#FAFBFD] border-b border-[#E6EAF2] text-[0.6875rem] font-bold uppercase tracking-[0.07em] text-[#64748B]">
                     <tr>
                       <th scope="col" className="py-3 px-5">Account</th>
                       <th scope="col" className="py-3 px-4">Trends</th>
                       <th scope="col" className="py-3 px-4">Followers</th>
-                      <th scope="col" className="py-3 px-4">Footprint</th>
-                      <th scope="col" className="py-3 px-5">Other Trends</th>
+                      <th scope="col" className="py-3 px-4">Signs</th>
+                      <th scope="col" className="py-3 px-5">Also seen in</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EEF2F7]">
                     {amplifierRings.map((acc) => {
                       const flags = [
-                        acc.digitTail ? "Digit-tail" : null,
+                        acc.digitTail ? "Numeric handle" : null,
                         acc.emptyBio ? "No bio" : null,
                       ]
                         .filter(Boolean)
@@ -445,7 +455,7 @@ export function CoordinationPanel({
                             {acc.followers !== null ? acc.followers.toLocaleString() : "—"}
                           </td>
                           <td className="py-3 px-4 text-[#64748B] whitespace-nowrap">
-                            {flags || "Low-reach repeater"}
+                            {flags || "Small account"}
                           </td>
                           <td className="py-3 px-5 text-[#525E70] max-w-[260px] truncate">
                             {acc.sampleTrends.slice(0, 3).join(", ") || "—"}

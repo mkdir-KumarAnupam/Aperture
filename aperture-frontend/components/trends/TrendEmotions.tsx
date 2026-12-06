@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useState, useRef, useEffect, useMemo, useId, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { EMO } from "@/lib/core-data";
 import { Narrative } from "@/lib/types";
 
@@ -34,7 +35,10 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
   const mixTabId = `${uid}-emo-mix-tab`;
   const timelineTabId = `${uid}-emo-timeline-tab`;
 
-  const [tip, setTip] = useState<{ e: any; x: number; y: number; quote?: string; conf?: string } | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const [hoverTip, setHoverTip] = useState<{ e: any; centerX: number; top: number; bottom: number; quote?: string } | null>(null);
+  const [pinnedTip, setPinnedTip] = useState<{ e: any; centerX: number; top: number; bottom: number; quote?: string } | null>(null);
+  const tip = hoverTip || pinnedTip;
   const [animKey, setAnimKey] = useState(0);
   const [emoTab, setEmoTab] = useState<"mix" | "timeline">("mix");
   const [hoverTimeIdx, setHoverTimeIdx] = useState<number | null>(null);
@@ -97,14 +101,44 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
   }, []);
 
   useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
     setHoverTimeIdx(null);
     setPinnedTimeIdx(null);
     setHoveredSeries(null);
-    setTip(null);
+    setHoverTip(null);
+    setPinnedTip(null);
     setEmoTab("mix");
     setTimelineSweep(1);
     setIsPlayingTimeline(false);
   }, [topic?.id]);
+
+  useEffect(() => {
+    if (!pinnedTip && !hoverTip) return;
+    const clearAll = () => {
+      setPinnedTip(null);
+      setHoverTip(null);
+    };
+    const onPointerDown = (ev: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+        clearAll();
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") clearAll();
+    };
+    const onScroll = () => clearAll();
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [pinnedTip, hoverTip]);
 
   useEffect(() => {
     if (emoTab === "timeline" && sentimentTimeline.length >= 2) {
@@ -163,7 +197,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
       {/* Subheader with description, view tabs & polarity pill */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
         <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty">
-          Classified across 6 emotional dimensions inferred from post phrasing and narrative sentiment.
+          How people feel across sampled posts about this topic.
         </p>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
@@ -175,7 +209,8 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
               onKeyDown={(e) => {
                 if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
                   e.preventDefault();
-                  setTip(null);
+                  setHoverTip(null);
+                  setPinnedTip(null);
                   setEmoTab((prev) => (prev === "mix" ? "timeline" : "mix"));
                 }
               }}
@@ -187,7 +222,8 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                 aria-selected={emoTab === "mix"}
                 tabIndex={emoTab === "mix" ? 0 : -1}
                 onClick={() => {
-                  setTip(null);
+                  setHoverTip(null);
+                  setPinnedTip(null);
                   setEmoTab("mix");
                 }}
                 className={`relative px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all ${
@@ -205,7 +241,8 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                 aria-selected={emoTab === "timeline"}
                 tabIndex={emoTab === "timeline" ? 0 : -1}
                 onClick={() => {
-                  setTip(null);
+                  setHoverTip(null);
+                  setPinnedTip(null);
                   setEmoTab("timeline");
                 }}
                 className={`relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all tnum ${
@@ -257,32 +294,33 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                   : "bg-[#F4F6FA]/75 hover:bg-[#FFFFFF] hover:border-[#CFD8E6] hover:shadow-2xs border-[#E2E7F0]"
               }`}
               onClick={(ev) => {
-                if (tip?.e?.k === e.k) {
-                  setTip(null);
+                if (pinnedTip?.e?.k === e.k) {
+                  setPinnedTip(null);
+                  setHoverTip(null);
                 } else {
                   const rect = ev.currentTarget.getBoundingClientRect();
                   const evData = topic?.emoEvidence?.[e.k];
-                  setTip({
+                  setPinnedTip({
                     e,
-                    x: rect.left + rect.width / 2,
-                    y: rect.top,
-                    quote: evData?.quote || "Aggregated from JEV affect intensities for this batch.",
-                    conf: evData?.conf || "JEV SystemOne",
+                    centerX: rect.left + rect.width / 2,
+                    top: rect.top,
+                    bottom: rect.bottom,
+                    quote: evData?.quote || "Sampled from how people are reacting to this topic.",
                   });
                 }
               }}
               onMouseEnter={(ev) => {
                 const rect = ev.currentTarget.getBoundingClientRect();
                 const evData = topic?.emoEvidence?.[e.k];
-                setTip({
+                setHoverTip({
                   e,
-                  x: rect.left + rect.width / 2,
-                  y: rect.top,
-                  quote: evData?.quote || "Aggregated from JEV affect intensities for this batch.",
-                  conf: evData?.conf || "JEV SystemOne",
+                  centerX: rect.left + rect.width / 2,
+                  top: rect.top,
+                  bottom: rect.bottom,
+                  quote: evData?.quote || "Sampled from how people are reacting to this topic.",
                 });
               }}
-              onMouseLeave={() => setTip(null)}
+              onMouseLeave={() => setHoverTip(null)}
             >
               {/* 5 x 4 Waffle dots */}
               <div className="grid grid-cols-5 gap-1 sm:gap-1.5 w-full mb-2">
@@ -312,28 +350,37 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
         })}
       </div>
       
-      {/* Floating Excerpt Tooltip */}
-      {tip && (
-        <div
-          className="fixed z-[100] bg-gray-900 text-white shadow-2xl rounded-xl px-3.5 py-2.5 text-xs max-w-[270px] pointer-events-none transition-all duration-150 animate-in fade-in zoom-in-95"
-          style={{ 
-            left: Math.max(12, Math.min(tip.x - 135, (typeof window !== "undefined" ? window.innerWidth : 500) - 280)), 
-            top: Math.max(12, tip.y - 110) 
-          }}
-        >
-          <div className="font-bold mb-1.5 flex items-center justify-between gap-2" style={{ color: tip.e.c }}>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full inline-block" style={{ background: tip.e.c }}></span>
-              {tip.e.label}
-            </span>
-            <span className="text-white font-semibold tnum text-[0.6875rem]">{emo[tip.e.k]}%</span>
-          </div>
-          <p className="text-gray-200 italic mb-2 leading-relaxed">“{tip.quote || "Aggregated from JEV affect intensities."}”</p>
-          <p className="text-gray-400 text-[0.625rem] uppercase font-bold tracking-[0.08em]">
-            Classifier Confidence: {tip.conf}
-          </p>
-        </div>
-      )}
+      {/* Floating Excerpt Tooltip mounted in document.body so viewport coordinates stay exact */}
+      {mounted &&
+        tip &&
+        createPortal(
+          (() => {
+            const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+            const showBelow = tip.top < 175;
+            const left = Math.max(152, Math.min(tip.centerX, vw - 152));
+            const top = showBelow ? tip.bottom + 10 : tip.top - 10;
+            return (
+              <div
+                role="tooltip"
+                className="fixed z-[120] w-[272px] bg-[#0F172A] text-white shadow-2xl rounded-xl px-3.5 py-3 text-xs pointer-events-none border border-white/10"
+                style={{
+                  left,
+                  top,
+                  transform: showBelow ? "translate(-50%, 0)" : "translate(-50%, -100%)",
+                }}
+              >
+                <div className="font-bold mb-1.5 flex items-center justify-between gap-2" style={{ color: tip.e.c }}>
+                  <span>{tip.e.label}</span>
+                  <span className="text-white font-semibold tnum text-[0.6875rem]">{emo[tip.e.k]}%</span>
+                </div>
+                <p className="text-gray-200 leading-relaxed">
+                  &ldquo;{tip.quote || "Sampled from how people are reacting to this topic."}&rdquo;
+                </p>
+              </div>
+            );
+          })(),
+          document.body
+        )}
       </div>
 
       {/* Tab Panel 2: Chronological Sentiment & Emotion Fluctuation Timeline */}

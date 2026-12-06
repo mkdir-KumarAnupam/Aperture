@@ -335,7 +335,7 @@ export function TrendSidebar({
               Tracked Trends
             </h3>
             <span className="text-[0.6875rem] font-semibold text-[#64748B] tnum">
-              {related.length} Shown
+              {related.length} shown · {range} change
             </span>
           </div>
 
@@ -380,9 +380,9 @@ export function TrendSidebar({
                       </div>
                     )}
                   </div>
-                  <div className="shrink-0 flex items-center gap-2">
+                  <div className="shrink-0 flex items-center gap-2" title={`Trend growth over ${range}: ${formatGrowthLabel(t.growth)}`}>
                     <Sparkline t={t} range={range} active={isHover} />
-                    <span className={`text-[11px] font-bold w-10 text-right tnum ${t.growth >= 0 ? "text-[#2F65D9]" : "text-gray-600"}`}>
+                    <span className={`text-[11px] font-bold w-11 text-right tnum ${t.growth >= 0 ? "text-[#2F65D9]" : "text-gray-600"}`}>
                       {formatGrowthLabel(t.growth)}
                     </span>
                   </div>

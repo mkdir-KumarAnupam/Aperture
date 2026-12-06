@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { InteractiveDotGrid } from "@/components/InteractiveDotGrid";
 import { fetchLiveTrends, seedLiveTrendsCache } from "@/lib/api";
 import { fmt, formatGrowthLabel, seamlessWavePath } from "@/lib/core-data";
-import { consumeSkipDropOnce, isModifiedClick, navigateSmooth } from "@/lib/route-transition";
+import { isModifiedClick, markHomeIntroPlayed, navigateSmooth, shouldSkipHomeDrop } from "@/lib/route-transition";
 import type { LiveTrendSummary } from "@/lib/trends-service";
 
 const BOTTOM_WAVE_POINTS = [46, 30, 52, 24, 44, 22, 48, 30, 46];
@@ -95,7 +95,11 @@ export function HomeClient({
   const [searchingRemote, setSearchingRemote] = useState(false);
   const [infoModal, setInfoModal] = useState<"methodology" | "about" | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [skipEntryDrop] = useState<boolean>(() => consumeSkipDropOnce());
+  const [skipEntryDrop] = useState<boolean>(() => shouldSkipHomeDrop());
+
+  useEffect(() => {
+    markHomeIntroPlayed();
+  }, []);
 
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -201,7 +205,7 @@ export function HomeClient({
     };
   }, [searchTerm]);
 
-  // Rising chips: up to 4 reviewed/substantial active trends
+  // Top chips: up to 4 most popular active trends today
   const risingChips = useMemo(() => {
     const substantial = topics.filter(
       (t) =>
@@ -211,13 +215,16 @@ export function HomeClient({
         t.posts.length >= 1
     );
     const pool = substantial.length > 0 ? substantial : topics;
-    const risingFirst = [...pool].sort((a, b) => {
-      const aPos = (a.growthAvailable !== false && a.growth > 0) ? 1 : 0;
-      const bPos = (b.growthAvailable !== false && b.growth > 0) ? 1 : 0;
-      if (aPos !== bPos) return bPos - aPos;
+    const byPopularity = [...pool].sort((a, b) => {
+      const volDiff = (b.vol ?? 0) - (a.vol ?? 0);
+      if (volDiff !== 0) return volDiff;
+      const reachDiff = (b.reach ?? 0) - (a.reach ?? 0);
+      if (reachDiff !== 0) return reachDiff;
+      const sampleDiff = (b.sampleSize ?? 0) - (a.sampleSize ?? 0);
+      if (sampleDiff !== 0) return sampleDiff;
       return (b.growth ?? 0) - (a.growth ?? 0);
     });
-    return risingFirst.slice(0, 4);
+    return byPopularity.slice(0, 4);
   }, [topics]);
 
   const suggestions = useMemo(() => {
@@ -562,14 +569,14 @@ export function HomeClient({
             </div>
           </div>
 
-          {/* Rising Today: Parachute entry into Floating 3D keyword cards */}
+          {/* Popular Today: Floating 3D keyword cards */}
           {(loading || risingChips.length > 0) && (
-            <section aria-label="Rising today" className="mt-7 w-full max-w-[780px]">
+            <section aria-label="Popular today" className="mt-7 w-full max-w-[780px]">
               <p
-                style={{ animationDelay: "720ms" }}
-                className="sky-follow-rise text-[13px] font-medium text-[#5B6472] mb-4"
+                style={skipEntryDrop ? undefined : { animationDelay: "720ms" }}
+                className={`${skipEntryDrop ? "" : "sky-follow-rise "}text-[13px] font-medium text-[#5B6472] mb-4`}
               >
-                Rising today
+                Popular today
               </p>
 
               {loading ? (
@@ -593,8 +600,8 @@ export function HomeClient({
                     return (
                       <div
                         key={chip.id}
-                        style={{ animationDelay: `${780 + idx * 75}ms` }}
-                        className="sky-chip-parachute min-w-0"
+                        style={skipEntryDrop ? undefined : { animationDelay: `${780 + idx * 75}ms` }}
+                        className={`${skipEntryDrop ? "" : "sky-chip-parachute "}min-w-0`}
                       >
                         <Link
                           href={`/trends?topic=${encodeURIComponent(chip.id)}`}

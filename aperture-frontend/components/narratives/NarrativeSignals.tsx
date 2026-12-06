@@ -59,8 +59,8 @@ export const NarrativeSignals = memo(function NarrativeSignals({
   const [activeTab, setActiveTab] = useState<"mood" | "stance" | "emotions">("mood");
   const [animKey, setAnimKey] = useState(0);
   const [mounted, setMounted] = useState(false);
-  const [hoverTip, setHoverTip] = useState<{ dim: SignalDim; x: number; y: number; quote: string } | null>(null);
-  const [pinnedTip, setPinnedTip] = useState<{ dim: SignalDim; x: number; y: number; quote: string } | null>(null);
+  const [hoverTip, setHoverTip] = useState<{ dim: SignalDim; centerX: number; top: number; bottom: number; quote: string } | null>(null);
+  const [pinnedTip, setPinnedTip] = useState<{ dim: SignalDim; centerX: number; top: number; bottom: number; quote: string } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const tip = hoverTip || pinnedTip;
@@ -74,6 +74,31 @@ export const NarrativeSignals = memo(function NarrativeSignals({
     setPinnedTip(null);
     setAnimKey((prev) => prev + 1);
   }, [clusterId, activeTab]);
+
+  useEffect(() => {
+    if (!pinnedTip && !hoverTip) return;
+    const clearAll = () => {
+      setPinnedTip(null);
+      setHoverTip(null);
+    };
+    const onPointerDown = (ev: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+        clearAll();
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") clearAll();
+    };
+    const onScroll = () => clearAll();
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [pinnedTip, hoverTip]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -262,12 +287,14 @@ export const NarrativeSignals = memo(function NarrativeSignals({
               onClick={(ev) => {
                 if (pinnedTip?.dim?.k === dim.k) {
                   setPinnedTip(null);
+                  setHoverTip(null);
                 } else {
                   const rect = ev.currentTarget.getBoundingClientRect();
                   setPinnedTip({
                     dim,
-                    x: rect.left + rect.width / 2,
-                    y: rect.top,
+                    centerX: rect.left + rect.width / 2,
+                    top: rect.top,
+                    bottom: rect.bottom,
                     quote: sampleQuoteForDim(dim),
                   });
                 }
@@ -276,8 +303,9 @@ export const NarrativeSignals = memo(function NarrativeSignals({
                 const rect = ev.currentTarget.getBoundingClientRect();
                 setHoverTip({
                   dim,
-                  x: rect.left + rect.width / 2,
-                  y: rect.top,
+                  centerX: rect.left + rect.width / 2,
+                  top: rect.top,
+                  bottom: rect.bottom,
                   quote: sampleQuoteForDim(dim),
                 });
               }}
@@ -314,27 +342,33 @@ export const NarrativeSignals = memo(function NarrativeSignals({
         })}
       </div>
 
-      {/* Floating Excerpt Tooltip mounted in document.body so paper overflow/transforms never clip it */}
+      {/* Floating Excerpt Tooltip mounted in document.body so viewport coordinates stay exact */}
       {mounted &&
         tip &&
         createPortal(
-          <div
-            role="tooltip"
-            className="fixed z-[120] bg-gray-900 text-white shadow-2xl rounded-xl px-3.5 py-2.5 text-xs max-w-[280px] pointer-events-none transition-all duration-150"
-            style={{
-              left: Math.max(12, Math.min(tip.x - 140, (typeof window !== "undefined" ? window.innerWidth : 500) - 290)),
-              top: Math.max(12, tip.y - 118),
-            }}
-          >
-            <div className="font-bold mb-1.5 flex items-center justify-between gap-2" style={{ color: tip.dim.c }}>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full inline-block" style={{ background: tip.dim.c }} />
-                {tip.dim.label}
-              </span>
-              <span className="text-white font-semibold tnum text-[0.6875rem]">{tip.dim.pct}%</span>
-            </div>
-            <p className="text-gray-200 italic leading-relaxed">“{tip.quote}”</p>
-          </div>,
+          (() => {
+            const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+            const showBelow = tip.top < 175;
+            const left = Math.max(152, Math.min(tip.centerX, vw - 152));
+            const top = showBelow ? tip.bottom + 10 : tip.top - 10;
+            return (
+              <div
+                role="tooltip"
+                className="fixed z-[120] w-[276px] bg-[#0F172A] text-white shadow-2xl rounded-xl px-3.5 py-3 text-xs pointer-events-none border border-white/10"
+                style={{
+                  left,
+                  top,
+                  transform: showBelow ? "translate(-50%, 0)" : "translate(-50%, -100%)",
+                }}
+              >
+                <div className="font-bold mb-1.5 flex items-center justify-between gap-2" style={{ color: tip.dim.c }}>
+                  <span>{tip.dim.label}</span>
+                  <span className="text-white font-semibold tnum text-[0.6875rem]">{tip.dim.pct}%</span>
+                </div>
+                <p className="text-gray-200 leading-relaxed">&ldquo;{tip.quote}&rdquo;</p>
+              </div>
+            );
+          })(),
           document.body
         )}
     </div>
