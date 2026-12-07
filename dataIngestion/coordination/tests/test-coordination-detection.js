@@ -164,4 +164,21 @@ describe("Coordination Detection Engine", () => {
     });
     assert.equal(tiny.authenticityLabel, "Organic", "Tiny sample should not falsely trigger Mixed/Push");
   });
+
+  it("ignores known platform moderator and utility bots in account anomaly evaluations", () => {
+    const sysBots = [
+      { id: "bot-1", platform: "reddit", handle: "AutoModerator", bio: "", follower_count: 1, verified: false },
+      { id: "bot-2", platform: "reddit", handle: "@welcome-bot-neo", bio: "", follower_count: 2, verified: false },
+    ];
+    const events = [
+      { author_id: "bot-1" },
+      { author_id: "bot-1" },
+      { author_id: "bot-1" },
+      { author_id: "bot-2" },
+      { author_id: "bot-2" },
+    ];
+    const res = computeAccountAnomalies(sysBots, events);
+    assert.equal(res.score, 0);
+    assert.equal(res.authorEvaluations.length, 0);
+  });
 });

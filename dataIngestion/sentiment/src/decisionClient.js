@@ -13,14 +13,16 @@
  *     keys are exhausted, cooling, or errored.
  */
 
+import { createHash } from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { TypeSafeClient, choice as jevChoice, noul as jevNoul } from '@typesafe-ai/sdk';
 
 const DECISION_MODE = String(process.env.DECISION_MODE || 'hybrid').toLowerCase();
 const GEMINI_DECISION_MODEL = process.env.GEMINI_DECISION_MODEL || 'gemini-decision-1';
-const DECISION_TIMEOUT_MS = parseInt(process.env.DECISION_TIMEOUT_MS || process.env.JEV_TIMEOUT_MS || '15000', 10);
+const DECISION_TIMEOUT_MS = parseInt(process.env.DECISION_TIMEOUT_MS || process.env.JEV_TIMEOUT_MS || '25000', 10);
 const DECISION_COOLING_S = parseInt(process.env.DECISION_COOLING_S || process.env.LLM_DEFAULT_COOLING_S || '60', 10);
 const DECISION_TRANSIENT_COOLING_S = parseInt(process.env.DECISION_TRANSIENT_COOLING_S || '20', 10);
+const POST_DECISION_CACHE_TTL_S = Math.max(300, parseInt(process.env.POST_DECISION_CACHE_TTL_S || '21600', 10));
 
 const clientCache = new Map();
 let decisionRrCursor = 0;
@@ -236,7 +238,7 @@ export async function callGeminiDecision({ input, questions, cacheRedis, timeout
 /**
  * Maps neutral Aperture batch decision specs onto Gemini Decision API `questions`.
  */
-export function buildGeminiBatchQuestions(candidatePool, taxonomy, stanceTopK = 4) {
+export function buildGeminiBatchQuestions(candidatePool, taxonomy, stanceTopK = 12) {
   const narrativeCriteria = {
     z_none_of_these: 'None of the provided narratives fit this discussion.',
   };
@@ -282,14 +284,14 @@ export function buildGeminiBatchQuestions(candidatePool, taxonomy, stanceTopK = 
     const pid = String(p.id).trim();
     questions[`stance_${pid}`] = {
       type: 'choice',
-      instructions: `Collective stance toward this narrative: "${p.narrative_text}"`,
+      instructions: `Collective public stance toward the underlying subject, policy, or outcome in: "${p.narrative_text}" (choose "oppose" when posts criticize/complain/reject the subject, "support" when praising/endorsing, "neutral" for straight news reporting, "discussing" only for open debate/questions — do NOT mark criticism as "support"):`,
       criteria: taxonomy.stance,
     };
   }
   if (candidatePool.length > stanceTargets.length || stanceTargets.length === 0) {
     questions.stance = {
       type: 'choice',
-      instructions: 'What is the dominant stance of the discussion toward its primary narrative or subject?',
+      instructions: 'Dominant public stance toward the underlying subject, policy, or outcome (choose "oppose" for criticism/complaints, "support" for praise/endorsement, "neutral" for straight news, "discussing" only for open debate/questions):',
       criteria: taxonomy.stance,
     };
   }
@@ -369,7 +371,8 @@ export async function evaluateBatchWithHybridRouter({
 
   if (canTryGemini) {
     try {
-      const { questions, narTextById } = buildGeminiBatchQuestions(candidatePool, taxonomy, stanceTopK);
+      const geminiStanceTopK = Math.min(12, Math.max(stanceTopK, candidatePool.length));
+      const { questions, narTextById } = buildGeminiBatchQuestions(candidatePool, taxonomy, geminiStanceTopK);
       const raw = await callGeminiDecision({
         input: batchState,
         questions,
@@ -410,13 +413,27 @@ export async function evaluateBatchWithHybridRouter({
 }
 
 /**
- * 1-Call Deep Per-Post Reasoning Pass via `gemini-decision-1`:
- * Packs up to `posts.length * 3` questions (<= 150 questions on 50 posts, well
- * inside the 1,000-question shared-input limit) so the shared post payload is sent
- * once while checking:
- *   1) `rel_<i>`: Is the post genuinely on-topic for `trendLabel` (not spam/unrelated)?
- *   2) `nar_<i>`: Which sub-narrative UUID (`candidatePool`) does post `i` express?
- *   3) `stance_<i>`: What is post `i`'s stance (`support|oppose|neutral|discussing`)?
+ * Computes a compact, stable hash of the candidate narrative pool IDs so per-post
+ * classification caches automatically invalidate when a trend's pool changes.
+ */
+function buildPoolHash(candidatePool) {
+  const sig = candidatePool
+    .map((n) => String(n?.id || ''))
+    .filter(Boolean)
+    .sort()
+    .join(',');
+  return createHash('sha1').update(sig).digest('hex').slice(0, 12);
+}
+
+/**
+ * Multi-Call Chunked Per-Post Reasoning Pass via `gemini-decision-1`:
+ *   - Uses Redis per-post memoization so repeat scraper ticks only classify unseen posts.
+ *   - Evaluates uncached posts in `chunkSize`-sized batches (default 25 => <=100 questions/call)
+ *     to avoid 15s-25s timeouts while capturing:
+ *       1) `rel_<i>`: Is the post genuinely on-topic for `trendLabel` (not spam/unrelated)?
+ *       2) `nar_<i>`: Which sub-narrative UUID (`candidatePool`) does post `i` express?
+ *       3) `stance_<i>`: Subject-anchored stance (`support|oppose|neutral|discussing`)?
+ *       4) `sent_<i>`: Individual post sentiment (`positive|negative|neutral|mixed`)?
  */
 export async function refinePostsWithGeminiDecisions({
   trendLabel,
@@ -424,7 +441,9 @@ export async function refinePostsWithGeminiDecisions({
   candidatePool,
   taxonomy,
   cacheRedis,
-  maxPosts = 50,
+  maxPosts = 150,
+  chunkSize = 25,
+  bypassCache = false,
 }) {
   const keys = getGeminiDecisionKeys();
   if (keys.length === 0 || !Array.isArray(posts) || posts.length === 0 || !Array.isArray(candidatePool) || candidatePool.length === 0) {
@@ -433,6 +452,57 @@ export async function refinePostsWithGeminiDecisions({
 
   const targetPosts = posts.filter((p) => p?.postId && p?.text).slice(0, maxPosts);
   if (targetPosts.length === 0) return null;
+
+  const poolHash = buildPoolHash(candidatePool);
+  const normTrend = String(trendLabel || 'unknown').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 48);
+  const cacheKeys = targetPosts.map((p) => `post_decision:v1:${normTrend}:${poolHash}:${String(p.postId)}`);
+
+  const byPostId = new Map();
+  let spamFilteredCount = 0;
+  let cacheHits = 0;
+  const uncachedPosts = [];
+
+  if (!bypassCache && cacheRedis && typeof cacheRedis.get === 'function') {
+    try {
+      const cachedRawList =
+        typeof cacheRedis.mget === 'function'
+          ? await cacheRedis.mget(...cacheKeys)
+          : await Promise.all(cacheKeys.map((k) => cacheRedis.get(k)));
+      for (let idx = 0; idx < targetPosts.length; idx++) {
+        const raw = cachedRawList?.[idx];
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed.isOnTopic === 'boolean') {
+              const pid = String(targetPosts[idx].postId);
+              if (!parsed.isOnTopic) spamFilteredCount++;
+              byPostId.set(pid, { ...parsed, fromCache: true });
+              cacheHits++;
+              continue;
+            }
+          } catch {
+            // ignore malformed cache entry and re-evaluate
+          }
+        }
+        uncachedPosts.push(targetPosts[idx]);
+      }
+    } catch {
+      uncachedPosts.push(...targetPosts);
+    }
+  } else {
+    uncachedPosts.push(...targetPosts);
+  }
+
+  if (uncachedPosts.length === 0) {
+    return {
+      provider: 'gemini-decision-1',
+      usage: { input_tokens: 0, output_tokens: 0 },
+      spamFilteredCount,
+      apiCallsMade: 0,
+      cacheHits,
+      byPostId,
+    };
+  }
 
   const narrativeCriteria = {
     z_incidental: 'Passing mention, promotional noise, or does not match any sub-narrative above.',
@@ -443,71 +513,122 @@ export async function refinePostsWithGeminiDecisions({
     }
   }
 
-  const compactInput = JSON.stringify({
-    trend: trendLabel,
-    narratives: candidatePool.map((n) => ({ id: n.id, text: n.narrative_text })),
-    posts: targetPosts.map((p, idx) => ({
-      i: idx,
-      postId: String(p.postId),
-      platform: p.platform || 'unknown',
-      text: String(p.text || '').slice(0, 320),
-    })),
-  });
+  const safeChunkSize = Math.max(5, Math.min(35, Number(chunkSize) || 25));
+  const newCacheWrites = [];
+  let totalInTok = 0;
+  let totalOutTok = 0;
+  let apiCallsMade = 0;
+  let lastError = null;
 
-  const questions = {};
-  for (let i = 0; i < targetPosts.length; i++) {
-    const pid = String(targetPosts[i].postId);
-    questions[`rel_${i}`] = {
-      type: 'noul',
-      instructions: `Is post i=${i} (postId="${pid}") genuinely discussing "${trendLabel}" rather than unrelated spam or hijack noise?`,
-      criteria: {
-        true_description: 'On-topic social post genuinely reacting to or discussing the trend.',
-        false_description: 'Spam, promo, unrelated politics/links, or off-topic hashtag hijacking.',
-      },
-    };
-    questions[`nar_${i}`] = {
-      type: 'choice',
-      instructions: `Which narrative ID best fits post i=${i} (postId="${pid}")?`,
-      criteria: narrativeCriteria,
-    };
-    questions[`stance_${i}`] = {
-      type: 'choice',
-      instructions: `What is post i=${i}'s stance toward its matched narrative?`,
-      criteria: taxonomy.stance,
-    };
+  for (let start = 0; start < uncachedPosts.length; start += safeChunkSize) {
+    const chunk = uncachedPosts.slice(start, start + safeChunkSize);
+    const compactInput = JSON.stringify({
+      trend: trendLabel,
+      narratives: candidatePool.map((n) => ({ id: n.id, text: n.narrative_text })),
+      posts: chunk.map((p, idx) => ({
+        i: idx,
+        postId: String(p.postId),
+        platform: p.platform || 'unknown',
+        text: String(p.text || '').slice(0, 320),
+      })),
+    });
+
+    const questions = {};
+    for (let i = 0; i < chunk.length; i++) {
+      const pid = String(chunk[i].postId);
+      questions[`rel_${i}`] = {
+        type: 'noul',
+        instructions: `Is post i=${i} (postId="${pid}") genuinely discussing "${trendLabel}" rather than unrelated spam or hijack noise?`,
+        criteria: {
+          true_description: 'On-topic social post genuinely reacting to or discussing the trend.',
+          false_description: 'Spam, promo, unrelated politics/links, or off-topic hashtag hijacking.',
+        },
+      };
+      questions[`nar_${i}`] = {
+        type: 'choice',
+        instructions: `Which narrative ID best fits post i=${i} (postId="${pid}")?`,
+        criteria: narrativeCriteria,
+      };
+      questions[`stance_${i}`] = {
+        type: 'choice',
+        instructions: `Post i=${i}'s stance toward the underlying subject, policy, or outcome in its matched narrative (choose "oppose" for criticism/complaints/mockery, "support" for praise/endorsement, "neutral" for straight news/headlines, "discussing" only for balanced debate or open questions — do NOT label criticism as "support"):`,
+        criteria: taxonomy.stance,
+      };
+      questions[`sent_${i}`] = {
+        type: 'choice',
+        instructions: `Individual emotional sentiment of post i=${i} (postId="${pid}"):`,
+        criteria: taxonomy.sentiment,
+      };
+    }
+
+    try {
+      const res = await callGeminiDecision({
+        input: compactInput,
+        questions,
+        cacheRedis,
+      });
+      apiCallsMade++;
+      totalInTok += Number(res.usage?.input_tokens || 0);
+      totalOutTok += Number(res.usage?.output_tokens || 0);
+
+      for (let i = 0; i < chunk.length; i++) {
+        const pid = String(chunk[i].postId);
+        const relAns = res.answers[`rel_${i}`];
+        const narAns = res.answers[`nar_${i}`];
+        const stanceAns = res.answers[`stance_${i}`];
+        const sentAns = res.answers[`sent_${i}`];
+
+        const onTopicProb = relAns?.noul ?? 0.85;
+        const isOnTopic = onTopicProb >= 0.35;
+        if (!isOnTopic) spamFilteredCount++;
+
+        const entry = {
+          onTopicProb: Number(onTopicProb.toFixed(3)),
+          isOnTopic,
+          narrativeId: narAns?.choice && narAns.choice !== 'z_incidental' ? narAns.choice : null,
+          narrativeConfidence: Number((narAns?.confidence ?? 0).toFixed(3)),
+          stance: stanceAns?.choice || 'neutral',
+          sentimentLabel: sentAns?.choice || null,
+        };
+        byPostId.set(pid, entry);
+        newCacheWrites.push([`post_decision:v1:${normTrend}:${poolHash}:${pid}`, JSON.stringify(entry)]);
+      }
+    } catch (chunkErr) {
+      lastError = chunkErr;
+      // If later chunk hits quota/timeout, keep results already scored from earlier chunks
+      if (apiCallsMade === 0 && cacheHits === 0) {
+        throw chunkErr;
+      }
+      break;
+    }
   }
 
-  const res = await callGeminiDecision({
-    input: compactInput,
-    questions,
-    cacheRedis,
-  });
+  if (newCacheWrites.length > 0 && cacheRedis) {
+    try {
+      if (typeof cacheRedis.pipeline === 'function') {
+        const pipe = cacheRedis.pipeline();
+        for (const [k, v] of newCacheWrites) {
+          pipe.set(k, v, 'EX', POST_DECISION_CACHE_TTL_S);
+        }
+        await pipe.exec();
+      } else if (typeof cacheRedis.set === 'function') {
+        await Promise.all(newCacheWrites.map(([k, v]) => cacheRedis.set(k, v, 'EX', POST_DECISION_CACHE_TTL_S)));
+      }
+    } catch {
+      // non-fatal cache write failure
+    }
+  }
 
-  const byPostId = new Map();
-  let spamFilteredCount = 0;
-  for (let i = 0; i < targetPosts.length; i++) {
-    const pid = String(targetPosts[i].postId);
-    const relAns = res.answers[`rel_${i}`];
-    const narAns = res.answers[`nar_${i}`];
-    const stanceAns = res.answers[`stance_${i}`];
-
-    const onTopicProb = relAns?.noul ?? 0.85;
-    const isOnTopic = onTopicProb >= 0.35;
-    if (!isOnTopic) spamFilteredCount++;
-
-    byPostId.set(pid, {
-      onTopicProb: Number(onTopicProb.toFixed(3)),
-      isOnTopic,
-      narrativeId: narAns?.choice && narAns.choice !== 'z_incidental' ? narAns.choice : null,
-      narrativeConfidence: Number((narAns?.confidence ?? 0).toFixed(3)),
-      stance: stanceAns?.choice || 'discussing',
-    });
+  if (byPostId.size === 0 && lastError) {
+    throw lastError;
   }
 
   return {
     provider: 'gemini-decision-1',
-    usage: res.usage,
+    usage: { input_tokens: totalInTok, output_tokens: totalOutTok },
     spamFilteredCount,
+    apiCallsMade,
+    cacheHits,
     byPostId,
   };
 }

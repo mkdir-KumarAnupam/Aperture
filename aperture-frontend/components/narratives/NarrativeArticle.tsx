@@ -481,7 +481,7 @@ export function NarrativeArticle({
         </section>
 
         {/* §1 Momentum Over Time */}
-        <section id="nar-sec-1" className="reveal in slide-panel scroll-mt-24 pb-8">
+        <section id="nar-sec-1" className="reveal in slide-panel scroll-mt-28 pb-8">
           <SlideKicker label={cluster.label} />
           <div className="flex items-center gap-2.5 mb-4">
             <span className="marker">§1</span>
@@ -491,7 +491,7 @@ export function NarrativeArticle({
         </section>
 
         {/* §2 Mood & Stance (Waffle Matrix matching Emotional Signals) */}
-        <section id="nar-sec-2" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-24">
+        <section id="nar-sec-2" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-28">
           <SlideKicker label={cluster.label} />
           <div className="flex items-center gap-2.5 mb-2.5">
             <span className="marker">§2</span>
@@ -509,7 +509,7 @@ export function NarrativeArticle({
         </section>
 
         {/* §3 Connected Trends */}
-        <section id="nar-sec-3" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-24">
+        <section id="nar-sec-3" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-28">
           <SlideKicker label={cluster.label} />
           <div className="flex items-center justify-between gap-3 mb-5">
             <div className="flex items-center gap-2.5">
@@ -584,14 +584,14 @@ export function NarrativeArticle({
           )}
 
           {cluster.coordination && (
-            <div id="nar-sec-authenticity" className="scroll-mt-24">
+            <div id="nar-sec-authenticity" className="scroll-mt-28">
               <CoordinationPanel coordination={cluster.coordination} contextLabel="story cluster" />
             </div>
           )}
         </section>
 
         {/* §4 Story Angles */}
-        <section id="nar-sec-4" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-24">
+        <section id="nar-sec-4" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-28">
           <SlideKicker label={cluster.label} />
           <div className="flex items-center justify-between gap-3 mb-5">
             <div className="flex items-center gap-2.5">
@@ -689,7 +689,7 @@ export function NarrativeArticle({
         </section>
 
         {/* §5 Regional Spread */}
-        <section id="nar-sec-5" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-24">
+        <section id="nar-sec-5" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-28">
           <SlideKicker label={cluster.label} />
           <div className="flex flex-wrap items-center justify-between gap-3 mb-3 map-header">
             <div className="flex items-center gap-2.5">
@@ -836,7 +836,7 @@ export function NarrativeArticle({
 
         {/* §6 Related Stories */}
         {cluster.relatedClusters.length > 0 && (
-          <section id="nar-sec-6" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-24">
+          <section id="nar-sec-6" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 pb-8 scroll-mt-28">
             <SlideKicker label={cluster.label} />
             <div className="flex items-center justify-between gap-3 mb-5">
               <div className="flex items-center gap-2.5">
@@ -884,7 +884,7 @@ export function NarrativeArticle({
         )}
 
         {/* §7 What People Are Saying — matching TrendArticle feed component */}
-        <section id="nar-sec-7" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 scroll-mt-24">
+        <section id="nar-sec-7" className="reveal in slide-panel border-t border-[#DCE2EE] pt-8 scroll-mt-28">
           <SlideKicker label={cluster.label} />
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div className="flex items-center gap-2.5">

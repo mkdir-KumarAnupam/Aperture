@@ -1046,7 +1046,8 @@ body.presentation-mode {
 }
 body.presentation-mode nav,
 body.presentation-mode aside,
-body.presentation-mode header {
+body.presentation-mode header,
+body.presentation-mode .explore-link {
   display: none !important;
 }
 

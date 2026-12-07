@@ -2288,7 +2288,7 @@ async def _fetch_pullpush_submissions(
         if or_query and or_query != clean_kw:
             candidate_queries.append(or_query)
 
-    after_unix = int(recent_cutoff_dt().timestamp())
+    after_unix = (int(recent_cutoff_dt().timestamp()) // 3600) * 3600
     max_age_seconds = get_scrape_max_age_days() * 86400
     for q_idx, pp_query in enumerate(candidate_queries):
         if len(results) >= limit or time.monotonic() >= deadline:
@@ -2380,7 +2380,7 @@ async def _fetch_arctic_shift_search(
     last_rate_limit_exc: RedditRateLimitError | None = None
     deadline = time.monotonic() + 26.0
 
-    after_unix = int(recent_cutoff_dt().timestamp())
+    after_unix = (int(recent_cutoff_dt().timestamp()) // 3600) * 3600
 
     # Stage 1: Recent-100 posts across up to 10 relevant Indian subreddits (single-flight cached 300s)
     async def _run_stage1_feeds() -> tuple[list[dict], int, RedditRateLimitError | None]:
@@ -2505,13 +2505,12 @@ async def _fetch_arctic_shift_search(
         seen_comment_ids.add(cid)
         raw_comments.append(c_item)
 
-    # Stage 3: Targeted Arctic Shift full-text query (ASCII queries on top 2 subs when still sparse)
+    # Stage 3: Targeted Arctic Shift full-text query (ASCII queries on top 4 subs when sparse)
     total_so_far = len(raw_posts) + len(raw_comments)
     has_ascii_tokens = any(tok.isascii() and len(tok) >= 3 for tok in _extract_meaningful_tokens(primary_ascii))
     if (
         has_ascii_tokens
-        and len(raw_posts) == 0
-        and len(raw_comments) == 0
+        and len(raw_posts) < min(4, limit)
         and last_rate_limit_exc is None
         and time.monotonic() < deadline
     ):
@@ -2539,7 +2538,7 @@ async def _fetch_arctic_shift_search(
                         matched.append(item)
             return matched, 1
 
-        for sub in subreddits[:2]:
+        for sub in subreddits[:4]:
             if time.monotonic() >= deadline or len(raw_posts) >= limit:
                 break
             sub_items, p = await _search_one_sub(sub)

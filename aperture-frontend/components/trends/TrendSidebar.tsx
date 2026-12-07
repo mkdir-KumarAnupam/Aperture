@@ -368,7 +368,7 @@ export function TrendSidebar({
                   title={`Switch to ${t.name}`}
                 >
                   <div className="flex-grow min-w-0 pr-1">
-                    <span className="block text-[12.5px] font-semibold text-gray-800 break-words leading-snug group-hover:text-[#2F65D9] transition-colors">
+                    <span className="block text-[12.5px] font-semibold text-gray-800 truncate leading-snug group-hover:text-[#2F65D9] transition-colors">
                       {t.name}
                     </span>
                     <span className="block text-[10.5px] text-gray-500 mt-0.5 truncate font-medium">

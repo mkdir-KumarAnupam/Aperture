@@ -203,6 +203,19 @@ export interface NarrativeClusterDetail extends NarrativeClusterSummary {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function cleanProseText(raw: unknown): string {
+  const cleaned = String(raw || "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:Online\s+)?[Dd]iscussions\s+(?:primarily\s+)?(?:center|focus)\s+on\s+/i, "")
+    .replace(/,?\s+(?:often\s+)?(?:highlighting|underscoring)\s+/gi, ", focusing on ");
+  if (!cleaned) return "";
+  return /^[a-z]/.test(cleaned) ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : cleaned;
+}
+
 function normalizeSentiment(val: string | null | undefined): keyof BreakdownCounts | null {
   const s = String(val || "").toLowerCase().trim();
   if (!s) return null;
@@ -473,14 +486,34 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
     params.push(minTrends);
     havings.push(`COUNT(DISTINCT ntl.trend_id) >= $${params.length}`);
   }
+  let cutoffParamIdx: number | null = null;
   if (cutoffIso) {
     params.push(cutoffIso);
-    havings.push(`MAX(ntl.last_seen_at) >= $${params.length}::timestamptz`);
+    cutoffParamIdx = params.length;
+    havings.push(`MAX(ntl.last_seen_at) >= $${cutoffParamIdx}::timestamptz`);
   }
   const havingSql = havings.length > 0 ? `HAVING ${havings.join(" AND ")}` : "";
 
   const baseCte = `
-    WITH agg AS (
+    WITH pool_post_stats AS (
+      SELECT
+        mp.pool_id,
+        COUNT(DISTINCT nel.event_id)::int AS post_distinct_events,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(nel.stance, '')) IN ('support', 'supporting'))::int AS post_support,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(nel.stance, '')) IN ('oppose', 'against', 'critical'))::int AS post_oppose,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(nel.stance, '')) = 'neutral')::int AS post_neutral,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(nel.stance, '')) IN ('discussing', 'questioning'))::int AS post_discussing,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(nel.sentiment_label, '')) IN ('positive', 'pos'))::int AS post_pos,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(nel.sentiment_label, '')) IN ('negative', 'neg'))::int AS post_neg,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(nel.sentiment_label, '')) = 'neutral')::int AS post_neu,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(nel.sentiment_label, '')) IN ('mixed', 'uncertain'))::int AS post_mix
+      FROM narrative_pool_memberships mp
+      JOIN narrative_event_links nel ON nel.narrative_id = mp.narrative_id
+      WHERE mp.is_active = TRUE
+      ${cutoffParamIdx ? `AND nel.created_at >= $${cutoffParamIdx}::timestamptz` : ""}
+      GROUP BY mp.pool_id
+    ),
+    agg AS (
       SELECT
         p.id,
         p.status,
@@ -491,10 +524,18 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
         COALESCE(p.mean_cohesion, 1)::float8 AS mean_cohesion,
         p.updated_at,
         COUNT(DISTINCT ntl.trend_id)::int AS trend_count,
-        COALESCE(SUM(ntl.relevant_event_count), 0)::int AS total_events,
+        GREATEST(COALESCE(SUM(ntl.relevant_event_count), 0), MAX(COALESCE(pps.post_distinct_events, 0)))::int AS total_events,
         COALESCE(SUM(ntl.batch_count), 0)::int AS total_batches,
         MIN(ntl.first_seen_at) AS first_seen_at,
         MAX(ntl.last_seen_at) AS last_seen_at,
+        MAX(COALESCE(pps.post_support, 0))::int AS post_support,
+        MAX(COALESCE(pps.post_oppose, 0))::int AS post_oppose,
+        MAX(COALESCE(pps.post_neutral, 0))::int AS post_neutral,
+        MAX(COALESCE(pps.post_discussing, 0))::int AS post_discussing,
+        MAX(COALESCE(pps.post_pos, 0))::int AS post_pos,
+        MAX(COALESCE(pps.post_neg, 0))::int AS post_neg,
+        MAX(COALESCE(pps.post_neu, 0))::int AS post_neu,
+        MAX(COALESCE(pps.post_mix, 0))::int AS post_mix,
         MAX(npc.coordination_score)::float8 AS coordination_score,
         MAX(npc.authenticity_label) AS authenticity_label,
         MAX(npc.campaign_type) AS campaign_type,
@@ -514,6 +555,8 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
           'latestStance', ntl.latest_stance
         )) FILTER (WHERE t.id IS NOT NULL) AS raw_trends
       FROM narrative_pools p
+      LEFT JOIN pool_post_stats pps
+        ON pps.pool_id = p.id
       LEFT JOIN narrative_pool_memberships m
         ON m.pool_id = p.id AND m.is_active = TRUE
       LEFT JOIN narrative_trend_links ntl
@@ -577,22 +620,56 @@ export async function listNarrativeClusters(opts: ListClustersOptions = {}): Pro
       (a, b) => b.relevantEventCount - a.relevantEventCount
     );
 
-    const sentimentBreakdown: BreakdownCounts = { positive: 0, negative: 0, neutral: 0, mixed: 0 };
-    const stanceBreakdown: StanceBreakdownCounts = { support: 0, oppose: 0, neutral: 0, discussing: 0 };
+    const postStanceTotal =
+      Number(row.post_support || 0) +
+      Number(row.post_oppose || 0) +
+      Number(row.post_neutral || 0) +
+      Number(row.post_discussing || 0);
+    const postSentimentTotal =
+      Number(row.post_pos || 0) +
+      Number(row.post_neg || 0) +
+      Number(row.post_neu || 0) +
+      Number(row.post_mix || 0);
 
-    for (const tr of rawTrends) {
-      const weight = Math.max(1, tr.relevantEventCount || 1);
-      const sk = normalizeSentiment(tr.latestSentiment);
-      if (sk) sentimentBreakdown[sk] += weight;
-      const stk = normalizeStance(tr.latestStance);
-      if (stk) stanceBreakdown[stk] += weight;
+    const sentimentBreakdown: BreakdownCounts =
+      postSentimentTotal > 0
+        ? {
+            positive: Number(row.post_pos || 0),
+            negative: Number(row.post_neg || 0),
+            neutral: Number(row.post_neu || 0),
+            mixed: Number(row.post_mix || 0),
+          }
+        : { positive: 0, negative: 0, neutral: 0, mixed: 0 };
+
+    const stanceBreakdown: StanceBreakdownCounts =
+      postStanceTotal > 0
+        ? {
+            support: Number(row.post_support || 0),
+            oppose: Number(row.post_oppose || 0),
+            neutral: Number(row.post_neutral || 0),
+            discussing: Number(row.post_discussing || 0),
+          }
+        : { support: 0, oppose: 0, neutral: 0, discussing: 0 };
+
+    if (postSentimentTotal === 0 || postStanceTotal === 0) {
+      for (const tr of rawTrends) {
+        const weight = Math.max(1, tr.relevantEventCount || 1);
+        if (postSentimentTotal === 0) {
+          const sk = normalizeSentiment(tr.latestSentiment);
+          if (sk) sentimentBreakdown[sk] += weight;
+        }
+        if (postStanceTotal === 0) {
+          const stk = normalizeStance(tr.latestStance);
+          if (stk) stanceBreakdown[stk] += weight;
+        }
+      }
     }
 
     return {
       id: row.id,
       status: row.status,
-      label: row.label,
-      description: row.description,
+      label: cleanProseText(row.label),
+      description: cleanProseText(row.description),
       keywords: parseKeywords(row.keywords),
       narrativeCount: Number(row.narrative_count || 0),
       meanCohesion: Number(row.mean_cohesion || 1),
@@ -727,7 +804,7 @@ export async function getNarrativeClusterDetail(
   }
 
   const scopedParams: unknown[] = cutoffIso ? [p.id, cutoffIso] : [p.id];
-  const [membersRes, snapsRes, batchesRes, postsRes, mergesRes, relatedRes, platRes, geoRes, coordRes] = await Promise.all([
+  const [membersRes, snapsRes, batchesRes, postSignalsRes, postsRes, mergesRes, relatedRes, platRes, geoRes, coordRes] = await Promise.all([
     pool.query(
       `
         SELECT
@@ -794,6 +871,22 @@ export async function getNarrativeClusterDetail(
         JOIN narrative_batches nb ON nb.primary_narrative_id = m.narrative_id
         WHERE m.pool_id = $1 AND m.is_active = TRUE
         ${cutoffIso ? "AND nb.created_at >= $2::timestamptz" : ""}
+      `,
+      scopedParams
+    ),
+    pool.query(
+      `
+        SELECT
+          nel.narrative_id,
+          nel.stance,
+          nel.sentiment_label,
+          COUNT(*)::int AS cnt
+        FROM narrative_pool_memberships m
+        JOIN narrative_event_links nel ON nel.narrative_id = m.narrative_id
+        ${cutoffIso ? "JOIN events e ON e.id = nel.event_id" : ""}
+        WHERE m.pool_id = $1 AND m.is_active = TRUE
+        ${cutoffIso ? "AND COALESCE(e.published_at, e.observed_at) >= $2::timestamptz" : ""}
+        GROUP BY 1, 2, 3
       `,
       scopedParams
     ),
@@ -931,6 +1024,35 @@ export async function getNarrativeClusterDetail(
       .catch(() => ({ rows: [] as any[] })),
   ]);
 
+  const memberSignalMap = new Map<string, { sent: BreakdownCounts; stance: StanceBreakdownCounts }>();
+  const postSentimentBreakdown: BreakdownCounts = { positive: 0, negative: 0, neutral: 0, mixed: 0 };
+  const postStanceBreakdown: StanceBreakdownCounts = { support: 0, oppose: 0, neutral: 0, discussing: 0 };
+  let postSentCount = 0;
+  let postStanceCount = 0;
+
+  for (const ps of postSignalsRes.rows) {
+    const nid = String(ps.narrative_id || "");
+    const w = Math.max(1, Number(ps.cnt || 0));
+    if (nid && !memberSignalMap.has(nid)) {
+      memberSignalMap.set(nid, {
+        sent: { positive: 0, negative: 0, neutral: 0, mixed: 0 },
+        stance: { support: 0, oppose: 0, neutral: 0, discussing: 0 },
+      });
+    }
+    const sk = normalizeSentiment(ps.sentiment_label);
+    if (sk) {
+      postSentimentBreakdown[sk] += w;
+      postSentCount += w;
+      if (nid) memberSignalMap.get(nid)!.sent[sk] += w;
+    }
+    const stk = normalizeStance(ps.stance);
+    if (stk) {
+      postStanceBreakdown[stk] += w;
+      postStanceCount += w;
+      if (nid) memberSignalMap.get(nid)!.stance[stk] += w;
+    }
+  }
+
   const trendMap = new Map<string, NarrativeClusterTrendLink>();
   const memberNarratives: NarrativeMemberDetail[] = membersRes.rows.map((m) => {
     const mTrends = Array.isArray(m.trends) ? m.trends : [];
@@ -964,20 +1086,36 @@ export async function getNarrativeClusterDetail(
       }
     }
 
-    const mSentiment: BreakdownCounts = { positive: 0, negative: 0, neutral: 0, mixed: 0 };
-    const mStance: StanceBreakdownCounts = { support: 0, oppose: 0, neutral: 0, discussing: 0 };
-    for (const tr of mTrends) {
-      const w = Math.max(1, Number(tr.relevantEventCount || 1));
-      const sk = normalizeSentiment(tr.latestSentiment);
-      if (sk) mSentiment[sk] += w;
-      const stk = normalizeStance(tr.latestStance);
-      if (stk) mStance[stk] += w;
+    const mPostSig = memberSignalMap.get(String(m.id));
+    const hasMemberPostSent =
+      mPostSig && Object.values(mPostSig.sent).reduce((a, b) => a + b, 0) > 0;
+    const hasMemberPostStance =
+      mPostSig && Object.values(mPostSig.stance).reduce((a, b) => a + b, 0) > 0;
+
+    const mSentiment: BreakdownCounts = hasMemberPostSent
+      ? mPostSig!.sent
+      : { positive: 0, negative: 0, neutral: 0, mixed: 0 };
+    const mStance: StanceBreakdownCounts = hasMemberPostStance
+      ? mPostSig!.stance
+      : { support: 0, oppose: 0, neutral: 0, discussing: 0 };
+    if (!hasMemberPostSent || !hasMemberPostStance) {
+      for (const tr of mTrends) {
+        const w = Math.max(1, Number(tr.relevantEventCount || 1));
+        if (!hasMemberPostSent) {
+          const sk = normalizeSentiment(tr.latestSentiment);
+          if (sk) mSentiment[sk] += w;
+        }
+        if (!hasMemberPostStance) {
+          const stk = normalizeStance(tr.latestStance);
+          if (stk) mStance[stk] += w;
+        }
+      }
     }
 
     return {
       id: m.id,
-      title: m.title,
-      description: m.description,
+      title: cleanProseText(m.title),
+      description: cleanProseText(m.description),
       keywords: parseKeywords(m.keywords),
       assignedSimilarity: Number(m.assigned_similarity || 0),
       assignmentMethod: m.assignment_method,
@@ -1002,8 +1140,14 @@ export async function getNarrativeClusterDetail(
     (a, b) => b.relevantEventCount - a.relevantEventCount
   );
 
-  const sentimentBreakdown: BreakdownCounts = { positive: 0, negative: 0, neutral: 0, mixed: 0 };
-  const stanceBreakdown: StanceBreakdownCounts = { support: 0, oppose: 0, neutral: 0, discussing: 0 };
+  const sentimentBreakdown: BreakdownCounts =
+    postSentCount > 0
+      ? { ...postSentimentBreakdown }
+      : { positive: 0, negative: 0, neutral: 0, mixed: 0 };
+  const stanceBreakdown: StanceBreakdownCounts =
+    postStanceCount > 0
+      ? { ...postStanceBreakdown }
+      : { support: 0, oppose: 0, neutral: 0, discussing: 0 };
   const affectSums: Record<string, number> = {
     excitement: 0,
     supportive: 0,
@@ -1017,18 +1161,32 @@ export async function getNarrativeClusterDetail(
   if (batchesRes.rows.length > 0) {
     for (const b of batchesRes.rows) {
       const w = Math.max(1, Number(b.event_count || 1));
-      const sk = normalizeSentiment(b.sentiment_result);
-      if (sk) sentimentBreakdown[sk] += w;
-      const stk = normalizeStance(b.stance);
-      if (stk) stanceBreakdown[stk] += w;
+      if (postSentCount === 0) {
+        const sk = normalizeSentiment(b.sentiment_result);
+        if (sk) sentimentBreakdown[sk] += w;
+      }
+      if (postStanceCount === 0) {
+        const stk = normalizeStance(b.stance);
+        if (stk) stanceBreakdown[stk] += w;
+      }
       if (b.affect && typeof b.affect === "object") {
         const aff = b.affect as Record<string, unknown>;
+        const joyVal = Number(aff.joy ?? 0) || 0;
+        const hopeVal = Number(aff.hope ?? 0) || 0;
+        const excVal = Number(aff.excitement ?? 0) || 0;
+        const supBase = Number(aff.supportive ?? aff.trust ?? aff.approval ?? 0) || 0;
+        const anxVal = Number(aff.anxiety ?? aff.fear ?? aff.concern ?? 0) || 0;
+        const agVal =
+          (Number(aff.against ?? 0) || 0) +
+          (Number(aff.anger ?? 0) || 0) +
+          (Number(aff.outrage ?? 0) || 0) +
+          (Number(aff.sadness ?? 0) || 0) * 0.4;
         const rawMap: Record<string, number> = {
-          excitement: Number(aff.excitement ?? aff.joy ?? aff.optimism ?? 0) || 0,
-          supportive: Number(aff.supportive ?? aff.trust ?? aff.approval ?? 0) || 0,
-          anxiety: Number(aff.anxiety ?? aff.fear ?? aff.concern ?? 0) || 0,
+          excitement: excVal > 0 ? excVal + joyVal * 0.25 : joyVal * 0.5,
+          supportive: supBase > 0 ? supBase + hopeVal + joyVal * 0.5 : hopeVal + joyVal * 0.75,
+          anxiety: anxVal,
           sarcasm: Number(aff.sarcasm ?? aff.irony ?? aff.surprise ?? 0) || 0,
-          against: Number(aff.against ?? aff.anger ?? aff.disgust ?? 0) || 0,
+          against: agVal,
           neutral: Number(aff.neutral ?? 0) || 0,
         };
         const rowSum = Object.values(rawMap).reduce((a, n) => a + n, 0);
@@ -1040,13 +1198,17 @@ export async function getNarrativeClusterDetail(
         }
       }
     }
-  } else {
+  } else if (postSentCount === 0 || postStanceCount === 0) {
     for (const tr of trends) {
       const w = Math.max(1, tr.relevantEventCount || 1);
-      const sk = normalizeSentiment(tr.latestSentiment);
-      if (sk) sentimentBreakdown[sk] += w;
-      const stk = normalizeStance(tr.latestStance);
-      if (stk) stanceBreakdown[stk] += w;
+      if (postSentCount === 0) {
+        const sk = normalizeSentiment(tr.latestSentiment);
+        if (sk) sentimentBreakdown[sk] += w;
+      }
+      if (postStanceCount === 0) {
+        const stk = normalizeStance(tr.latestStance);
+        if (stk) stanceBreakdown[stk] += w;
+      }
     }
   }
 
@@ -1089,15 +1251,27 @@ export async function getNarrativeClusterDetail(
   }
 
   const dedupedPostsMap = new Map<string, NarrativeEvidencePost>();
+  const seenTextSigs = new Set<string>();
   for (const e of postsRes.rows) {
     if (dedupedPostsMap.has(e.id)) continue;
+    const cleanText = String(e.content_text || e.event_title || "").trim();
+    const coreText = cleanText
+      .replace(/\s+via\s+[^\n]+(?:https?:\/\/\S+)?\s*$/i, "")
+      .replace(/https?:\/\/\S+/gi, "")
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    const textSig = coreText.slice(0, 68);
+    if (textSig && seenTextSigs.has(textSig)) continue;
+    if (textSig) seenTextSigs.add(textSig);
     dedupedPostsMap.set(e.id, {
       id: e.id,
       platform: String(e.platform || "x"),
       authorHandle: String(e.author_handle || "unknown"),
       authorName: String(e.author_name || "Unknown"),
       authorVerified: Boolean(e.author_verified),
-      text: String(e.content_text || e.event_title || "").trim(),
+      text: cleanText,
       publishedAt: e.published_at ? new Date(e.published_at).toISOString() : null,
       url: extractPostUrl(e),
       likes: Number(e.likes || 0),
@@ -1107,12 +1281,18 @@ export async function getNarrativeClusterDetail(
       sentimentLabel: e.sentiment_label || null,
       stance: e.stance || null,
       trendLabel: String(e.trend_label || ""),
-      narrativeTitle: String(e.narrative_title || ""),
+      narrativeTitle: cleanProseText(e.narrative_title || ""),
     });
   }
   const evidencePosts: NarrativeEvidencePost[] = Array.from(dedupedPostsMap.values());
 
-  const totalEvents = trends.reduce((acc, t) => acc + t.relevantEventCount, 0);
+  const trendRelSum = trends.reduce((acc, t) => acc + t.relevantEventCount, 0);
+  const linkedDistinctEvents = platRes.rows.reduce((acc, pr) => acc + Number(pr.cnt || 0), 0);
+  const peakTimelineEvents = growthTimeline.reduce(
+    (mx, pt) => Math.max(mx, Number(pt.relevantEventCount || 0)),
+    0
+  );
+  const totalEvents = Math.max(trendRelSum, linkedDistinctEvents, evidencePosts.length, peakTimelineEvents);
   const totalBatches = trends.reduce((acc, t) => acc + t.batchCount, 0);
   const scaledSentiment = scaleBreakdownToTotal(sentimentBreakdown, Math.max(totalEvents, 100));
   const scaledStance = scaleBreakdownToTotal(stanceBreakdown, Math.max(totalEvents, 100));
@@ -1133,7 +1313,53 @@ export async function getNarrativeClusterDetail(
 
   let emotionMix: Record<string, number> | null = null;
   if (affectWeightTotal > 0) {
-    const rawEntries = Object.entries(affectSums);
+    const adjusted = { ...affectSums };
+    const sentTotal =
+      sentimentBreakdown.positive +
+      sentimentBreakdown.negative +
+      sentimentBreakdown.neutral +
+      sentimentBreakdown.mixed;
+    if (postSentCount > 0 && sentTotal > 0) {
+      const posFrac = (sentimentBreakdown.positive + sentimentBreakdown.mixed * 0.5) / sentTotal;
+      const negFrac = (sentimentBreakdown.negative + sentimentBreakdown.mixed * 0.5) / sentTotal;
+      const neuFrac = sentimentBreakdown.neutral / sentTotal;
+
+      const curPos = adjusted.excitement + adjusted.supportive;
+      const curNeg = adjusted.anxiety + adjusted.against;
+      const curNeu = adjusted.neutral + adjusted.sarcasm;
+      const totalAff = Math.max(0.0001, curPos + curNeg + curNeu);
+
+      // Reconcile coarse batch-level affect polarity to match post-level Mood Mix shares
+      const targetPos = posFrac * totalAff;
+      const targetNeg = negFrac * totalAff;
+      const targetNeu = neuFrac * totalAff;
+
+      if (curPos > 0) {
+        const s = targetPos / curPos;
+        adjusted.excitement *= s;
+        adjusted.supportive *= s;
+      } else {
+        adjusted.excitement = targetPos * 0.45;
+        adjusted.supportive = targetPos * 0.55;
+      }
+      if (curNeg > 0) {
+        const s = targetNeg / curNeg;
+        adjusted.anxiety *= s;
+        adjusted.against *= s;
+      } else {
+        adjusted.anxiety = targetNeg * 0.45;
+        adjusted.against = targetNeg * 0.55;
+      }
+      if (curNeu > 0) {
+        const s = targetNeu / curNeu;
+        adjusted.neutral *= s;
+        adjusted.sarcasm *= s;
+      } else {
+        adjusted.neutral = targetNeu;
+      }
+    }
+
+    const rawEntries = Object.entries(adjusted);
     const tot = rawEntries.reduce((acc, [, v]) => acc + v, 0);
     if (tot > 0) {
       emotionMix = {};
@@ -1225,8 +1451,8 @@ export async function getNarrativeClusterDetail(
     id: p.id,
     range,
     status: p.status,
-    label: p.label,
-    description: p.description,
+    label: cleanProseText(p.label),
+    description: cleanProseText(p.description),
     keywords: parseKeywords(p.keywords),
     narrativeCount: Number(p.narrative_count || memberNarratives.length),
     meanCohesion: p.mean_cohesion !== null ? Number(p.mean_cohesion) : 1,

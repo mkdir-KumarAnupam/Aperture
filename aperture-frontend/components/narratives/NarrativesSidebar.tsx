@@ -231,7 +231,9 @@ export function NarrativesSidebar({
               Where It Spread
             </p>
             <span className="text-[0.6875rem] font-semibold text-[#64748B]">
-              {activeCluster ? `${activeCluster.trendCount} trends` : "Live share"}
+              {activeCluster
+                ? `${activeCluster.trendCount} ${activeCluster.trendCount === 1 ? "trend" : "trends"}`
+                : "Live share"}
             </span>
           </div>
 

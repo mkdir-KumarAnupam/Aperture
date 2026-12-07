@@ -36,9 +36,9 @@ export function NavBar({
       className={
         isResearch
           ? isPaper
-            ? "top-0 z-40 sticky flex justify-between items-center bg-white/92 backdrop-blur-md px-6 py-2.5 border-[#DCE2EC] border-b shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_2px_0_#E3E8F1,0_10px_24px_-16px_rgba(15,23,42,0.14)] transition-colors duration-300"
-            : "top-0 z-40 sticky flex justify-between items-center bg-white/92 backdrop-blur-md px-6 py-2.5 border-gray-200/80 border-b shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_6px_20px_-14px_rgba(15,23,42,0.14)] transition-colors duration-300"
-          : "top-0 z-40 sticky flex justify-between items-center bg-white px-6 py-3 border-gray-200/80 border-b"
+            ? "top-0 z-40 sticky flex justify-between items-center gap-2 bg-white/92 backdrop-blur-md px-3.5 sm:px-6 py-2.5 border-[#DCE2EC] border-b shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_2px_0_#E3E8F1,0_10px_24px_-16px_rgba(15,23,42,0.14)] transition-colors duration-300"
+            : "top-0 z-40 sticky flex justify-between items-center gap-2 bg-white/92 backdrop-blur-md px-3.5 sm:px-6 py-2.5 border-gray-200/80 border-b shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_6px_20px_-14px_rgba(15,23,42,0.14)] transition-colors duration-300"
+          : "top-0 z-40 sticky flex justify-between items-center gap-2 bg-white px-4 sm:px-6 py-3 border-gray-200/80 border-b"
       }
     >
       <div className="flex items-center space-x-5">
@@ -211,7 +211,7 @@ export function NavBar({
         )}
       </div>
 
-      <div className="flex items-center gap-2.5 sm:gap-3">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 lg:gap-3 min-w-0 shrink-0">
         {rightSlot || (
           <>
             <span className="hidden sm:inline-flex items-center gap-1.5 bg-[#F4F5F7] border border-gray-200/80 px-3 py-1 rounded-xl text-gray-700 text-xs font-medium">
@@ -234,18 +234,19 @@ export function NavBar({
     {mounted &&
       isResearch &&
       createPortal(
-        <div className="md:hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1 rounded-full bg-white/95 backdrop-blur-md border border-[#DCE2EC] px-2 py-1 shadow-lg text-xs">
+        <div className="md:hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-0.5 sm:gap-1 max-w-[calc(100vw-24px)] overflow-x-auto whitespace-nowrap rounded-full bg-white/95 backdrop-blur-md border border-[#DCE2EC] px-1.5 py-1 shadow-lg text-[11.5px]">
           {[
             { label: "Overview", href: "/desk" },
             { label: "Trends", href: "/trends" },
             { label: "Narratives", href: "/narratives" },
             { label: "Health", href: "/health" },
+            ...(settingsEnabled ? [{ label: "Settings", href: "/settings" }] : []),
           ].map((item) => (
             <Link
               key={item.href}
               href={item.href}
               aria-current={activeTab === item.label ? "page" : undefined}
-              className={`px-2.5 py-1 rounded-full font-semibold transition-colors ${
+              className={`px-2 sm:px-2.5 py-1 rounded-full font-semibold transition-colors shrink-0 ${
                 activeTab === item.label
                   ? "bg-[#2F65D9] text-white"
                   : "text-gray-600 hover:text-gray-900"

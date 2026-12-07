@@ -139,6 +139,9 @@ function publishProducerTelemetry({
 
     const pipe = localSharedRedis.pipeline();
     pipe.hset(TELEMETRY_PRODUCER_KEY, fields);
+    if (!failed && !errorMessage && dispatchedFlows > 0) {
+      pipe.hdel(TELEMETRY_PRODUCER_KEY, "lastError", "lastErrorAt");
+    }
     if (pollDurationMs != null) {
       pipe.hincrby(TELEMETRY_PRODUCER_KEY, "totalPolls", 1);
       pipe.hincrby(TELEMETRY_PRODUCER_KEY, "totalPollMs", Math.round(pollDurationMs));

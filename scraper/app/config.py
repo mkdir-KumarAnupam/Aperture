@@ -98,7 +98,9 @@ def _load_x_accounts_pool() -> list[dict]:
 X_ACCOUNTS_POOL: list[dict] = _load_x_accounts_pool()
 X_AUTH_TOKEN: str | None = X_ACCOUNTS_POOL[0]["auth_token"] if X_ACCOUNTS_POOL else os.getenv("X_AUTH_TOKEN")
 X_CT0: str | None = X_ACCOUNTS_POOL[0]["ct0"] if X_ACCOUNTS_POOL else os.getenv("X_CT0")
-X_SEARCH_MIN_INTERVAL: float = max(4.0, float(os.getenv("X_SEARCH_MIN_INTERVAL", "10.0") or 10.0))
+X_SEARCH_MIN_INTERVAL: float = max(6.0, float(os.getenv("X_SEARCH_MIN_INTERVAL", "22.0") or 22.0))
+X_MAX_SEARCHES_PER_HOUR: int = max(4, int(os.getenv("X_MAX_SEARCHES_PER_HOUR", "18") or 18))
+X_SEARCH_CACHE_TTL_S: int = max(0, int(os.getenv("X_SEARCH_CACHE_TTL_S", "1200") or 1200))
 
 
 def _load_twitterapi_io_keys() -> list[str]:

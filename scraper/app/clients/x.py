@@ -10,8 +10,10 @@ Production rules:
 """
 
 import asyncio
+import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import math
 import random
 import time
 from types import SimpleNamespace
@@ -41,7 +43,9 @@ from app.config import (
     X_ACCOUNTS_POOL,
     X_AUTH_TOKEN,
     X_CT0,
+    X_MAX_SEARCHES_PER_HOUR,
     X_PROVIDER,
+    X_SEARCH_CACHE_TTL_S,
     X_SEARCH_MIN_INTERVAL,
     logger,
 )
@@ -63,6 +67,7 @@ class XAccountSlot:
     client: Client | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     last_search_at: float = 0.0
+    search_timestamps: list[float] = field(default_factory=list)
     cooldown_until: float = 0.0
     cooldown_reason: str = ""
     suspended: bool = False
@@ -111,11 +116,29 @@ def _ensure_twitterapi_slots() -> list[TwitterApiIoSlot]:
     return _twitterapi_slots
 
 
+def _has_available_twitterapi_slot() -> bool:
+    api_slots = _ensure_twitterapi_slots()
+    if not api_slots:
+        return False
+    now = time.monotonic()
+    for slot in api_slots:
+        if slot.cooldown_until <= now:
+            slot.exhausted = False
+            return True
+        if not slot.exhausted and slot.cooldown_until <= now:
+            return True
+    return False
+
+
 def _resolve_x_backend() -> str:
     """Resolve active X tweets/author backend ('twitterapi_io' or 'twikit')."""
     if X_PROVIDER == "twitterapi_io":
         return "twitterapi_io"
     if X_PROVIDER == "twikit":
+        return "twikit"
+    if _has_available_twitterapi_slot():
+        return "twitterapi_io"
+    if _ensure_x_slots():
         return "twikit"
     return "twitterapi_io" if _ensure_twitterapi_slots() else "twikit"
 
@@ -335,6 +358,15 @@ async def _run_with_x_rotation(operation: str, call_fn, *, enforce_spacing: bool
     for slot in slots:
         if slot.cooldown_until <= now:
             slot.suspended = False
+        slot.search_timestamps = [ts for ts in slot.search_timestamps if (now - ts) < 3600.0]
+        if enforce_spacing and len(slot.search_timestamps) >= X_MAX_SEARCHES_PER_HOUR:
+            oldest_age = now - slot.search_timestamps[0]
+            wait_s = max(30.0, 3600.0 - oldest_age + 5.0)
+            _mark_slot_cooldown(
+                slot,
+                wait_s,
+                f"[{slot.label}] hourly safety budget reached ({X_MAX_SEARCHES_PER_HOUR}/hr)",
+            )
 
     n = len(slots)
     rotated = [slots[(_x_slot_cursor + i) % n] for i in range(n)]
@@ -370,12 +402,15 @@ async def _run_with_x_rotation(operation: str, call_fn, *, enforce_spacing: bool
             async with slot.lock:
                 cur = time.monotonic()
                 if enforce_spacing:
-                    jitter = random.uniform(0.5, 2.2)
-                    target_gap = X_SEARCH_MIN_INTERVAL + jitter
+                    base_interval = max(X_SEARCH_MIN_INTERVAL, 20.0) if n == 1 else X_SEARCH_MIN_INTERVAL
+                    jitter = random.uniform(2.0, 6.5) if n == 1 else random.uniform(0.8, 2.8)
+                    target_gap = base_interval + jitter
                     gap = target_gap - (cur - slot.last_search_at)
                     if gap > 0:
-                        await asyncio.sleep(min(gap, 14.0))
-                    slot.last_search_at = time.monotonic()
+                        await asyncio.sleep(min(gap, 35.0))
+                    now_req = time.monotonic()
+                    slot.last_search_at = now_req
+                    slot.search_timestamps.append(now_req)
 
                 slot.last_graphql_error = ""
                 result = await call_fn(client, slot)
@@ -386,19 +421,19 @@ async def _run_with_x_rotation(operation: str, call_fn, *, enforce_spacing: bool
         except (TwikitAccountSuspended, TwikitAccountLocked) as exc:
             is_locked = isinstance(exc, TwikitAccountLocked)
             reason = f"[{slot.label}] account {'locked' if is_locked else 'suspended'} ({exc})"
-            _mark_slot_cooldown(slot, 1800.0, reason, suspended=True)
+            _mark_slot_cooldown(slot, 21600.0, reason, suspended=True)
             logger.warning("x_slot_suspended", extra={"slot": slot.label, "op": operation, "locked": is_locked, "reason": reason})
             last_exc = exc
         except (TwikitUnauthorized, TwikitForbidden) as exc:
             reason = f"[{slot.label}] unauthorized/expired ({exc})"
-            _mark_slot_cooldown(slot, 300.0, reason)
+            _mark_slot_cooldown(slot, 3600.0, reason)
             logger.warning("x_slot_auth_failed", extra={"slot": slot.label, "op": operation, "reason": reason})
             last_exc = exc
         except KeyError as key_exc:
             gql_err = slot.last_graphql_error or f"GraphQL missing key {key_exc}"
             is_susp = "susp" in gql_err.lower() or "productdisabled" in gql_err.lower()
             reason = f"[{slot.label}] {gql_err}"
-            _mark_slot_cooldown(slot, 1800.0 if is_susp else 180.0, reason, suspended=is_susp)
+            _mark_slot_cooldown(slot, 21600.0 if is_susp else 300.0, reason, suspended=is_susp)
             logger.warning(
                 "x_slot_graphql_error",
                 extra={"slot": slot.label, "op": operation, "suspended": is_susp, "reason": gql_err},
@@ -409,7 +444,7 @@ async def _run_with_x_rotation(operation: str, call_fn, *, enforce_spacing: bool
                 try:
                     if await slot.client._get_user_state() == "suspended":
                         reason = f"[{slot.label}] account suspended by X SearchTimeline gate"
-                        _mark_slot_cooldown(slot, 1800.0, reason, suspended=True)
+                        _mark_slot_cooldown(slot, 21600.0, reason, suspended=True)
                         logger.warning("x_slot_search_suspended", extra={"slot": slot.label, "op": operation})
                 except Exception:
                     pass
@@ -2029,6 +2064,84 @@ async def _fetch_twitterapi_io_author(clean_handle: str) -> dict:
     return _build_x_author_profile_payload(user)
 
 
+_x_search_cache: dict[tuple[str, int], tuple[float, dict]] = {}
+_X_SEARCH_CACHE_MAX = 200
+
+
+def _syndication_token(tweet_id: str) -> str:
+    val = (int(tweet_id) / 1e15) * math.pi
+    base36_digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    int_part = int(val)
+    frac = val - int_part
+    out = ""
+    while int_part > 0:
+        out = base36_digits[int_part % 36] + out
+        int_part //= 36
+    out = out or "0"
+    frac_chars = []
+    for _ in range(12):
+        frac *= 36
+        d = int(frac)
+        frac_chars.append(base36_digits[d])
+        frac -= d
+    return (out + "".join(frac_chars)).replace("0", "") or "x"
+
+
+async def _fetch_syndication_tweet_async(tweet_id: str) -> SimpleNamespace | None:
+    """Hydrate referenced quote/reply tweets unauthenticated to avoid burning X session quota."""
+    clean_id = str(tweet_id or "").strip()
+    if clean_id.startswith("x:"):
+        clean_id = clean_id[2:]
+    if not clean_id.isdigit():
+        return None
+    token = _syndication_token(clean_id)
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                "https://cdn.syndication.twimg.com/tweet-result",
+                params={"id": clean_id, "lang": "en", "token": token},
+            )
+            if resp.status_code != 200:
+                return None
+            raw = resp.json()
+            if not isinstance(raw, dict) or not raw.get("id_str"):
+                return None
+            user_raw = raw.get("user") if isinstance(raw.get("user"), dict) else {}
+            return SimpleNamespace(
+                id=raw.get("id_str"),
+                text=raw.get("text") or "",
+                full_text=raw.get("text") or "",
+                created_at=raw.get("created_at"),
+                created_at_datetime=None,
+                favorite_count=raw.get("favorite_count"),
+                retweet_count=raw.get("retweet_count"),
+                reply_count=raw.get("conversation_count"),
+                quote_count=None,
+                bookmark_count=None,
+                view_count=None,
+                lang=raw.get("lang"),
+                hashtags=[],
+                media=None,
+                urls=[],
+                user=_adapt_twitterapi_io_user({
+                    "id": user_raw.get("id_str"),
+                    "userName": user_raw.get("screen_name"),
+                    "name": user_raw.get("name"),
+                    "isBlueVerified": user_raw.get("is_blue_verified"),
+                    "profilePicture": user_raw.get("profile_image_url_https"),
+                }) if user_raw else None,
+                in_reply_to=None,
+                in_reply_to_user_id=None,
+                quote=None,
+                quoted_tweet=None,
+                retweeted_tweet=None,
+                possibly_sensitive=raw.get("possibly_sensitive"),
+                _data={},
+            )
+    except Exception:
+        return None
+
+
 async def fetch_x_tweets(
     keyword: str,
     limit: int = 30,
@@ -2064,8 +2177,29 @@ async def fetch_x_tweets(
                 "X tweet search limit must be >= 1"
             )
 
-        if _resolve_x_backend() == "twitterapi_io":
-            return await _fetch_twitterapi_io_tweets(keyword, limit)
+        cache_key = (keyword.strip().casefold(), limit)
+        if X_SEARCH_CACHE_TTL_S > 0:
+            cached = _x_search_cache.get(cache_key)
+            if cached and (time.monotonic() - cached[0]) < X_SEARCH_CACHE_TTL_S:
+                return copy.deepcopy(cached[1])
+
+        backend = _resolve_x_backend()
+        if backend == "twitterapi_io":
+            try:
+                res_payload = await _fetch_twitterapi_io_tweets(keyword, limit)
+                if X_SEARCH_CACHE_TTL_S > 0:
+                    if len(_x_search_cache) >= _X_SEARCH_CACHE_MAX:
+                        _x_search_cache.pop(next(iter(_x_search_cache)), None)
+                    _x_search_cache[cache_key] = (time.monotonic(), copy.deepcopy(res_payload))
+                return res_payload
+            except Exception as api_exc:
+                if X_PROVIDER == "auto" and _ensure_x_slots():
+                    logger.warning(
+                        "x_auto_failover_to_twikit",
+                        extra={"keyword": keyword, "reason": str(api_exc)[:180]},
+                    )
+                else:
+                    raise
 
         async def _search_with_retry(q: str):
             for attempt in range(2):
@@ -2082,26 +2216,11 @@ async def fetch_x_tweets(
                 except TwikitNotFound:
                     if attempt == 0:
                         await _refresh_x_graphql_endpoints()
-                        await asyncio.sleep(0.5)
+                        await asyncio.sleep(0.8)
                         continue
                     raise
 
-        try:
-            tweets = await _search_with_retry(_with_recent_since(keyword))
-        except (
-            TwikitTooManyRequests,
-            TwikitAccountLocked,
-            TwikitAccountSuspended,
-            TwikitUnauthorized,
-            TwikitForbidden,
-        ):
-            raise
-        except Exception as search_exc:
-            stripped_kw = keyword.strip()
-            if " " in stripped_kw and not (stripped_kw.startswith('"') and stripped_kw.endswith('"')):
-                tweets = await _search_with_retry(_with_recent_since(f'"{stripped_kw}"'))
-            else:
-                raise search_exc
+        tweets = await _search_with_retry(_with_recent_since(keyword))
 
         if tweets is None:
 
@@ -2162,7 +2281,7 @@ async def fetch_x_tweets(
                 )
 
         # ────────────────────────────────────────────────────────────────
-        # Relationship resolution
+        # Relationship resolution (unauthenticated syndication so Twikit quota stays safe)
         # ────────────────────────────────────────────────────────────────
 
         referenced_events = []
@@ -2172,19 +2291,7 @@ async def fetch_x_tweets(
         )[:2]:
 
             try:
-
-                lookup_id = str(
-                    tweet_id
-                )
-
-                if lookup_id.startswith("x:"):
-
-                    lookup_id = lookup_id[2:]
-
-                ref_t = await client.get_tweet_by_id(
-                    lookup_id
-                )
-
+                ref_t = await _fetch_syndication_tweet_async(str(tweet_id))
                 if not ref_t:
                     continue
 
@@ -2257,7 +2364,7 @@ async def fetch_x_tweets(
         # Platform-level response
         # ────────────────────────────────────────────────────────────────
 
-        return {
+        res_payload = {
             "status": "success" if events else "success_empty",
 
             "events": events,
@@ -2288,6 +2395,11 @@ async def fetch_x_tweets(
                 ),
             },
         }
+        if X_SEARCH_CACHE_TTL_S > 0:
+            if len(_x_search_cache) >= _X_SEARCH_CACHE_MAX:
+                _x_search_cache.pop(next(iter(_x_search_cache)), None)
+            _x_search_cache[cache_key] = (time.monotonic(), copy.deepcopy(res_payload))
+        return res_payload
 
     except HTTPException:
         raise
@@ -2402,7 +2514,22 @@ async def fetch_x_author(
 
     try:
         if _resolve_x_backend() == "twitterapi_io":
-            payload = await _fetch_twitterapi_io_author(clean_handle)
+            try:
+                payload = await _fetch_twitterapi_io_author(clean_handle)
+            except Exception as api_exc:
+                if X_PROVIDER == "auto" and _ensure_x_slots():
+                    logger.warning(
+                        "x_author_auto_failover_to_twikit",
+                        extra={"handle": clean_handle, "reason": str(api_exc)[:180]},
+                    )
+                    user = await _run_with_x_rotation(
+                        "get_user_by_screen_name",
+                        lambda client, _slot: client.get_user_by_screen_name(handle),
+                        enforce_spacing=True,
+                    )
+                    payload = _build_x_author_profile_payload(user)
+                else:
+                    raise
         else:
             user = await _run_with_x_rotation(
                 "get_user_by_screen_name",

@@ -374,19 +374,22 @@ function fmtCompact(n: number): string {
 }
 
 function cleanErrorSummary(raw: string): string {
-  const trimmed = raw.trim();
+  let trimmed = raw.trim();
   if (trimmed.startsWith("{")) {
     try {
       const parsed = JSON.parse(trimmed);
       const msg = parsed?.error?.message || parsed?.message;
       if (typeof msg === "string" && msg.trim()) {
-        return msg.replace(/\s+/g, " ").trim();
+        trimmed = msg.replace(/\s+/g, " ").trim();
       }
     } catch {
       // fall through
     }
   }
-  return trimmed;
+  return trimmed
+    .replace(/Connection[eE]rror/g, "Connection error")
+    .replace(/Timeout[eE]rror/g, "Timeout error")
+    .replace(/Reached the max retries per request limit \(which is \d+\)\.\s*Refer to "maxRetriesPerRequest" option for details\.?/i, "Upstash Redis transient connection retry limit reached");
 }
 
 interface HumanizedLog {
@@ -435,8 +438,11 @@ function humanizeLog(entry: HealthLogEntry): HumanizedLog {
   }
 
   // Format crisp short tag from code (e.g. DECISION_429_COOLDOWN -> Decision 429)
-  const tag = entry.code
+  const rawTagCode = entry.code
     .replace(/_COOLDOWN$/i, "")
+    .replace(/CONNECTIONERROR/i, "CONNECTION_ERROR")
+    .replace(/TIMEOUTERROR/i, "TIMEOUT_ERROR");
+  const tag = rawTagCode
     .replace(/_/g, " ")
     .toLowerCase()
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
@@ -1432,9 +1438,8 @@ export default function HealthReportPage() {
     if (prod.heartbeatAgeSec !== null && prod.heartbeatAgeSec > 60) {
       prodReasons.push(`last heartbeat ${prod.heartbeatAgeSec}s ago`);
     }
-    if (prod.failedPolls > 0) prodReasons.push(`${prod.failedPolls} failed polls`);
     if (prod.validationFailures > 0) prodReasons.push(`${prod.validationFailures} schema rejections`);
-    if (prod.lastError) prodReasons.push(cleanErrorSummary(prod.lastError));
+    if (prod.status !== "healthy" && prod.lastError) prodReasons.push(cleanErrorSummary(prod.lastError));
     const producerEngine = {
       level: prodAttnLevel,
       note: prodReasons.length > 0 ? prodReasons.join(" · ") : null,
@@ -2498,7 +2503,7 @@ export default function HealthReportPage() {
                           </p>
                         </div>
 
-                        <div className={`${tileSurface(report.producerStats.failedPolls > 0 || report.producerStats.validationFailures > 0 ? "warning" : "none")} p-3`}>
+                        <div className={`${tileSurface(report.producerStats.status !== "healthy" || report.producerStats.validationFailures > 0 ? "warning" : "none")} p-3`}>
                           <p className="text-[10px] uppercase tracking-wider text-[#838C9B] font-semibold">Polls / Reclaim</p>
                           <p className="text-[16px] font-bold text-[#111827] mt-1">
                             {fmtCompact(report.producerStats.totalPolls)}

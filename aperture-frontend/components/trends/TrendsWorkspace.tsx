@@ -473,7 +473,7 @@ function TrendsContent({
                   document.documentElement.requestFullscreen().catch(() => {});
                 }
               }}
-              className="flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[12.5px] font-semibold text-gray-800 hover:text-[#2F65D9] bg-[#F4F6FA] hover:bg-white px-2.5 xl:px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] hover:border-[#2F65D9]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] active:translate-y-px cursor-pointer"
+              className="hidden sm:flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[12.5px] font-semibold text-gray-800 hover:text-[#2F65D9] bg-[#F4F6FA] hover:bg-white px-2.5 xl:px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] hover:border-[#2F65D9]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] active:translate-y-px cursor-pointer"
             >
               <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -482,14 +482,15 @@ function TrendsContent({
               </svg>
               Present
             </button>
-            <div className="w-px h-4 bg-[#DCE2EC]"></div>
+            <div className="hidden md:block w-px h-4 bg-[#DCE2EC]"></div>
             <select
+              aria-label="Region filter"
               value={region}
               onChange={(e) => {
                 setRegion(e.target.value);
                 setSelectedState(null);
               }}
-              className="bg-[#F4F6FA] hover:bg-white border border-[#DCE2EC] text-xs font-medium rounded-xl px-2.5 py-1.5 text-gray-800 focus:border-[#2F65D9] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] cursor-pointer transition-all duration-200 whitespace-nowrap shrink-0"
+              className="hidden md:block bg-[#F4F6FA] hover:bg-white border border-[#DCE2EC] text-xs font-medium rounded-xl px-2.5 py-1.5 text-gray-800 focus:border-[#2F65D9] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] cursor-pointer transition-all duration-200 whitespace-nowrap shrink-0"
             >
               {REGIONS.map((r) => (
                 <option key={r} value={r}>
@@ -500,7 +501,7 @@ function TrendsContent({
             <div
               role="group"
               aria-label="Timeline window"
-              className="flex items-center shrink-0 bg-[#EEF1F6] border border-[#DCE2EC] rounded-xl p-0.5 text-xs font-medium text-gray-600 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)]"
+              className="hidden md:flex items-center shrink-0 bg-[#EEF1F6] border border-[#DCE2EC] rounded-xl p-0.5 text-xs font-medium text-gray-600 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)]"
             >
               {RANGES.map((r) => {
                 const isActive = range === r.id;
@@ -525,7 +526,68 @@ function TrendsContent({
         }
       />
 
-      <main className="relative z-10 max-w-[1180px] mx-auto w-full px-6 py-12 transition-all duration-500" id="mainLayout">
+      <main className="relative z-10 max-w-[1180px] mx-auto w-full px-4 sm:px-6 py-6 sm:py-12 pb-20 md:pb-12 transition-all duration-500" id="mainLayout">
+        <div className="md:hidden mb-4 flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <form onSubmit={handleHeaderSearchSubmit} className="flex-1 min-w-0 flex items-center bg-white border border-[#DCE2EC] focus-within:border-[#2F65D9] rounded-xl px-3 py-1.5 shadow-2xs">
+              <label htmlFor="trends-mobile-search" className="sr-only">Search trend or keyword</label>
+              <input
+                id="trends-mobile-search"
+                type="text"
+                value={headerSearch}
+                onChange={(e) => setHeaderSearch(e.target.value)}
+                placeholder="Search trends..."
+                className="bg-transparent text-xs text-gray-800 placeholder:text-gray-500 outline-none w-full min-w-0"
+              />
+              <button
+                type="submit"
+                disabled={loadingDetail}
+                className="text-[11px] font-semibold text-[#2F65D9] disabled:opacity-60 ml-1.5 shrink-0 cursor-pointer"
+              >
+                {loadingDetail ? "…" : "Go"}
+              </button>
+            </form>
+            <select
+              aria-label="Mobile region filter"
+              value={region}
+              onChange={(e) => {
+                setRegion(e.target.value);
+                setSelectedState(null);
+              }}
+              className="bg-white border border-[#DCE2EC] text-xs font-medium rounded-xl px-2.5 py-1.5 text-gray-800 shrink-0"
+            >
+              {REGIONS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div
+            role="group"
+            aria-label="Mobile timeline window"
+            className="flex items-center justify-between bg-[#EEF1F6] border border-[#DCE2EC] rounded-xl p-0.5 text-xs font-medium text-gray-600"
+          >
+            {RANGES.map((r) => {
+              const isActive = range === r.id;
+              return (
+                <button
+                  key={`mobile-${r.id}`}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => setRange(r.id)}
+                  className={`flex-1 py-1 rounded-[9px] whitespace-nowrap cursor-pointer transition-colors ${
+                    isActive
+                      ? "bg-white shadow-2xs font-bold text-gray-900"
+                      : "hover:text-gray-900"
+                  }`}
+                >
+                  {r.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         {notFoundQuery ? (
           <div className="trends-paper-card-3d rounded-2xl p-8 max-w-2xl">
             <p className="text-xs font-bold uppercase tracking-widest text-amber-700 mb-2">No exact database match</p>

@@ -1,5 +1,12 @@
 export type AuthenticityLabel = "Organic" | "Mixed" | "Coordinated Push";
 
+const KNOWN_SYSTEM_BOT_RE = /^(?:automoderator|auto[_-]?mod|welcome[_-]?bot(?:[_-]?neo)?|remindmebot|tweetposter|savevideo|savevideobot|videodownloadbot|reddit[_-]?mod(?:bot)?|sub[_-]?mod|mod[_-]?bot|anti[_-]?evil[_-]?operations|bot[_-]?sentinel)$/i;
+
+export function isKnownSystemBot(handle: unknown): boolean {
+  const normalized = String(handle || "").replace(/^@+/, "").trim();
+  return KNOWN_SYSTEM_BOT_RE.test(normalized);
+}
+
 export interface CoordinationScriptCluster {
   fingerprint: string;
   classification: string;
@@ -130,8 +137,8 @@ export function getAuthenticityTone(label: AuthenticityLabel) {
       textClass: "text-[#B45309]",
       badgeClass: "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]",
       barColor: "#D97706",
-      displayLabel: "Mixed",
-      shortLabel: "Mixed",
+      displayLabel: "Mixed Signals",
+      shortLabel: "Mixed Push",
     };
   }
   return {
@@ -179,33 +186,51 @@ export function mapCoordinationDetailRow(row: any): CoordinationIntelligence | n
   }
   const signals = (row.signals && typeof row.signals === "object" ? row.signals : {}) as CoordinationIntelligence["signals"];
   const evidence = (row.evidence && typeof row.evidence === "object" ? row.evidence : {}) as CoordinationIntelligence["evidence"];
+  const rawTopScripts = Array.isArray(evidence.topScripts) ? evidence.topScripts : [];
+  const topScripts = rawTopScripts.map((script) => ({
+    ...script,
+    sampleHandles: Array.isArray(script?.sampleHandles)
+      ? script.sampleHandles.filter((h) => !isKnownSystemBot(h))
+      : [],
+  }));
+  const rawRings = Array.isArray(evidence.amplifierRings) ? evidence.amplifierRings : [];
+  const amplifierRings = rawRings.filter((ring) => !isKnownSystemBot(ring?.handle));
+  const removedRingCount = Math.max(0, rawRings.length - amplifierRings.length);
+  const adjustedSignals =
+    removedRingCount > 0 && signals.ringAccountCount !== undefined
+      ? { ...signals, ringAccountCount: Math.max(0, Number(signals.ringAccountCount) - removedRingCount) }
+      : signals;
+  const rawRingCount =
+    adjustedSignals.ringCount !== undefined
+      ? Number(adjustedSignals.ringCount)
+      : adjustedSignals.ringAccountCount !== undefined
+        ? Number(adjustedSignals.ringAccountCount)
+        : undefined;
   return {
     score: Math.round(Number(row.coordination_score || 0) * 10) / 10,
     label: normalizeAuthenticityLabel(row.authenticity_label),
     campaignType: String(row.campaign_type || "organic"),
     confidence: Number(row.confidence || 0),
-    scriptSharePct: signals.scriptSharePct !== undefined ? Number(signals.scriptSharePct) : undefined,
+    scriptSharePct: adjustedSignals.scriptSharePct !== undefined ? Number(adjustedSignals.scriptSharePct) : undefined,
     ringCount:
-      signals.ringCount !== undefined
-        ? Number(signals.ringCount)
-        : signals.ringAccountCount !== undefined
-          ? Number(signals.ringAccountCount)
-          : undefined,
+      rawRingCount !== undefined && removedRingCount > 0 && adjustedSignals.ringCount !== undefined
+        ? Math.max(0, rawRingCount - removedRingCount)
+        : rawRingCount,
     peakBurstSharePct:
-      signals.peakBurstSharePct !== undefined ? Number(signals.peakBurstSharePct) : undefined,
+      adjustedSignals.peakBurstSharePct !== undefined ? Number(adjustedSignals.peakBurstSharePct) : undefined,
     flaggedTrendCount:
       row.flagged_trend_count !== undefined
         ? Number(row.flagged_trend_count)
-        : signals.flaggedTrendCount !== undefined
-          ? Number(signals.flaggedTrendCount)
+        : adjustedSignals.flaggedTrendCount !== undefined
+          ? Number(adjustedSignals.flaggedTrendCount)
           : undefined,
     analyzedEventCount: Number(row.analyzed_event_count || 0),
     analyzedAuthorCount: Number(row.analyzed_author_count || 0),
     analyzedAt: row.analyzed_at ? new Date(row.analyzed_at).toISOString() : null,
-    signals,
+    signals: adjustedSignals,
     evidence: {
-      topScripts: Array.isArray(evidence.topScripts) ? evidence.topScripts : [],
-      amplifierRings: Array.isArray(evidence.amplifierRings) ? evidence.amplifierRings : [],
+      topScripts,
+      amplifierRings,
       peakBurstWindow: evidence.peakBurstWindow || null,
       flaggedTrends: Array.isArray(evidence.flaggedTrends) ? evidence.flaggedTrends : [],
     },

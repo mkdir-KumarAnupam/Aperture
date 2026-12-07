@@ -2677,23 +2677,77 @@ async function persistSentimentSnapshot(snapshotId, sentiment) {
     return;
   }
 
+  let positiveCount = 0;
+  let neutralCount = 0;
+  let negativeCount = 0;
+
+  const assocs = Array.isArray(sentiment.eventAssociations) ? sentiment.eventAssociations : [];
+  if (assocs.length > 0) {
+    for (const a of assocs) {
+      const lbl = String(a?.sentimentLabel || '').toLowerCase();
+      if (lbl === 'positive') positiveCount++;
+      else if (lbl === 'negative') negativeCount++;
+      else if (lbl === 'neutral') neutralCount++;
+      else if (lbl === 'mixed') {
+        positiveCount += 0.5;
+        negativeCount += 0.5;
+      }
+    }
+    positiveCount = Math.round(positiveCount);
+    negativeCount = Math.round(negativeCount);
+    neutralCount = Math.round(neutralCount);
+  } else if (sentiment.distribution && typeof sentiment.distribution === 'object') {
+    const batchTotal = Math.max(
+      1,
+      Array.isArray(sentiment.batches)
+        ? sentiment.batches.reduce((sum, b) => sum + (Array.isArray(b.eventIds) ? b.eventIds.length : 0), 0)
+        : 100
+    );
+    const d = sentiment.distribution;
+    const mixedHalf = Number(d.mixed || 0) * 0.5;
+    positiveCount = Math.round((Number(d.positive || 0) + mixedHalf) * batchTotal);
+    negativeCount = Math.round((Number(d.negative || 0) + mixedHalf) * batchTotal);
+    neutralCount = Math.round(Number(d.neutral || 0) * batchTotal);
+  }
+
+  const totalCount = positiveCount + neutralCount + negativeCount;
+  const posPct = totalCount > 0 ? Number(((positiveCount / totalCount) * 100).toFixed(4)) : null;
+  const neuPct = totalCount > 0 ? Number(((neutralCount / totalCount) * 100).toFixed(4)) : null;
+  const negPct = totalCount > 0 ? Number(((negativeCount / totalCount) * 100).toFixed(4)) : null;
+  const polarityIndex =
+    totalCount > 0 ? Number(((positiveCount - negativeCount) / totalCount).toFixed(5)) : null;
+
   /*
    * Store the complete JEV sentiment analytics object directly
-   * into the 'data' JSONB column of trend_sentiment_snapshots.
+   * into the 'data' JSONB column of trend_sentiment_snapshots,
+   * alongside normalized scalar counts & percentages for SQL queries.
    */
   const query = `
     INSERT INTO trend_sentiment_snapshots (
       snapshot_id,
+      positive_count,
+      neutral_count,
+      negative_count,
+      positive_percentage,
+      neutral_percentage,
+      negative_percentage,
+      polarity_index,
       data
     )
     VALUES (
-      $1,
-      $2
+      $1, $2, $3, $4, $5, $6, $7, $8, $9
     )
     ON CONFLICT (
       snapshot_id
     )
     DO UPDATE SET
+      positive_count = EXCLUDED.positive_count,
+      neutral_count = EXCLUDED.neutral_count,
+      negative_count = EXCLUDED.negative_count,
+      positive_percentage = EXCLUDED.positive_percentage,
+      neutral_percentage = EXCLUDED.neutral_percentage,
+      negative_percentage = EXCLUDED.negative_percentage,
+      polarity_index = EXCLUDED.polarity_index,
       data = EXCLUDED.data
   `;
 
@@ -2701,6 +2755,13 @@ async function persistSentimentSnapshot(snapshotId, sentiment) {
     query,
     [
       snapshotId,
+      positiveCount,
+      neutralCount,
+      negativeCount,
+      posPct,
+      neuPct,
+      negPct,
+      polarityIndex,
       JSON.stringify(sentiment),
     ],
   );
@@ -2740,19 +2801,35 @@ async function persistNarrativeIntelligence({ trend, collection, snapshot, persi
     if (!ns?.id || !ns?.description) continue;
     const normKey = normalizeKey(ns.description);
     const titleVal = ns.title || ns.description.slice(0, 88);
-    const upNar = await queryWithTimeout(
-      `
-        INSERT INTO narratives (id, title, description, normalized_key, keywords, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5::jsonb, NOW(), NOW())
-        ON CONFLICT (normalized_key)
-        DO UPDATE SET
-          title = COALESCE(EXCLUDED.title, narratives.title),
-          updated_at = NOW()
-        RETURNING id
-      `,
-      [ns.id, titleVal, ns.description, normKey, JSON.stringify(ns.keywords || [])],
+    const existingNar = await queryWithTimeout(
+      `SELECT id FROM narratives WHERE id = $1 OR normalized_key = $2 LIMIT 1`,
+      [ns.id, normKey],
     );
-    const resolvedNarId = upNar.rows[0]?.id || ns.id;
+    let resolvedNarId = existingNar.rows[0]?.id;
+    if (resolvedNarId) {
+      await queryWithTimeout(
+        `UPDATE narratives SET title = COALESCE($2, title), updated_at = NOW() WHERE id = $1`,
+        [resolvedNarId, titleVal],
+      );
+    } else {
+      const upNar = await queryWithTimeout(
+        `
+          INSERT INTO narratives (id, title, description, normalized_key, keywords, created_at, updated_at)
+          VALUES ($1, $2, $3, $4, $5::jsonb, NOW(), NOW())
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        `,
+        [ns.id, titleVal, ns.description, normKey, JSON.stringify(ns.keywords || [])],
+      );
+      resolvedNarId = upNar.rows[0]?.id;
+      if (!resolvedNarId) {
+        const retrySel = await queryWithTimeout(
+          `SELECT id FROM narratives WHERE id = $1 OR normalized_key = $2 LIMIT 1`,
+          [ns.id, normKey],
+        );
+        resolvedNarId = retrySel.rows[0]?.id || ns.id;
+      }
+    }
     canonicalNarIdMap.set(ns.id, resolvedNarId);
     if (!persistedNarratives.has(resolvedNarId)) {
       persistedNarratives.set(resolvedNarId, {
@@ -3827,23 +3904,32 @@ function buildBaselineDemographicPriors(events = []) {
   const total = platCounts.x + platCounts.reddit + platCounts.telegram || 1;
   const redditShare = platCounts.reddit / total;
   const tgShare = platCounts.telegram / total;
+  const xShare = platCounts.x / total;
+
+  const male = Math.min(72, Math.max(46, Math.round(54 + redditShare * 11 - xShare * 3)));
+  const unspecified = Math.min(18, Math.max(6, Math.round(7 + tgShare * 6)));
+  const female = Math.max(12, 100 - male - unspecified);
+
+  const generalPct = Math.round(49 + xShare * 8);
+  const creatorsPct = Math.round(27 + tgShare * 5);
+  const studentsPct = Math.max(10, 100 - generalPct - creatorsPct);
 
   return {
     ageDistribution: normalizePercentMap(
       {
         "13–17": Math.round(9 + redditShare * 4),
-        "18–24": Math.round(35 + redditShare * 10),
-        "25–34": Math.round(32 + (1 - tgShare) * 4),
-        "35–44": 16,
-        "45+": 8,
+        "18–24": Math.round(34 + redditShare * 11),
+        "25–34": Math.round(31 + (1 - tgShare) * 5),
+        "35–44": Math.round(17 + tgShare * 3),
+        "45+": Math.round(9 - redditShare * 2),
       },
       ["13–17", "18–24", "25–34", "35–44", "45+"],
     ),
-    genderDistribution: { Male: 58, Female: 34, Unspecified: 8 },
+    genderDistribution: { Male: male, Female: female, Unspecified: unspecified },
     professionalInterests: [
-      { cohort: "General Public", count: Math.max(1, events.length), pct: 55 },
-      { cohort: "Creators", count: 1, pct: 25 },
-      { cohort: "Students", count: 1, pct: 20 },
+      { cohort: "General Public", count: Math.max(1, events.length), pct: generalPct },
+      { cohort: "Creators", count: 1, pct: creatorsPct },
+      { cohort: "Students", count: 1, pct: studentsPct },
     ],
   };
 }
@@ -3886,20 +3972,19 @@ async function resolveInferredDemographics(trendLabel, profiles = [], events = [
     if (llmData) {
       const llmAges = normalizePercentMap(llmData.ageDistribution, ["13–17", "18–24", "25–34", "35–44", "45+"]);
       const llmGender = normalizePercentMap(llmData.genderDistribution, ["Male", "Female", "Unspecified"]);
-      const llmCohorts = Array.isArray(llmData.cohorts)
-        ? llmData.cohorts
-            .map((c) => String(c || "").trim())
-            .filter(Boolean)
-            .slice(0, 5)
-            .map((cohort, idx, arr) => ({
-              cohort,
-              count: arr.length - idx,
-              pct: Math.max(10, Math.round(100 / arr.length)),
-            }))
+      const cohortWeights = Array.isArray(llmData.cohorts)
+        ? llmData.cohorts.map((c) => String(c || "").trim()).filter(Boolean).slice(0, 5)
+        : [];
+      const weightSum = cohortWeights.reduce((acc, _c, i) => acc + (cohortWeights.length - i + 0.5), 0) || 1;
+      const llmCohorts = cohortWeights.length
+        ? cohortWeights.map((cohort, idx, arr) => ({
+            cohort,
+            count: arr.length - idx,
+            pct: Math.max(8, Math.round(((arr.length - idx + 0.5) / weightSum) * 100)),
+          }))
         : null;
 
       if (!ageDistribution && llmAges) ageDistribution = llmAges;
-      else if (llmAges) ageDistribution = llmAges;
       if (!genderDistribution && llmGender) genderDistribution = llmGender;
       if ((!professionalInterests || professionalInterests.length < 2) && llmCohorts?.length) {
         professionalInterests = llmCohorts;

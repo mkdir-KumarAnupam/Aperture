@@ -333,8 +333,8 @@ function AccountAvatar({
           {initials}
         </span>
       )}
-      <span className="absolute -bottom-0.5 -right-0.5 ring-2 ring-white rounded-full">
-        <PlatformIcon platform={node.platform} size="xs" shape="circle" className="!w-3.5 !h-3.5" />
+      <span className="absolute -bottom-1 -right-1 ring-2 ring-white rounded-full">
+        <PlatformIcon platform={node.platform} size="xs" shape="circle" className="!w-3 !h-3" />
       </span>
     </div>
   );
@@ -1341,20 +1341,20 @@ export function TrendNetwork({
                   />
                 ) : (
                   <span
-                    className="font-bold tracking-tight select-none leading-none group-hover:scale-105 transition-transform"
+                    className="relative z-0 font-bold tracking-tight select-none leading-none group-hover:scale-105 transition-transform"
                     style={{
                       color: txtCol,
-                      fontSize: isExpanded ? (isKol ? "11.5px" : "10px") : isKol ? "12px" : "10.5px",
+                      fontSize: isExpanded ? (isKol ? "10.5px" : "9px") : isKol ? "11px" : "9.5px",
                     }}
                   >
                     {initials}
                   </span>
                 )}
 
-                {/* Subtle Platform Rim Dot pushed neatly to outer corner */}
+                {/* Subtle Platform Rim Dot pushed outside outer rim */}
                 <span
                   aria-hidden="true"
-                  className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-[1.5px] ring-white pointer-events-none"
+                  className="absolute -bottom-1 -right-1 z-10 w-2 h-2 rounded-full ring-[1.5px] ring-white pointer-events-none"
                   style={{
                     backgroundColor:
                       n.platform === "reddit"
@@ -1370,7 +1370,7 @@ export function TrendNetwork({
                 {showVerified && (
                   <span
                     title="Verified Hub"
-                    className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#2F65D9] ring-[1.5px] ring-white flex items-center justify-center pointer-events-none"
+                    className="absolute -top-1 -right-1 z-10 w-3.5 h-3.5 rounded-full bg-[#2F65D9] ring-[1.5px] ring-white flex items-center justify-center pointer-events-none"
                   >
                     <svg width="8" height="8" viewBox="0 0 12 12" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                       <polyline points="2.5 6.2 5 8.6 9.5 3.6" />

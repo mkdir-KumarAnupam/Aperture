@@ -39,10 +39,10 @@ export const TAXONOMY = {
    * toward a specific narrative statement.
    */
   stance: {
-    "support": "Advocates for, praises, endorses, or promotes the narrative claim or policy",
-    "oppose": "Criticizes, condemns, rejects, or argues against the narrative claim or policy",
-    "neutral": "Expresses an explicitly balanced, detached, or non-committal observation",
-    "discussing": "Reports on, shares information, or debates the topic without personally endorsing or condemning it"
+    "support": "Endorses, praises, defends, celebrates, or argues in favor of the subject, policy, decision, or outcome (choose \"oppose\" — not \"support\" — if posts attack or criticize the subject)",
+    "oppose": "Criticizes, condemns, mocks, rejects, warns against, or complains about the subject, policy, decision, or outcome",
+    "discussing": "Actively debates pros and cons, weighs trade-offs, asks open questions, or speculates without taking a clear side",
+    "neutral": "Pure news headline, wire summary, official announcement, or factual report with no personal opinion or endorsement"
   },
 
   /**

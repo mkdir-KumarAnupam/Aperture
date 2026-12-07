@@ -147,7 +147,7 @@ function buildLegacyQuestionsForComparison(pool) {
       `Does the discussion meaningfully participate in this narrative: "${p.narrative_text}"?`
     );
     questions[`stance_${p.id}`] = choice(
-      `Toward this narrative "${p.narrative_text}":`,
+      `Public stance toward the underlying subject, policy, or outcome in "${p.narrative_text}" (use "oppose" for criticism/complaints, "support" for praise/backing, "neutral" for straight news, "discussing" for balanced debate):`,
       TAXONOMY.stance
     );
   }

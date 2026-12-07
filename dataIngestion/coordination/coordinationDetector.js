@@ -16,6 +16,12 @@ const GIVEAWAY_CUE_RE =
 
 const DIGIT_TAIL_HANDLE_RE = /[0-9]{4,}$/;
 const MULTI_URL_RE = /https?:\/\/\S+|t\.co\/\S+|www\.\S+/gi;
+const KNOWN_SYSTEM_BOT_RE = /^(?:automoderator|auto[_-]?mod|welcome[_-]?bot(?:[_-]?neo)?|remindmebot|tweetposter|savevideo|savevideobot|videodownloadbot|reddit[_-]?mod(?:bot)?|sub[_-]?mod|mod[_-]?bot|anti[_-]?evil[_-]?operations|bot[_-]?sentinel)$/i;
+
+function isKnownSystemBot(handle) {
+  const normalized = String(handle || "").replace(/^@+/, "").trim();
+  return KNOWN_SYSTEM_BOT_RE.test(normalized);
+}
 const MENTION_RE = /(^|\s)@[a-z0-9_]{1,30}\b/gi;
 const RT_PREFIX_RE = /^rt\s+@?[a-z0-9_]+\s*:\s*/i;
 const PUNCT_EDGE_RE = /^[\s\-:|.,;!?'"`~]+|[\s\-:|.,;!?'"`~]+$/g;
@@ -370,11 +376,14 @@ function computeAccountAnomalies(authors, events) {
   let createdKnownCount = 0;
   let multiPostLowReachCount = 0;
   let suspiciousAuthors = 0;
+  let evaluatedAuthors = 0;
   const authorEvaluations = [];
 
   for (const author of authors) {
     const id = String(author.id);
     const handle = String(author.handle || "").replace(/^@/, "").trim();
+    if (isKnownSystemBot(handle)) continue;
+    evaluatedAuthors += 1;
     const bio = author.bio ? String(author.bio).trim() : "";
     const followers = author.follower_count !== null && author.follower_count !== undefined
       ? Number(author.follower_count)
@@ -446,8 +455,9 @@ function computeAccountAnomalies(authors, events) {
   const emptyBioRatePct = xOrProfileCount > 0 ? round1((emptyBioCount / xOrProfileCount) * 100) : 0;
   const lowFollowerRatePct = followerKnownCount >= 5 ? round1((lowFollowerCount / followerKnownCount) * 100) : 0;
   const youngAccountRatePct = createdKnownCount >= 5 ? round1((youngAccountCount / createdKnownCount) * 100) : null;
-  const multiPostSpamRatePct = round1((multiPostLowReachCount / authors.length) * 100);
-  const suspiciousAuthorPct = round1((suspiciousAuthors / authors.length) * 100);
+  const evaluatedDenominator = Math.max(evaluatedAuthors, 1);
+  const multiPostSpamRatePct = round1((multiPostLowReachCount / evaluatedDenominator) * 100);
+  const suspiciousAuthorPct = round1((suspiciousAuthors / evaluatedDenominator) * 100);
 
   // Subtract baseline 15% natural digit-tail handle floor in India before scoring
   const excessDigitTail = Math.max(0, digitTailRatePct - 15);
@@ -580,6 +590,10 @@ async function computeCrossTrendRings(pgPool, trendId, authorIds) {
       JOIN trends t ON t.id = te.trend_id
       WHERE COALESCE(a.verified, false) = false
         AND COALESCE(a.follower_count, 0) < 25000
+        AND LOWER(REGEXP_REPLACE(COALESCE(a.handle, ''), '^@+', '')) NOT IN (
+          'automoderator', 'auto_mod', 'auto-mod', 'welcome-bot-neo', 'welcomebot',
+          'remindmebot', 'tweetposter', 'savevideo', 'savevideobot', 'videodownloadbot'
+        )
       GROUP BY e.author_id, a.handle, a.platform, a.follower_count, a.verified, a.bio
       HAVING COUNT(DISTINCT te.trend_id) >= 3
     )
@@ -601,6 +615,7 @@ async function computeCrossTrendRings(pgPool, trendId, authorIds) {
   // Measure how many non-verified cross-trend repeaters belong to this trend
   const ringAccounts = rows.filter((r) => {
     const handle = String(r.handle || "");
+    if (isKnownSystemBot(handle)) return false;
     const emptyBio = !r.bio || String(r.bio).trim().length === 0;
     const lowReach = r.follower_count === null || Number(r.follower_count) < 2500;
     const digitTail = DIGIT_TAIL_HANDLE_RE.test(handle);

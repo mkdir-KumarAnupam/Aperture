@@ -155,6 +155,12 @@ function getSentimentGeminiKeys() {
 /** Maximum number of posts included per batch evaluation context */
 const BATCH_POST_LIMIT = parseInt(process.env.BATCH_POST_LIMIT || '50', 10);
 
+/** Maximum number of posts evaluated by chunked per-post Gemini Decisions */
+const POST_REFINEMENT_LIMIT = Math.max(BATCH_POST_LIMIT, parseInt(process.env.POST_REFINEMENT_LIMIT || '150', 10));
+
+/** Posts per Gemini Decision chunk during per-post refinement (25 * 4 = 100 questions/call) */
+const POST_REFINEMENT_CHUNK_SIZE = Math.max(10, Math.min(35, parseInt(process.env.POST_REFINEMENT_CHUNK_SIZE || '25', 10)));
+
 /** Enable 1-call per-post Gemini Decisions spam filtering & semantic narrative linking */
 const DECISION_POST_LINKING = String(process.env.DECISION_POST_LINKING || 'true').toLowerCase() !== 'false';
 
@@ -239,6 +245,7 @@ const LLMFallbackSchema = z.object({
   newNarrative: z.string().nullable().optional(),
   title: z.string().nullable().optional(),
   keywords: z.array(z.string()).nullable().optional(),
+  sentiment: z.enum(['positive', 'negative', 'neutral', 'mixed']).nullable().optional(),
   stance: z.enum(['support', 'oppose', 'neutral', 'discussing']).nullable().optional(),
   clusters: z.array(NarrativeClusterSchema).nullable().optional(),
 }).refine(
@@ -400,19 +407,24 @@ function buildLLMFallbackPrompts(pool, state, { forceMultiAngle = false } = {}) 
 A trend is an overarching umbrella topic; underneath it, audiences hold separate focused conversations (for example: one celebrating excellence/legacy, one expressing grief/remorse, one criticizing corruption/politics/controversy).
 NEVER merge distinct angles into one broad umbrella narrative, and NEVER refuse with a single match.
 Do NOT invent vague filler or near-duplicate spam categories (such as "Bot spam", "Concentrated bot spam", "Hashtag spam", or "General chatter")—focus on concrete claims or, if a genuine scam/promo template dominates, group all such off-topic promos strictly under one title: "Automated Promotional & Tag Spam".
+Write titles and narrative sentences neutrally around the subject, policy, or event (e.g., "RBI Repo Rate Hike & EMI Impact", "Odegaard Big-Match Performance Debate", "Government Policy & Governance Debate") rather than baking "Criticism of..." or "Support for..." into the title.
+For stance: evaluate posture toward the underlying subject/policy/outcome — use "oppose" when posts criticize/complain/reject it, "support" when praising/endorsing it, "neutral" for straight news headlines, and "discussing" only for undecided two-sided debate or open questions.
 Even if EXISTING NARRATIVES has an umbrella summary, propose 2 to 4 focused, single-angle narratives capturing each genuine line of discussion in the batch (max 22 words each, ending with a period), along with a concise 3-6 word title and matching postIds.
+Plain prose only: NEVER use Markdown formatting (*, **, _, #) or AI filler ("highlighting...", "underscoring...", "Discussions center on").
 
 Respond ONLY in strict JSON:
 {"decision": "multi", "clusters": [{"title": "<3-6 word title>", "newNarrative": "<focused 1-sentence single-angle narrative ending with period>", "keywords": ["kw1", "kw2"], "sentiment": "positive|negative|neutral|mixed", "stance": "support|oppose|neutral|discussing", "eventIds": ["postId1", "postId2"]}]}`
     : `You are a narrative intelligence engine classifying a batch of social media posts against existing sub-narratives.
-- If existing narratives already cover the dominant line of discussion clearly, match the existing narrativeId.
-- Otherwise propose 1 to 3 distinct, single-angle sub-narratives (max 25 words each, ending with a period), each with a concise 3-6 word title and the postIds that belong to it.
+- If existing narratives already cover the dominant line of discussion clearly, match the existing narrativeId and include the batch's sentiment and stance.
+- Otherwise propose 1 to 3 distinct, single-angle sub-narratives (max 25 words each, ending with a period), each with a concise 3-6 word subject-neutral title and the postIds that belong to it.
 - Reuse exact canonical themes rather than spawning near-duplicate spam/noise titles (group unrelated promotional/bot spam under "Automated Promotional & Tag Spam").
+- Plain prose only: NEVER use Markdown formatting (*, **, _, #) or AI filler ("highlighting...", "underscoring...", "Discussions center on").
+- For stance: evaluate posture toward the underlying subject/policy/outcome ("oppose" for criticism/complaints/rejection, "support" for praise/endorsement, "neutral" for straight news relays, "discussing" only for undecided debate or open questions — never mark criticism as "support").
 
 Respond in strict JSON format using ONE of:
 1) {"decision": "multi", "clusters": [{"narrativeId": "<optional existing id if matched>", "title": "<3-6 word title>", "newNarrative": "<complete 1-sentence angle ending with period>", "keywords": ["kw1", "kw2"], "sentiment": "positive|negative|neutral|mixed", "stance": "support|oppose|neutral|discussing", "eventIds": ["postId1", "postId2"]}]}
-2) {"decision": "existing", "narrativeId": "<existing_id>"}
-3) {"decision": "new", "title": "<3-6 word title>", "newNarrative": "<complete 1-sentence angle ending with period>", "keywords": ["kw1", "kw2"], "stance": "support|oppose|neutral|discussing"}`;
+2) {"decision": "existing", "narrativeId": "<existing_id>", "sentiment": "positive|negative|neutral|mixed", "stance": "support|oppose|neutral|discussing"}
+3) {"decision": "new", "title": "<3-6 word title>", "newNarrative": "<complete 1-sentence angle ending with period>", "keywords": ["kw1", "kw2"], "sentiment": "positive|negative|neutral|mixed", "stance": "support|oppose|neutral|discussing"}`;
 
   const userPrompt = `EXISTING NARRATIVES:\n${poolContext}\n\nPOSTS BATCH:\n${state}`;
   return { systemPrompt, userPrompt };
@@ -623,8 +635,16 @@ export async function getNarrativePool(trend_label, cacheRedis, db) {
  * @returns {Promise<{ id: string, narrative_text: string, created_at: string, updated_at: string }>}
  */
 export async function persistNewNarrative(trend_label, narrativeText, cacheRedis, db, meta = {}) {
-  const cleanText = String(narrativeText || '').trim();
-  const title = deriveNarrativeTitle(cleanText, meta.title);
+  const cleanText = String(narrativeText || '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/(^|\s)\*([^*\n]+)\*/g, '$1$2')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const rawTitle = typeof meta.title === 'string'
+    ? meta.title.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(^|\s)\*([^*\n]+)\*/g, '$1$2').trim()
+    : meta.title;
+  const title = deriveNarrativeTitle(cleanText, rawTitle);
   const normKey = normalizeNarrativeKey(cleanText);
   const keywords = Array.isArray(meta.keywords) ? meta.keywords.slice(0, 8) : [];
 
@@ -741,13 +761,13 @@ export function buildJevQuestions(candidatePool) {
   };
   for (const p of stanceTargets) {
     questions[`stance_${p.id}`] = choice(
-      `Toward this narrative "${p.narrative_text}":`,
+      `Public stance toward the underlying subject, policy, or outcome in "${p.narrative_text}" (use "oppose" for criticism/complaints, "support" for praise/backing, "neutral" for straight news, "discussing" for balanced debate):`,
       TAXONOMY.stance
     );
   }
   if (candidatePool.length > stanceTargets.length || stanceTargets.length === 0) {
     questions.stance = choice(
-      'What is the dominant stance of the discussion toward its primary narrative or subject?',
+      'Dominant public stance toward the underlying subject, policy, or outcome (use "oppose" for criticism/complaints, "support" for praise/backing, "neutral" for straight news, "discussing" for balanced debate):',
       TAXONOMY.stance
     );
   }
@@ -783,7 +803,12 @@ function computeIdOverlapRatio(idsA, idsB) {
 }
 
 function parseLLMFallbackDecision(rawOutput) {
-  const parsed = JSON.parse(rawOutput);
+  const cleaned = String(rawOutput || '')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  const parsed = JSON.parse(cleaned);
   return LLMFallbackSchema.parse(parsed);
 }
 
@@ -827,6 +852,36 @@ function dominantSentimentFromDist(dist, fallbackResult) {
   if (!dist || typeof dist !== 'object') return fallbackResult || 'neutral';
   const sorted = Object.entries(dist).sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0));
   return sorted[0]?.[0] || fallbackResult || 'neutral';
+}
+
+function dominantFromPostAssociations(linkedEvents, field, fallback) {
+  if (!Array.isArray(linkedEvents) || linkedEvents.length === 0) return fallback;
+  const exactOnly = linkedEvents.filter((le) => !le.isEstimate && le[field]);
+  const source = exactOnly.length >= 2 ? exactOnly : linkedEvents.filter((le) => Boolean(le[field]));
+  if (source.length === 0) return fallback;
+
+  const counts = new Map();
+  for (const item of source) {
+    const val = String(item[field]).toLowerCase().trim();
+    if (!val) continue;
+    counts.set(val, (counts.get(val) || 0) + 1);
+  }
+  if (counts.size === 0) return fallback;
+
+  // On an exact count tie, prefer decisive labels (support/oppose/positive/negative) over hedging labels
+  const priority = new Map([
+    ['oppose', 4],
+    ['support', 4],
+    ['negative', 4],
+    ['positive', 4],
+    ['neutral', 2],
+    ['discussing', 1],
+    ['mixed', 1],
+  ]);
+  const sorted = Array.from(counts.entries()).sort(
+    (a, b) => b[1] - a[1] || (priority.get(b[0]) || 0) - (priority.get(a[0]) || 0)
+  );
+  return sorted[0][0];
 }
 
 // ============================================================================
@@ -940,26 +995,69 @@ export async function processSentimentJob(job, options = {}) {
             : [];
           const coveredIds = new Set(existingAssoc.map((a) => String(a.postId)));
           const narCandidates = pool.slice(0, NARRATIVE_MAX_CANDIDATES);
-          for (const post of posts) {
+          const summaryByNarId = new Map(
+            cachedNarratives.map((n) => [String(n.id), n])
+          );
+          const missingPosts = posts.filter((p) => {
+            const pid = String(p.postId || '');
+            return pid && !coveredIds.has(pid);
+          });
+
+          let deltaDecisions = null;
+          let deltaGeminiCalls = 0;
+          if (
+            missingPosts.length > 0 &&
+            DECISION_POST_LINKING &&
+            (!options.jevClient || options.useGeminiDecision) &&
+            narCandidates.length >= 1
+          ) {
+            try {
+              const deltaRes = await refinePostsWithGeminiDecisions({
+                trendLabel: trend_label,
+                posts: missingPosts,
+                candidatePool: narCandidates,
+                taxonomy: TAXONOMY,
+                cacheRedis,
+                maxPosts: POST_REFINEMENT_LIMIT,
+                chunkSize: POST_REFINEMENT_CHUNK_SIZE,
+              });
+              if (deltaRes?.byPostId) {
+                deltaDecisions = deltaRes.byPostId;
+                deltaGeminiCalls = Number(deltaRes.apiCallsMade || 0);
+              }
+            } catch {
+              // Non-fatal: fall back to matched narrative summary metrics
+            }
+          }
+
+          for (const post of missingPosts) {
             const pid = String(post.postId || '');
-            if (!pid || coveredIds.has(pid)) continue;
-            let bestNar = null;
-            let bestScore = 0;
-            for (const nar of narCandidates) {
-              const s = scoreEventToNarrative(post, nar, null);
-              if (s > bestScore) {
-                bestScore = s;
-                bestNar = nar;
+            const deep = deltaDecisions?.get(pid);
+            if (deep && !deep.isOnTopic) continue;
+
+            let bestNar = deep?.narrativeId
+              ? narCandidates.find((n) => String(n.id) === String(deep.narrativeId)) || null
+              : null;
+            let bestScore = bestNar ? Math.max(deep.onTopicProb || 0.5, deep.narrativeConfidence || 0.5) : 0;
+
+            if (!bestNar) {
+              for (const nar of narCandidates) {
+                const s = scoreEventToNarrative(post, nar, null);
+                if (s > bestScore) {
+                  bestScore = s;
+                  bestNar = nar;
+                }
               }
             }
             if (bestNar && bestScore >= 0.35) {
+              const narSummary = summaryByNarId.get(String(bestNar.id));
               existingAssoc.push({
                 postId: pid,
                 narrativeId: bestNar.id,
                 relevance: Number(bestScore.toFixed(3)),
-                sentimentLabel: payloadCopy.result || 'mixed',
-                stance: 'discussing',
-                isEstimate: true,
+                sentimentLabel: deep?.sentimentLabel || narSummary?.sentimentResult || payloadCopy.result || 'mixed',
+                stance: deep?.stance || narSummary?.stance || payloadCopy.narrative?.stance?.label || 'neutral',
+                isEstimate: !deep,
               });
             }
           }
@@ -968,7 +1066,7 @@ export async function processSentimentJob(job, options = {}) {
             ...(payloadCopy.meta || {}),
             collectionId,
             jevCalls: 0,
-            geminiDecisionCalls: 0,
+            geminiDecisionCalls: deltaGeminiCalls,
             llmCalls: 0,
             cacheHit: true,
             cacheOverlap: Number(overlap.toFixed(3)),
@@ -1140,7 +1238,7 @@ export async function processSentimentJob(job, options = {}) {
             chosenNarrative = existing;
             chosenRelevance = jevResponse.answers[`relevance_${existing.id}`]?.noul ?? batchNarrativeRel ?? 0.72;
             chosenStance = {
-              label: jevResponse.answers[`stance_${existing.id}`]?.choice ?? batchStanceChoice,
+              label: jevResponse.answers[`stance_${existing.id}`]?.choice ?? llmDecision.stance ?? batchStanceChoice,
               probability: jevResponse.answers[`stance_${existing.id}`]?.confidence ?? batchStanceProb,
             };
             batchStatus = 'matched';
@@ -1159,7 +1257,7 @@ export async function processSentimentJob(job, options = {}) {
           chosenNarrative = newNar;
           chosenRelevance = 0.78;
           chosenStance = {
-            label: llmDecision.stance || batchStanceChoice || 'discussing',
+            label: llmDecision.stance || batchStanceChoice || 'neutral',
             probability: batchStanceProb ?? 0.78,
           };
           batchStatus = 'proposed';
@@ -1193,7 +1291,7 @@ export async function processSentimentJob(job, options = {}) {
           }
           if (chosenNarrative) {
             chosenRelevance = 0.7;
-            chosenStance = { label: llmDecision.clusters[0]?.stance || 'discussing', probability: 0.75 };
+            chosenStance = { label: llmDecision.clusters[0]?.stance || 'neutral', probability: 0.75 };
             batchStatus = 'proposed';
             matchSource = 'llm';
           }
@@ -1235,22 +1333,25 @@ export async function processSentimentJob(job, options = {}) {
     if (
       DECISION_POST_LINKING &&
       (!hasInjectedJevClient || options.useGeminiDecision) &&
-      activeNarratives.length >= 2 &&
+      activeNarratives.length >= 1 &&
       posts.length >= 4
     ) {
       try {
         const deepRes = await refinePostsWithGeminiDecisions({
           trendLabel: trend_label,
-          posts: orderPostsBalanced(posts).slice(0, BATCH_POST_LIMIT),
+          posts: orderPostsBalanced(posts).slice(0, POST_REFINEMENT_LIMIT),
           candidatePool: activeNarratives,
           taxonomy: TAXONOMY,
           cacheRedis,
+          maxPosts: POST_REFINEMENT_LIMIT,
+          chunkSize: POST_REFINEMENT_CHUNK_SIZE,
+          bypassCache: Boolean(options.bypassCache),
         });
         if (deepRes?.byPostId) {
           deepPostDecisions = deepRes.byPostId;
           spamFilteredCount = deepRes.spamFilteredCount || 0;
           postRefined = true;
-          geminiDecisionCalls++;
+          geminiDecisionCalls += Number(deepRes.apiCallsMade ?? (deepRes.cacheHits > 0 ? 0 : 1));
         }
       } catch (deepErr) {
         console.warn(`[SentimentWorker] Deep per-post Gemini Decision skipped (${deepErr.message}); using heuristic linker.`);
@@ -1297,18 +1398,19 @@ export async function processSentimentJob(job, options = {}) {
 
       // Preserve incidental/noisy events at trend level only; associate when meaningfully linked
       if (bestNar && bestScore >= 0.35) {
+        const matchedNarBatch = batchResults.find((b) => b.primaryNarrativeId === bestNar.id);
         eventAssociations.push({
           postId: pid,
           narrativeId: bestNar.id,
           relevance: Number(bestScore.toFixed(3)),
-          sentimentLabel: batchInfo?.result || 'mixed',
-          stance: deep?.stance || batchInfo?.stance?.label || 'discussing',
-          isEstimate: !usedDeepNar,
+          sentimentLabel: deep?.sentimentLabel || matchedNarBatch?.result || batchInfo?.result || 'mixed',
+          stance: deep?.stance || matchedNarBatch?.stance?.label || batchInfo?.stance?.label || 'neutral',
+          isEstimate: !deep,
         });
       }
     }
 
-    // Build per-narrative sentiment & affect rollups from their assigned batches + events
+    // Build per-narrative sentiment & affect rollups from classified posts + batch baselines
     const narrativeSummaries = [];
     for (const nar of activeNarratives) {
       const assignedBatches = batchResults.filter((b) => b.primaryNarrativeId === nar.id);
@@ -1333,8 +1435,17 @@ export async function processSentimentJob(job, options = {}) {
         sourceBatches.map((b) => b.distribution).filter(Boolean),
         Object.keys(TAXONOMY.sentiment)
       );
-      const narResult = dominantSentimentFromDist(narDist, sourceBatches[0]?.result);
       const leadBatch = assignedBatches[0] || sourceBatches[0];
+      const narResult = dominantFromPostAssociations(
+        linkedEvents,
+        'sentimentLabel',
+        dominantSentimentFromDist(narDist, leadBatch?.result)
+      );
+      const narStance = dominantFromPostAssociations(
+        linkedEvents,
+        'stance',
+        leadBatch?.stance?.label || 'neutral'
+      );
 
       narrativeSummaries.push({
         id: nar.id,
@@ -1345,7 +1456,7 @@ export async function processSentimentJob(job, options = {}) {
         relevantEventCount: linkedEvents.length,
         eventIds: linkedEvents.map((le) => le.postId),
         sentimentResult: narResult,
-        stance: leadBatch?.stance?.label || 'discussing',
+        stance: narStance,
         affect: narAffect,
         distribution: narDist,
       });

@@ -88,7 +88,7 @@ const upstashRedis = new Redis(
     /*
      * This connection is used for Redis Streams rather than BullMQ.
      */
-    maxRetriesPerRequest: 3,
+    maxRetriesPerRequest: 6,
   }
 );
 

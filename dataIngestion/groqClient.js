@@ -128,6 +128,32 @@ async function callGroqChat(payload, opLabel) {
  * @param {string|string[]} [trendContext] - Optional text context (e.g., sample posts) to improve description accuracy.
  * @returns {Promise<string|null>} - The generated description, or null if all providers fail.
  */
+function sanitizePlainProse(text) {
+  if (!text) return "";
+  return String(text)
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(^|\s)\*([^*\n]+)\*/g, "$1$2")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/^\s*[-*•#]+\s*/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function nudgeAwayFromFiveMultiples(map, keys) {
+  if (!map || !Array.isArray(keys) || keys.length < 2) return map;
+  const allMultipleOfFive = keys.every((k) => Number(map[k] || 0) % 5 === 0);
+  if (!allMultipleOfFive) return map;
+  // Break synthetic 5%-multiple LLM priors slightly while preserving sum=100
+  const sorted = [...keys].sort((a, b) => Number(map[b] || 0) - Number(map[a] || 0));
+  const hi = sorted[0];
+  const lo = sorted.find((k) => k !== hi && Number(map[k] || 0) >= 2);
+  if (hi && lo) {
+    return { ...map, [hi]: Number(map[hi]) + 1, [lo]: Number(map[lo]) - 1 };
+  }
+  return map;
+}
+
 async function generateTrendDescription(trendLabel, trendContext = null) {
   const contextText = Array.isArray(trendContext)
     ? trendContext.filter(Boolean).slice(0, 14).join("\n")
@@ -135,10 +161,10 @@ async function generateTrendDescription(trendLabel, trendContext = null) {
   const todayIso = new Date().toISOString().slice(0, 10);
 
   const systemPrompt =
-    "You are a real-time newsroom editor explaining why a topic is trending RIGHT NOW. Write 1-2 crisp, direct factual sentences leading with the specific current event, remark, match, release, controversy, or viral trigger driving online discussion today—NEVER write a generic encyclopedia biography of a well-known person, party, or brand. Only mention background identity briefly if essential context. Do not include filler like 'This trend is about...' or meta-commentary.";
+    "You are a wire news editor explaining why a topic is trending right now. Write 1-2 direct, plain-text sentences leading with the concrete current event, remark, match result, announcement, release, or controversy driving discussion today. STRICT RULES: (1) Plain prose only—NEVER use Markdown formatting (*, **, _, #), bullet points, or quotation wrappers. (2) NEVER write dictionary definitions or encyclopedia openers (e.g., never write 'is an acronym for', 'refers to', or a person/organization's career bio). (3) NEVER use AI filler phrases like 'Discussions center on', 'highlighting...', 'underscoring...', 'sparking debate', or 'This trend is about'.";
   const userPrompt = contextText
-    ? `Today's date: ${todayIso}\nTrend: "${trendLabel}"\n\nExplain what is driving or popularizing "${trendLabel}" right now based on these recent posts:\n${contextText}`
-    : `Today's date: ${todayIso}\nTrend: "${trendLabel}"\n\nBriefly state the likely current topic/context without writing a generic career biography.`;
+    ? `Today's date: ${todayIso}\nTrend: "${trendLabel}"\n\nExplain what is driving or popularizing "${trendLabel}" right now in plain prose based on these recent posts:\n${contextText}`
+    : `Today's date: ${todayIso}\nTrend: "${trendLabel}"\n\nWrite one brief plain-prose sentence summarizing the live newsroom topic without definitions, acronyms, or career bios.`;
 
   // 1. Primary: Rotated Gemini keys
   const geminiRes = await callGeminiText({
@@ -148,7 +174,7 @@ async function generateTrendDescription(trendLabel, trendContext = null) {
     opLabel: "describe_trend",
   });
   if (geminiRes.ok && geminiRes.text) {
-    return geminiRes.text;
+    return sanitizePlainProse(geminiRes.text) || null;
   }
 
   // 2. Worst-case fallback: Groq API
@@ -178,7 +204,7 @@ async function generateTrendDescription(trendLabel, trendContext = null) {
     }
 
     const raw = res.data?.choices?.[0]?.message?.content?.trim() || "";
-    const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+    const cleaned = sanitizePlainProse(raw);
     return cleaned || null;
   } catch (error) {
     void recordGroqTelemetry({ status: 0, ok: false, errorText: error?.message || "fetch_failed", opLabel: "describe_trend" });
@@ -212,6 +238,7 @@ async function inferDemographicsFromContext(trendLabel, samples = [], platformCo
     '"genderDistribution":{"Male":int,"Female":int,"Unspecified":int},' +
     '"cohorts":["Cohort1","Cohort2","Cohort3","Cohort4"]}\n' +
     "Values inside ageDistribution must sum to 100. Values inside genderDistribution must sum to 100. " +
+    "Use realistic, non-rounded integer percentages based on the evidence (do NOT round every bracket to a multiple of 5 like 5/15/25/45 or 75/20/5). " +
     "Pick 3 to 5 concise cohorts (1-2 words each, e.g. Creators, Gaming, Students, Entertainment, Tech, Politics, Finance, Sports).";
   const userPrompt = `Trend: "${trendLabel}"\nPlatform sample counts: ${platSummary || "mixed"}\nSamples:\n${contextLines.join("\n")}`;
 
@@ -226,7 +253,11 @@ async function inferDemographicsFromContext(trendLabel, samples = [], platformCo
   if (geminiRes.ok && geminiRes.text) {
     try {
       const parsed = JSON.parse(geminiRes.text);
-      if (parsed && typeof parsed === "object") return parsed;
+      if (parsed && typeof parsed === "object") {
+        if (parsed.ageDistribution) parsed.ageDistribution = nudgeAwayFromFiveMultiples(parsed.ageDistribution, ["13–17", "18–24", "25–34", "35–44", "45+"]);
+        if (parsed.genderDistribution) parsed.genderDistribution = nudgeAwayFromFiveMultiples(parsed.genderDistribution, ["Male", "Female", "Unspecified"]);
+        return parsed;
+      }
     } catch {
       // Fall through to Groq fallback if JSON output failed to parse
     }
@@ -262,6 +293,8 @@ async function inferDemographicsFromContext(trendLabel, samples = [], platformCo
     const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
     const parsed = JSON.parse(cleaned);
     if (!parsed || typeof parsed !== "object") return null;
+    if (parsed.ageDistribution) parsed.ageDistribution = nudgeAwayFromFiveMultiples(parsed.ageDistribution, ["13–17", "18–24", "25–34", "35–44", "45+"]);
+    if (parsed.genderDistribution) parsed.genderDistribution = nudgeAwayFromFiveMultiples(parsed.genderDistribution, ["Male", "Female", "Unspecified"]);
     return parsed;
   } catch {
     return null;

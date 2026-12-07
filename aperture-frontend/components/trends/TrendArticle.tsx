@@ -217,6 +217,7 @@ export function TrendArticle({
           </div>
           <div
             style={{ animationDelay: "140ms" }}
+            title={`Activity velocity inside the active ${range} chart window (overview cards track latest 24-snapshot momentum)`}
             className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6]"
           >
             <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
@@ -227,6 +228,9 @@ export function TrendArticle({
                 value={targetGrowth}
                 format={(n) => formatGrowthLabel(n)}
               />
+            </p>
+            <p className="text-[10.5px] font-medium text-[#64748B] mt-0.5 tnum">
+              {range} window pace
             </p>
           </div>
           <div
@@ -274,7 +278,7 @@ export function TrendArticle({
       </section>
 
       {/* 01 — chart */}
-      <section id="sec-1" className="reveal in slide-panel scroll-mt-24">
+      <section id="sec-1" className="reveal in slide-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-baseline justify-between gap-4 mb-2.5">
           <div className="flex items-center gap-2.5">
@@ -292,7 +296,7 @@ export function TrendArticle({
       </section>
 
       {/* 02 — narrative landscape & emotional signals */}
-      <section id="sec-2" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-24">
+      <section id="sec-2" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-center gap-2.5 mb-2">
           <span className="marker">§2</span>
@@ -374,7 +378,7 @@ export function TrendArticle({
       </section>
 
       {/* 03 — demographics */}
-      <section id="sec-3" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel present-demo-panel scroll-mt-24">
+      <section id="sec-3" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel present-demo-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-center justify-center lg:justify-start gap-2.5 mb-2 flex-wrap">
           <span className="marker">§3</span>
@@ -390,7 +394,7 @@ export function TrendArticle({
       </section>
 
       {/* 04 — map */}
-      <section id="sec-4" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel present-map-panel scroll-mt-24">
+      <section id="sec-4" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel present-map-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2 map-header">
           <div className="flex items-center gap-2.5">
@@ -408,18 +412,18 @@ export function TrendArticle({
       </section>
 
       {/* 05 — network */}
-      <section id="sec-5" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-24">
+      <section id="sec-5" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <TrendNetwork topic={topic} range={range} sectionPrefix={<span className="marker">§5</span>} />
         {topic?.coordination && (
-          <div id="sec-authenticity" className="scroll-mt-24">
+          <div id="sec-authenticity" className="scroll-mt-28">
             <CoordinationPanel coordination={topic.coordination} contextLabel="trend" />
           </div>
         )}
       </section>
 
       {/* 06 — feed */}
-      <section id="sec-6" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-24">
+      <section id="sec-6" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-center gap-2.5 mb-2">
           <span className="marker">§6</span>

@@ -570,9 +570,10 @@ export function NarrativeLandscape({
             <div className="divide-y divide-gray-100/90 w-full">
               {filteredAndSortedNarratives.map((narrative, index) => {
                 const rankNumber = index + 1;
+                const postCount = narrative.assignedPostsCount;
                 const formattedPosts =
-                  narrative.assignedPostsCount !== undefined
-                    ? `${fmt(narrative.assignedPostsCount)} posts`
+                  postCount !== undefined
+                    ? `${fmt(postCount)} ${Number(postCount) === 1 ? "post" : "posts"}`
                     : "—";
 
                 return (
@@ -737,7 +738,9 @@ export function NarrativeLandscape({
                         ? fmt(selectedNarrative.assignedPostsCount)
                         : "—"}
                     </span>
-                    <span className="text-xs font-semibold text-gray-500">posts</span>
+                    <span className="text-xs font-semibold text-gray-500">
+                      {Number(selectedNarrative.assignedPostsCount) === 1 ? "post" : "posts"}
+                    </span>
                   </div>
                   <p className="text-[11px] text-gray-400 font-medium truncate">
                     Estimated volume
@@ -794,13 +797,13 @@ export function NarrativeLandscape({
                 {/* 4. Platform Share */}
                 <div className="group bg-gray-50/70 hover:bg-white border border-gray-100 hover:border-gray-200/90 rounded-xl sm:rounded-2xl p-3 sm:p-3.5 transition-all duration-200 shadow-2xs hover:shadow-xs flex flex-col justify-between overflow-hidden">
                   <div className="flex items-center justify-between gap-1">
-                    <p className="text-[10px] sm:text-[11px] font-bold text-gray-400 uppercase tracking-wider truncate">
-                      Platform Share
+                    <p className="text-[10px] sm:text-[11px] font-bold text-gray-400 uppercase tracking-wider whitespace-nowrap">
+                      Platforms
                     </p>
                     {topPlatform ? (
                       <span className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-700 bg-white border border-gray-200/80 px-1.5 py-0.5 rounded shadow-2xs shrink-0 whitespace-nowrap">
                         <PlatformIcon platform={topPlatform.platform} size="xs" shape="circle" />
-                        <span>{topPlatform.pct}% share</span>
+                        <span>{topPlatform.pct}%</span>
                       </span>
                     ) : (
                       <span className="text-[10px] font-bold text-gray-700 bg-white border border-gray-200/80 px-1.5 py-0.5 rounded shadow-2xs shrink-0 whitespace-nowrap">
@@ -842,7 +845,9 @@ export function NarrativeLandscape({
                   <div className="flex items-center justify-between gap-1 text-[11px] text-gray-400 font-medium">
                     <span className="truncate">Cross-channel spread</span>
                     <span className="text-gray-500 font-semibold shrink-0">
-                      {selectedNarrative.assignedPostsCount ? fmt(selectedNarrative.assignedPostsCount) : "—"} posts
+                      {selectedNarrative.assignedPostsCount
+                        ? `${fmt(selectedNarrative.assignedPostsCount)} ${Number(selectedNarrative.assignedPostsCount) === 1 ? "post" : "posts"}`
+                        : "— posts"}
                     </span>
                   </div>
                 </div>
@@ -854,8 +859,8 @@ export function NarrativeLandscape({
                   <h4 className="text-xs sm:text-sm font-bold text-gray-900 uppercase tracking-wider">
                     Emotion Mix
                   </h4>
-                  <span className="text-[10px] font-bold text-blue-600 bg-blue-50/80 px-2 py-0.5 rounded-full border border-blue-100/60">
-                    NLP-derived
+                  <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200/80">
+                    Post Classifier
                   </span>
                 </div>
                 <TrendEmotions narrative={selectedNarrative} topic={topic} />
@@ -903,12 +908,12 @@ export function NarrativeLandscape({
                           <div className="flex items-center gap-2 text-xs font-medium text-gray-500 tnum">
                             {post.likes && (
                               <span className="bg-[#F4F6FA] border border-[#DCE2EC] text-gray-700 px-2 py-0.5 rounded text-[11px] font-semibold">
-                                {post.likes} likes
+                                {post.likes} {Number(post.likes) === 1 ? "like" : "likes"}
                               </span>
                             )}
                             {post.reposts && (
                               <span className="bg-[#EDF2FC] border border-[#C8D8F5] text-[#2F65D9] px-2 py-0.5 rounded text-[11px] font-semibold">
-                                {post.reposts} reposts
+                                {post.reposts} {Number(post.reposts) === 1 ? "repost" : "reposts"}
                               </span>
                             )}
                           </div>

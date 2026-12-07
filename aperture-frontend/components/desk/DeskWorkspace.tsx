@@ -1212,10 +1212,9 @@ export function DeskWorkspace({
           </aside>
         </div>
 
-        {/* Clean White "Made with Love" 3D Floating Container */}
         <footer className="flex justify-center mt-8">
-          <div className="bg-white border border-[#E4E7EC] rounded-lg px-4 py-1.5 font-medium text-[#2F65D9] text-[12px] floating shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_3px_0_rgba(203,213,225,0.55),0_10px_22px_-8px_rgba(15,23,42,0.14)]">
-            Made with Love
+          <div className="bg-white border border-[#E4E7EC] rounded-lg px-4 py-1.5 font-medium text-[#475569] text-[12px] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_0_rgba(203,213,225,0.55),0_8px_18px_-8px_rgba(15,23,42,0.12)]">
+            Aperture · India Social Telemetry
           </div>
         </footer>
         </div>

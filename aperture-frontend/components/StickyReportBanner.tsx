@@ -67,7 +67,7 @@ export function StickyReportBanner({
     <div
       data-testid="sticky-report-banner"
       aria-hidden={!stuck}
-      className={`sticky-report-banner no-print fixed top-[64px] left-1/2 -translate-x-1/2 z-30 max-w-[min(92vw,720px)] px-3 pointer-events-none transition-[opacity,transform] duration-250 ease-out ${
+      className={`sticky-report-banner no-print fixed top-[60px] right-3 sm:right-6 z-30 max-w-[min(86vw,420px)] pointer-events-none transition-[opacity,transform] duration-250 ease-out ${
         stuck ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2.5"
       }`}
     >
@@ -78,16 +78,16 @@ export function StickyReportBanner({
         title="Return to top of report"
         className={`${
           stuck ? "pointer-events-auto" : "pointer-events-none"
-        } group inline-flex items-center gap-2 rounded-2xl bg-white/92 backdrop-blur-md border border-[#DCE2EC] hover:border-[#BFD3F5] px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.96),0_3px_0_#DFE6F2,0_14px_28px_-12px_rgba(15,23,42,0.20)] hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 cursor-pointer max-w-full`}
+        } group inline-flex items-center gap-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-[#DCE2EC] hover:border-[#BFD3F5] px-2.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.96),0_3px_0_#DFE6F2,0_14px_28px_-12px_rgba(15,23,42,0.20)] hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 cursor-pointer max-w-full`}
       >
 
         {prefixLabel ? (
-          <span className="text-[11px] font-semibold text-[#5B6472] whitespace-nowrap shrink-0">
+          <span className="hidden sm:inline text-[11px] font-semibold text-[#5B6472] whitespace-nowrap shrink-0">
             {prefixLabel}
           </span>
         ) : null}
-        <span className="trends-title-slanted-sm mx-1 text-[12px] font-bold text-white">
-          <span className="block truncate max-w-[min(54vw,420px)]">{title}</span>
+        <span className="trends-title-slanted-sm mx-0.5 text-[11.5px] font-bold text-white">
+          <span className="block truncate max-w-[min(46vw,260px)]">{title}</span>
         </span>
         <svg
           width="12"

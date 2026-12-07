@@ -290,7 +290,7 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: d.c }} />
+                      <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: d.c }} />
                       <span className="truncate font-medium">{d.label}</span>
                     </span>
                     <span className="font-bold tnum text-gray-900 shrink-0">{d.pct}%</span>
@@ -356,7 +356,7 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                         }`}
                       >
                         <div className="flex items-center gap-1.5 text-[11px] text-gray-600 font-medium">
-                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: g.c }} />
+                          <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: g.c }} />
                           <span className="truncate">{g.label}</span>
                         </div>
                         <p className="text-[15px] font-bold text-gray-900 tnum mt-0.5">{g.pct}%</p>

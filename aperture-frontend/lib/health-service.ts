@@ -695,11 +695,16 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
   const totalPolls = parseNum(producerRaw.totalPolls);
   const totalPollMs = parseNum(producerRaw.totalPollMs);
   const failedPolls = parseNum(producerRaw.failedPolls);
+  const producerLastErrMs = producerRaw.lastErrorAt ? new Date(producerRaw.lastErrorAt).getTime() : NaN;
+  const producerErrorRecent =
+    Number.isFinite(producerLastErrMs) && nowMs - producerLastErrMs <= 30 * 60 * 1000;
   const producerStatus: HealthSeverity = !redisProbe.ok
     ? "critical"
     : producerHbAgeSec !== null && producerHbAgeSec > 180
       ? "critical"
-      : (producerHbAgeSec !== null && producerHbAgeSec > 60) || failedPolls > 0 || parseNum(producerRaw.validationFailures) > 0
+      : (producerHbAgeSec !== null && producerHbAgeSec > 60) ||
+          producerErrorRecent ||
+          parseNum(producerRaw.validationFailures) > 0
         ? "warning"
         : "healthy";
 
@@ -753,12 +758,15 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
   const workerSuccessRate =
     workerTotalJobs > 0 ? Math.round((workerTotalCompleted / workerTotalJobs) * 100) : null;
 
+  const lastStalledMs = workersRaw.lastStalledAt ? new Date(workersRaw.lastStalledAt).getTime() : NaN;
+  const workerStalledRecent =
+    Number.isFinite(lastStalledMs) && nowMs - lastStalledMs <= 60 * 60 * 1000;
   const workerProcessStatus: HealthSeverity = !redisProbe.ok
     ? "critical"
     : workerHbAgeSec !== null && workerHbAgeSec > 180
       ? "critical"
       : (workerHbAgeSec !== null && workerHbAgeSec > 65) ||
-          workerTotalStalled > 0 ||
+          workerStalledRecent ||
           (workerSuccessRate !== null && workerSuccessRate < 90)
         ? "warning"
         : "healthy";

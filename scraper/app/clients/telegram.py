@@ -68,32 +68,15 @@ _tg_entity_cache: dict[str, object] = {}
 _tme_web_cooldown_until: float = 0.0
 
 DEFAULT_INDIAN_TELEGRAM_CHANNELS: tuple[str, ...] = (
-    # National news & breaking updates
-    "aninews",
-    "timesofindia",
-    "thehindu",
-    "indianexpress",
-    "ndtv",
+    # Active verified public Indian news, finance, policy & sports channels
     "hindustantimes",
-    "indiatoday",
-    "firstpost",
-    "aajtak",
-    "abpnewslive",
-    "zeenews",
-    # Business & markets
     "livemint",
-    "moneycontrol",
-    "economictimes",
-    "cnbctv18",
-    "zerodhaonline",
-    # Tech & startups
-    "beebom",
-    "trakin",
-    "inc42",
-    "yourstory",
-    # Sports
+    "moneycontrolcom",
     "cricbuzz",
-    "espncricinfo",
+    "indianexpress",
+    "theprintindia",
+    "aninews",
+    "firstpost",
 )
 
 
@@ -107,12 +90,10 @@ def _select_indian_telegram_channels(keyword: str) -> list[str]:
     ]
     lower = re.sub(r"[#_]+", " ", keyword).lower()
 
-    if any(k in lower for k in ("stock", "ipo", "market", "nifty", "sensex", "finance", "trading", "ltd", "bank", "rupee", "focus")):
-        priority = ["moneycontrol", "livemint", "economictimes", "cnbctv18", "zerodhaonline", "aninews", "timesofindia", "ndtv"]
-    elif any(k in lower for k in ("vivo", "oppo", "samsung", "apple", "iphone", "pixel", "phone", "fps", "mah", "tech", "ai", "app", "startup", "software", "5g")):
-        priority = ["beebom", "trakin", "inc42", "yourstory", "timesofindia", "livemint", "indianexpress", "aninews"]
-    elif any(k in lower for k in ("cricket", "ipl", "kohli", "rohit", "dhoni", "bcci", "wicket", "match", "hockey", "sport", "olympic")):
-        priority = ["cricbuzz", "espncricinfo", "aninews", "timesofindia", "ndtv", "hindustantimes"]
+    if any(k in lower for k in ("stock", "ipo", "market", "nifty", "sensex", "finance", "trading", "ltd", "bank", "rupee", "focus", "rbi", "repo")):
+        priority = ["moneycontrolcom", "livemint", "hindustantimes", "indianexpress", "theprintindia"]
+    elif any(k in lower for k in ("cricket", "ipl", "kohli", "rohit", "dhoni", "bcci", "wicket", "match", "hockey", "sport", "olympic", "football", "arsenal")):
+        priority = ["cricbuzz", "hindustantimes", "indianexpress", "livemint", "theprintindia"]
     else:
         priority = list(DEFAULT_INDIAN_TELEGRAM_CHANNELS)
 
@@ -123,7 +104,7 @@ def _select_indian_telegram_channels(keyword: str) -> list[str]:
         if key and key not in seen:
             seen.add(key)
             ordered.append(ch)
-    return ordered[:12]
+    return ordered[:8]
 
 
 def _normalize_telegram_search_terms(keyword: str) -> list[str]:
@@ -160,6 +141,12 @@ def _parse_tme_views(raw: str | None) -> int | None:
     return int(val)
 
 
+VOID_HTML_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img",
+    "input", "link", "meta", "param", "source", "track", "wbr",
+})
+
+
 class _TmeChannelParser(HTMLParser):
     """Minimal HTML parser for public Telegram channel search pages (t.me/s/<ch>?q=...)."""
 
@@ -173,6 +160,7 @@ class _TmeChannelParser(HTMLParser):
         self._buf: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
+        tag_low = tag.lower()
         attr_map = dict(attrs)
         cls = (attr_map.get("class") or "").split()
 
@@ -188,16 +176,16 @@ class _TmeChannelParser(HTMLParser):
             return
 
         if self._current is not None:
-            if tag not in {"br", "img", "hr", "meta", "link", "input"}:
+            if tag_low not in VOID_HTML_TAGS:
                 self._msg_depth += 1
 
-            if tag == "time" and attr_map.get("datetime") and not self._current["published_at"]:
+            if tag_low == "time" and attr_map.get("datetime") and not self._current["published_at"]:
                 self._current["published_at"] = attr_map.get("datetime")
 
             if self._capture_target is not None:
-                if tag not in {"br", "img", "hr", "meta", "link", "input"}:
+                if tag_low not in VOID_HTML_TAGS:
                     self._capture_depth += 1
-                if tag == "br" and self._capture_target == "text":
+                if tag_low == "br" and self._capture_target == "text":
                     self._buf.append("\n")
                 return
 
@@ -219,7 +207,8 @@ class _TmeChannelParser(HTMLParser):
             self._buf.append(data)
 
     def handle_endtag(self, tag: str):
-        if self._current is None:
+        tag_low = tag.lower()
+        if self._current is None or tag_low in VOID_HTML_TAGS:
             return
         if self._capture_target is not None:
             self._capture_depth -= 1

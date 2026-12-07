@@ -185,11 +185,11 @@ def test_bilingual_query_expansion_and_surname_precision():
 
 def test_telegram_channel_selection_and_tme_html_parser():
     finance = _select_indian_telegram_channels("#GrowthStockInFocus")
-    assert finance[0] == "moneycontrol"
+    assert finance[0] == "moneycontrolcom"
     assert "livemint" in finance
 
     tech = _select_indian_telegram_channels("#vivoX500Series")
-    assert tech[0] == "beebom"
+    assert "hindustantimes" in tech or "livemint" in tech
     assert _normalize_telegram_search_terms("#vivoX500Series") == [
         "#vivoX500Series",
         "vivoX500Series",

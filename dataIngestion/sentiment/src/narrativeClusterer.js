@@ -791,7 +791,7 @@ export async function relabelPendingPools({ pool, limit = 50, dryRun = false }) 
       )
       .join('\n');
 
-    const prompt = `Synthesize one canonical cross-trend narrative cluster title and summary from these grouped narratives:\n\n${memberText}\n\nRules:\n- Keep title specific, grammatically clean, and 3-7 words (no filler qualifiers like "Concentrated", no typos/repeated words).\n- Capture the distinct substantive claim or spam category across these members.\n\nRespond ONLY with strict JSON:\n{"label":"<concise 3-7 word theme title>","description":"<1-2 clear sentences summarizing the overarching narrative across these discussions>","keywords":["kw1","kw2","kw3","kw4","kw5"]}`;
+    const prompt = `Synthesize one canonical cross-trend narrative cluster title and summary from these grouped narratives:\n\n${memberText}\n\nRules:\n- Keep title specific, grammatically clean, and 3-7 words (no filler qualifiers like "Concentrated", no typos/repeated words).\n- Frame the title neutrally around the subject, policy, or event (e.g. "Government Policy & Governance Debate", "RBI Repo Rate & EMI Impact") rather than baking "Criticism of..." or "Support for..." into the title, so public stance indicators stay unambiguous.\n- Capture the distinct substantive claim or spam category across these members.\n\nRespond ONLY with strict JSON:\n{"label":"<concise 3-7 word theme title>","description":"<1-2 clear sentences summarizing the overarching narrative across these discussions>","keywords":["kw1","kw2","kw3","kw4","kw5"]}`;
 
     const res = await callGeminiText({
       prompt,

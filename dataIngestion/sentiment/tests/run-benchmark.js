@@ -36,7 +36,7 @@ async function evaluateCase(tc, index) {
 
   pool.forEach(p => {
     questions[`relevance_${p.id}`] = noul(`Does the discussion meaningfully participate in this narrative: "${p.narrative_text}"?`);
-    questions[`stance_${p.id}`] = choice(`Toward this narrative "${p.narrative_text}":`, TAXONOMY.stance);
+    questions[`stance_${p.id}`] = choice(`Public stance toward the underlying subject, policy, or outcome in "${p.narrative_text}" (use "oppose" for criticism/complaints, "support" for praise/backing, "neutral" for straight news, "discussing" for balanced debate):`, TAXONOMY.stance);
   });
 
   TAXONOMY.affect.forEach(a => {

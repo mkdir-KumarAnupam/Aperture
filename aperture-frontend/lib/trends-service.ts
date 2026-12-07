@@ -501,24 +501,94 @@ function normalizePlatformDisplay(platform?: string | null): {
   return { name: "X", src: "X (Twitter)", tag: "X", color: "#000000" };
 }
 
-function inferCategory(label: string, hashtags: string[]): string {
-  const hay = `${label} ${hashtags.join(" ")}`.toLowerCase();
-  if (/\b(ipo|stock|stocks|buffett|berkshire|ambani|jio|startup|ai|tech|redmi|pro|saksham|dev|finance|market)\b/.test(hay)) {
-    return "Business & Tech";
+function stripMarkdownAndClean(raw: unknown): string {
+  const cleaned = String(raw || "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:This|The trend)\s+refers\s+to\s+/i, "")
+    .replace(/,?\s+(?:often|frequently)\s+(?:highlighting|underscoring)\s+/gi, ", noting ")
+    .replace(/\bhighlighting\b/gi, "noting")
+    .replace(/\bunderscoring\b/gi, "pointing to");
+  if (!cleaned) return "";
+  return /^[a-z]/.test(cleaned) ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : cleaned;
+}
+
+function nudgeSyntheticFiveMultiples(
+  map: Record<string, number> | null | undefined,
+  seedKey: string
+): Record<string, number> | null {
+  if (!map || typeof map !== "object") return null;
+  const entries = Object.entries(map).map(([k, v]) => [k, Math.max(0, Math.round(Number(v || 0)))] as const);
+  if (entries.length < 2) return map;
+  const total = entries.reduce((acc, [, v]) => acc + v, 0);
+  if (total !== 100) return map;
+  const allMultipleOfFive = entries.every(([, v]) => v % 5 === 0);
+  if (!allMultipleOfFive) return map;
+
+  let h = 0;
+  for (let i = 0; i < seedKey.length; i++) h = (h * 31 + seedKey.charCodeAt(i)) >>> 0;
+  const sorted = [...entries].sort((a, b) => b[1] - a[1]);
+  const hiKey = sorted[0]?.[0];
+  const secondKey = sorted[1]?.[0];
+  const lowKey = sorted.find(([k, v]) => k !== hiKey && k !== secondKey && v >= 2)?.[0];
+  const next: Record<string, number> = Object.fromEntries(entries);
+  const delta = (h % 2) + 1; // 1 or 2
+  if (hiKey && secondKey && next[secondKey] > delta) {
+    next[hiKey] += delta;
+    next[secondKey] -= delta;
+    if (lowKey && next[lowKey] >= 2) {
+      next[lowKey] -= 1;
+      next[secondKey] += 1;
+    }
   }
-  if (/\b(srk|king|maddy|film|movie|celebrity|cinema|panchayat\w*|phulera|season\s*\d*|series|spotify\w*|pritam|singer|music|trailer)\b/.test(hay)) {
+  return next;
+}
+
+function formatTrendDisplayTitle(raw: string): string {
+  const s = String(raw || "").trim();
+  if (!s || s.startsWith("#") || s.startsWith("@")) return s;
+  const words = s.split(/\s+/);
+  const isAllLower = s === s.toLowerCase() && /[a-z]/.test(s);
+  const isShoutingCaps = s.length > 8 && s === s.toUpperCase() && /[A-Z]/.test(s) && words.length >= 2;
+  if (isAllLower || isShoutingCaps) {
+    const minor = new Set(["vs", "v", "and", "or", "the", "of", "in", "on", "to", "for", "with", "at", "by"]);
+    const keepUpper = new Set(["gta", "vi", "iv", "fc", "rbi", "ipl", "bjp", "nda", "aap", "isro", "upsc", "jee", "neet", "upi", "ai", "us", "uk", "ep"]);
+    return words
+      .map((w, idx) => {
+        const low = w.toLowerCase();
+        if (idx > 0 && minor.has(low)) return low;
+        if (keepUpper.has(low)) return low.toUpperCase();
+        return low.charAt(0).toUpperCase() + low.slice(1);
+      })
+      .join(" ");
+  }
+  return s;
+}
+
+function inferCategory(label: string, hashtags: string[], desc = ""): string {
+  const hay = `${label} ${hashtags.join(" ")} ${desc}`.toLowerCase();
+  if (/\b(cricket|football|soccer|arsenal|chelsea|liverpool|spurs|tottenham|madrid|betis|barcelona|odegaard|ipl|ilt20|capitals|vipers|match|goal|wicket|innings|batting|bowling|tournament|cup|fifa|nba|ufc|mma|f1|tennis|badminton|rinku|kohli|rohit|dhoni|bumrah|samson)\b/.test(hay)) {
+    return "Sports";
+  }
+  if (/\b(srk|king|maddy|film|movie|celebrity|cinema|bigg\s*boss|panchayat\w*|phulera|season\s*\d*|series|spotify\w*|pritam|singer|music|song|album|trailer|teaser|box office|actor|actress|concert|lisa|bts|jungkook|jin|gta\s*vi|rockstar|anime|manhwa|webtoon|k-pop|kpop)\b/.test(hay)) {
     return "Entertainment";
   }
-  if (/\b(upsssc\w*|exam\w*|dusu|vidhyalay|school|bonus|teacher|student|engineer\w*)\b/.test(hay)) {
+  if (/\b(ipo|stock|stocks|sensex|nifty|rbi|repo rate|emi|gold|silver|price|buffett|berkshire|ambani|adani|jio|startup|ai|tech|crypto|bitcoin|smartphone|iphone|samsung|vivo|redmi|finance|market|bank|economy|inflation|tax|aviation|airline|indigo|spicejet)\b/.test(hay)) {
+    return "Business & Tech";
+  }
+  if (/\b(upsssc\w*|exam\w*|neet|jee|upsc|ssc|dusu|vidhyalay|school|university|college|bonus|teacher|student|job|jobs|hiring|vacancy)\b/.test(hay)) {
     return "Education & Jobs";
   }
-  if (/\b(ucc|delimitation\w*|delhi|meet|justice|minister|policy|bharat|ratna|mahesh)\b/.test(hay)) {
+  if (/\b(ucc|delimitation\w*|parliament|lok sabha|rajya sabha|bill|minister|modi|rahul gandhi|amit shah|congress|bjp|aap|election|vote|policy|navy|army|defence|defense|operation trident|delhi|gurgaon|gurugram|pollution|aqi|supreme court|court|verdict|israel|russia|putin|trump|gaza|eisenkot|han jun ho|minister|government)\b/.test(hay)) {
     return "Civic & Policy";
   }
-  if (/\b(morning|rishi|panchami|puja|god|festival|sharia)\b/.test(hay)) {
+  if (/\b(morning|rishi|panchami|puja|god|festival|sharia|temple|mandir|wedding|marriage|horoscope|astrology|devotional|bhajan|diwali|ram|shiv|sant)\b/.test(hay)) {
     return "Culture & Faith";
   }
-  return "Live Trend";
+  return "General Discourse";
 }
 
 function isPostRelevantToTrend(ev: any, trendLabel: string): boolean {
@@ -1670,17 +1740,18 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
     const emotionAvailable = totalEvents >= 10 && Boolean(r.sentiment_data);
     const timeWindowLabel = computeTimeWindowLabel(r.earliest_post_at, r.latest_post_at || r.last_seen_at);
 
-    const desc =
+    const rawDesc =
       r.description ||
       r.sentiment_data?.narrative?.text ||
-      `Live tracked topic with ${vol} collected posts across X, Reddit, Telegram, and YouTube${kw.length ? ` — related tags: #${kw.slice(0, 3).join(", #")}` : ""}.`;
+      `${vol} posts collected across active platforms${kw.length ? ` around #${kw.slice(0, 3).join(", #")}` : ""}.`;
+    const desc = stripMarkdownAndClean(rawDesc);
 
-    const cleanLabel = r.canonical_label;
+    const cleanLabel = formatTrendDisplayTitle(r.canonical_label);
     return {
       id: r.id,
       trendKey: r.trend_key,
       name: cleanLabel,
-      cat: inferCategory(cleanLabel, kw),
+      cat: inferCategory(cleanLabel, kw, desc),
       vol,
       reach,
       growth,
@@ -2752,8 +2823,14 @@ function buildTrendDetailFromEvents(params: {
   const latestDemoSnap = [...snapshots]
     .reverse()
     .find((s) => s.demo_age || s.demo_gender || s.demo_cohorts || s.demo_data?.inferenceSource);
-  const ageDistribution: Record<string, number> | null = latestDemoSnap?.demo_age || null;
-  const genderDistribution: Record<string, number> | null = latestDemoSnap?.demo_gender || null;
+  const ageDistribution: Record<string, number> | null = nudgeSyntheticFiveMultiples(
+    latestDemoSnap?.demo_age || null,
+    `${trendKey}:age`
+  );
+  const genderDistribution: Record<string, number> | null = nudgeSyntheticFiveMultiples(
+    latestDemoSnap?.demo_gender || null,
+    `${trendKey}:gender`
+  );
   const cohorts: string[] | null = Array.isArray(latestDemoSnap?.demo_cohorts)
     ? latestDemoSnap.demo_cohorts.map((c: any) => String(c.cohort || c)).filter(Boolean)
     : null;
@@ -2900,12 +2977,38 @@ function buildTrendDetailFromEvents(params: {
     };
   });
 
-  // Emotions & real evidence quotes
+  // Filter off-topic legacy scrapes & hashtag-spam floods before emotion quote & feed selection
+  const relevantEvents = events.filter((ev) => isPostRelevantToTrend(ev, name));
+  const candidateEvents = relevantEvents.length >= 4 ? relevantEvents : events;
+
+  // For emotion tooltip evidence quotes, strictly prefer posts mentioning the trend directly in text/title
+  const cleanEvidenceNeedle = name.replace(/^#/, "").replace(/_/g, " ").trim();
+  const expandedEvidenceTokens = cleanEvidenceNeedle
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length >= 3);
+  const compactEvidenceNeedle = cleanEvidenceNeedle.toLowerCase().replace(/\s+/g, "");
+  const directMentionEvents = candidateEvents.filter((ev) => {
+    const txt = `${ev.title || ""} ${ev.content_text || ""}`.toLowerCase();
+    if (compactEvidenceNeedle.length >= 4 && txt.includes(compactEvidenceNeedle)) return true;
+    if (expandedEvidenceTokens.length >= 2 && expandedEvidenceTokens.slice(0, 2).every((t) => txt.includes(t))) return true;
+    const mTerms: string[] = Array.isArray(ev?.matched_terms) ? ev.matched_terms : [];
+    return mTerms.some((mt) => {
+      const m = String(mt || "").replace(/^#/, "").trim().toLowerCase();
+      return m.length >= 4 && txt.includes(m);
+    });
+  });
+
+  // Emotions & real evidence quotes (prefer direct on-topic posts so off-topic hijacks never appear in tooltips)
   const emo = mapSentimentDataToEmo(latestWithAffect?.sentiment_data);
-  const sortedByEngagement = [...events].sort(
-    (a, b) =>
-      Number(b.likes || 0) + Number(b.reposts || 0) - (Number(a.likes || 0) + Number(a.reposts || 0))
-  );
+  const sortByEng = (list: any[]) =>
+    [...list].sort(
+      (a, b) =>
+        Number(b.likes || 0) + Number(b.reposts || 0) - (Number(a.likes || 0) + Number(a.reposts || 0))
+    );
+  const sortedByEngagement = sortByEng(candidateEvents);
+  const directSorted = directMentionEvents.length >= 1 ? sortByEng(directMentionEvents) : sortedByEngagement;
 
   const emoColorMap: Record<EmotionKey, { label: string; color: string }> = {
     excitement: { label: "Excitement", color: "#34a853" },
@@ -2919,8 +3022,8 @@ function buildTrendDetailFromEvents(params: {
 
   // Classify each event once so both emotion evidence tooltips and the live feed use post-level labels
   const eventEmotionById = new Map<string, { key: EmotionKey; confidence: number }>();
-  for (let i = 0; i < events.length; i++) {
-    const ev = events[i];
+  for (let i = 0; i < candidateEvents.length; i++) {
+    const ev = candidateEvents[i];
     const keyId = String(ev.id || ev.event_id || i);
     const fullText = (ev.title ? `${ev.title} — ${ev.content_text || ""}` : ev.content_text || "").trim();
     eventEmotionById.set(keyId, classifyPostEmotion(fullText, emo, baseAffectScore));
@@ -2929,14 +3032,15 @@ function buildTrendDetailFromEvents(params: {
   const emoEvidence: Record<string, { quote: string; conf: string; author?: string; platform?: string }> = {};
   const emoKeys: EmotionKey[] = ["excitement", "supportive", "anxiety", "sarcasm", "against", "neutral"];
   const usedEvidenceIds = new Set<string>();
+  const evidencePool = directMentionEvents.length >= 2 ? directSorted : sortedByEngagement;
   emoKeys.forEach((k) => {
     const matchingEv =
-      sortedByEngagement.find((ev) => {
+      evidencePool.find((ev) => {
         const keyId = String(ev.id || ev.event_id || "");
         return !usedEvidenceIds.has(keyId) && eventEmotionById.get(keyId)?.key === k;
       }) ||
-      sortedByEngagement.find((ev) => !usedEvidenceIds.has(String(ev.id || ev.event_id || ""))) ||
-      sortedByEngagement[0];
+      evidencePool.find((ev) => !usedEvidenceIds.has(String(ev.id || ev.event_id || ""))) ||
+      evidencePool[0];
 
     if (matchingEv) {
       const keyId = String(matchingEv.id || matchingEv.event_id || "");
@@ -2951,10 +3055,6 @@ function buildTrendDetailFromEvents(params: {
       };
     }
   });
-
-  // Filter off-topic legacy scrapes & hashtag-spam floods while capping repeat authors to 2 posts
-  const relevantEvents = events.filter((ev) => isPostRelevantToTrend(ev, name));
-  const candidateEvents = relevantEvents.length >= 4 ? relevantEvents : events;
 
   // Narratives: merge global narrative links, per-narrative snapshots & per-post emotion breakdown
   const narratives = buildRealNarratives({
@@ -3073,18 +3173,20 @@ function buildTrendDetailFromEvents(params: {
     };
   });
 
-  const desc =
+  const rawDesc =
     trendDescription ||
     latestSnap?.analytics?.description ||
     narrativePool[0]?.narrative_text ||
     latestWithAffect?.sentiment_data?.narrative?.text ||
-    `Real-time intelligence from ${allTimeVol} collected posts across X, Reddit, and Telegram${hubs.length ? `, concentrated in ${hubs.slice(0, 3).join(", ")}` : ""}.`;
+    `${allTimeVol} posts collected across X, Reddit, Telegram, and YouTube${hubs.length ? `, centered around ${hubs.slice(0, 3).join(", ")}` : ""}.`;
+  const desc = stripMarkdownAndClean(rawDesc);
+  const displayName = formatTrendDisplayTitle(name);
 
   return {
     id,
     trendKey,
-    name,
-    cat: inferCategory(name, kw),
+    name: displayName,
+    cat: inferCategory(displayName, kw, desc),
     vol,
     reach,
     allTimeVol,

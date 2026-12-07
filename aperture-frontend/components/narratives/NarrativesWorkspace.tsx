@@ -470,6 +470,8 @@ export function NarrativesWorkspace({
       setViewMode("story");
       if (initialClusterId) {
         router.push(`/narratives/${encodeURIComponent(id)}`);
+      } else if (typeof window !== "undefined") {
+        window.history.replaceState(null, "", `/narratives?story=${encodeURIComponent(id)}`);
       } else {
         router.replace(`/narratives?story=${encodeURIComponent(id)}`);
       }
@@ -671,11 +673,15 @@ export function NarrativesWorkspace({
             <button
               type="button"
               onClick={() => {
+                setActiveId(null);
+                setLoadingDetail(false);
                 setViewMode("browse");
                 if (initialClusterId) {
                   router.push("/narratives");
+                } else if (typeof window !== "undefined") {
+                  window.history.replaceState(null, "", "/narratives");
                 } else {
-                  router.replace("/narratives");
+                  router.replace("/narratives", { scroll: false });
                 }
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#F4F6FA] border border-[#DCE2EC] hover:border-[#2F65D9]/45 text-xs font-semibold text-gray-800 hover:text-[#2F65D9] shadow-2xs transition-colors cursor-pointer"
@@ -712,7 +718,18 @@ export function NarrativesWorkspace({
               queryLabel={clusters.find((c) => c.id === activeId)?.label || null}
               clusters={clusters}
               onSelectCluster={handleSelectStory}
-              onBrowseAll={() => setViewMode("browse")}
+              onBrowseAll={() => {
+                setActiveId(null);
+                setLoadingDetail(false);
+                setViewMode("browse");
+                if (!initialClusterId) {
+                  if (typeof window !== "undefined") {
+                    window.history.replaceState(null, "", "/narratives");
+                  } else {
+                    router.replace("/narratives", { scroll: false });
+                  }
+                }
+              }}
             />
           ) : (
             <div id="splitLayout" className="flex flex-col lg:flex-row gap-8 lg:gap-9 mt-6">

@@ -519,14 +519,14 @@ export function HomeClient({
                         </div>
                         {item.growthAvailable !== false && typeof item.growth === "number" && (
                           <span
-                            title={`Post activity change: ${formatGrowthLabel(item.growth)} vs earlier`}
+                            title={`Overall recent momentum: ${formatGrowthLabel(item.growth)} (open report to switch 1H–30D windows)`}
                             className={`text-[11.5px] font-semibold tnum shrink-0 px-2 py-0.5 rounded-md ${
                               item.growth >= 0
                                 ? "bg-[#ECFDF5] text-[#15803D]"
                                 : "bg-[#FEF2F2] text-[#B91C1C]"
                             }`}
                           >
-                            {item.growth >= 0 ? `↑ ${formatGrowthLabel(item.growth)} pace` : `↓ ${formatGrowthLabel(item.growth)}`}
+                            {item.growth >= 0 ? `↑ ${formatGrowthLabel(item.growth)} pace` : `↓ ${formatGrowthLabel(item.growth)} pace`}
                           </span>
                         )}
                       </button>
@@ -725,7 +725,7 @@ export function HomeClient({
       </div>
 
       {/* Minimal Footer */}
-      <footer className="relative z-10 w-full max-w-[1200px] mx-auto px-6 sm:px-10 py-6 flex items-center justify-center gap-3 text-[13px] text-[#5B6472]">
+      <footer className="relative z-10 w-full max-w-[1200px] mx-auto px-6 sm:px-10 pt-5 pb-14 sm:pb-6 flex items-center justify-center gap-3 text-[13px] text-[#5B6472]">
         <button
           type="button"
           onClick={() => setInfoModal("methodology")}

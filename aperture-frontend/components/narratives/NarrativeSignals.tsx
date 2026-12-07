@@ -89,14 +89,19 @@ export const NarrativeSignals = memo(function NarrativeSignals({
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") clearAll();
     };
-    const onScroll = () => clearAll();
+    const openScrollY = typeof window !== "undefined" ? window.scrollY : 0;
+    const onScroll = () => {
+      if (typeof window !== "undefined" && Math.abs(window.scrollY - openScrollY) > 36) {
+        clearAll();
+      }
+    };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
-    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("scroll", onScroll);
     };
   }, [pinnedTip, hoverTip]);
 
@@ -176,8 +181,21 @@ export const NarrativeSignals = memo(function NarrativeSignals({
 
   const sampleQuoteForDim = (dim: SignalDim): string => {
     const matched = evidencePosts.find((p) => {
-      const target = activeTab === "mood" ? p.sentimentLabel : p.stance;
-      return String(target || "").toLowerCase() === dim.k;
+      if (activeTab === "mood") {
+        return String(p.sentimentLabel || "").toLowerCase() === dim.k;
+      }
+      if (activeTab === "stance") {
+        return String(p.stance || "").toLowerCase() === dim.k;
+      }
+      const sent = String(p.sentimentLabel || "").toLowerCase();
+      const stance = String(p.stance || "").toLowerCase();
+      if (dim.k === "excitement" || dim.k === "supportive") {
+        return sent === "positive" || stance === "support";
+      }
+      if (dim.k === "anxiety" || dim.k === "against" || dim.k === "sarcasm") {
+        return sent === "negative" || stance === "oppose";
+      }
+      return sent === "neutral" || stance === "neutral";
     });
     if (matched?.text) {
       return matched.text.length > 130 ? `${matched.text.slice(0, 127)}…` : matched.text;

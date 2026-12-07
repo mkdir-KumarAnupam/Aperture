@@ -4,6 +4,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
+  devIndicators: false,
   turbopack: {
     // Isolate Turbopack file watching to aperture-frontend/ so scraper/dataIngestion
     // writes in the parent repo never trigger endless recompiles or browser reloads.

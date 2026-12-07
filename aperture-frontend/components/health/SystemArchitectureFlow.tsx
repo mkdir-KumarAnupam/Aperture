@@ -197,12 +197,15 @@ function buildArchitectureModel(report: SystemHealthReport): {
   });
 
   const streamLag = report.producerStats.lastStreamLagMs;
+  const streamErrMs = report.producerStats.lastErrorAt
+    ? new Date(report.producerStats.lastErrorAt).getTime()
+    : NaN;
+  const streamErrorRecent =
+    Number.isFinite(streamErrMs) && Date.now() - streamErrMs <= 30 * 60 * 1000;
   const streamStatus: HealthSeverity =
-    !report.producerStats.alive || report.producerStats.failedPolls > 5
+    !report.producerStats.alive
       ? "critical"
-      : (streamLag ?? 0) > 15_000 ||
-          report.producerStats.failedPolls > 0 ||
-          report.producerStats.reclaimedPending > 5
+      : (streamLag ?? 0) > 15_000 || streamErrorRecent
         ? "warning"
         : "healthy";
   nodes.push({

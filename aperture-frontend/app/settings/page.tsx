@@ -1143,16 +1143,6 @@ export default function SettingsPage() {
                             }}
                             className="group w-full text-left px-4 py-3 hover:bg-[#F5F8FE] transition-colors flex items-start gap-3 cursor-pointer"
                           >
-                            <span
-                              className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
-                                item.severity === "critical"
-                                  ? "bg-[#C0362C]"
-                                  : item.severity === "warning"
-                                  ? "bg-[#D97706]"
-                                  : "bg-[#2F65D9]"
-                              }`}
-                              aria-hidden="true"
-                            />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
                                 <p className="text-[13px] font-semibold text-[#0F172A] truncate">{item.title}</p>
@@ -1216,12 +1206,6 @@ export default function SettingsPage() {
                     : "bg-[#F4F5F7] border-[#DCE2EC] text-[#475569]"
                 }`}
               >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full transition-colors duration-200 ${
-                    tweakUnlocked ? "bg-amber-500" : "bg-[#18794E]"
-                  }`}
-                  aria-hidden="true"
-                />
                 {tweakUnlocked ? "Unlocked" : "Guarded"}
               </span>
               <button
@@ -1671,9 +1655,9 @@ export default function SettingsPage() {
               className={`${SLAB_3D} settings-stagger px-4 py-3 space-y-3`}
               style={{ animationDelay: "50ms" }}
             >
-              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#64748B]">
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+                <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 min-w-0">
+                  <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#64748B] whitespace-nowrap">
                     Spend Profile
                   </span>
                   <div
@@ -1702,7 +1686,7 @@ export default function SettingsPage() {
                           onMouseEnter={() => setHoveredPresetId(preset.id)}
                           onMouseLeave={() => setHoveredPresetId(null)}
                           onClick={() => applyBudgetPreset(preset)}
-                          className={`settings-pressable relative z-10 inline-flex items-center gap-1.5 rounded-[9px] px-3 py-1.5 text-[12px] font-semibold cursor-pointer ${
+                          className={`settings-pressable relative z-10 inline-flex items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[11.5px] font-semibold whitespace-nowrap cursor-pointer ${
                             isSelected ? "text-[#0F172A]" : "text-[#5B6472] hover:text-[#0F172A]"
                           }`}
                         >
@@ -1725,7 +1709,7 @@ export default function SettingsPage() {
                 </div>
 
                 <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-                  <search className="w-full sm:w-48 xl:w-52">
+                  <search className="w-full sm:w-44 xl:w-44">
                     <label htmlFor="settings-filter-search" className="sr-only">
                       Filter settings by key or name
                     </label>
@@ -1961,15 +1945,6 @@ export default function SettingsPage() {
                                                     : "bg-amber-50/90 border-amber-200 text-amber-800"
                                                 }`}
                                               >
-                                                <span
-                                                  className={`w-1.5 h-1.5 rounded-full ${
-                                                    isHealthy
-                                                      ? "bg-emerald-500"
-                                                      : isExhausted
-                                                      ? "bg-rose-500"
-                                                      : "bg-amber-500"
-                                                  }`}
-                                                />
                                                 <span>{slot.label}</span>
                                                 <span className="opacity-80">
                                                   {slot.ok}ok/{slot.err}err
@@ -2000,15 +1975,6 @@ export default function SettingsPage() {
                                                   : "bg-amber-50/90 border-amber-200 text-amber-800"
                                               }`}
                                             >
-                                              <span
-                                                className={`w-1.5 h-1.5 rounded-full ${
-                                                  isHealthy
-                                                    ? "bg-emerald-500"
-                                                    : isSuspended
-                                                    ? "bg-rose-500"
-                                                    : "bg-amber-500"
-                                                }`}
-                                              />
                                               <span>{slot.label}</span>
                                               <span className="opacity-80">
                                                 {slot.ok}ok/{slot.err}err
@@ -2056,12 +2022,6 @@ export default function SettingsPage() {
                                             : "bg-emerald-50 border-emerald-200 text-emerald-800"
                                         }`}
                                       >
-                                        <span
-                                          className={`w-1.5 h-1.5 rounded-full ${
-                                            isXThrottled ? "bg-amber-500" : "bg-emerald-500"
-                                          }`}
-                                          aria-hidden="true"
-                                        />
                                         {isXThrottled ? "X-Safe Throttles Active" : "Peak X Unthrottled"}
                                       </span>
                                       <span className="text-[12px] text-[#475569] tnum">
@@ -2181,18 +2141,6 @@ export default function SettingsPage() {
                                                     : "bg-slate-100 text-slate-500"
                                                 }`}
                                               >
-                                                <span
-                                                  className={`w-1.5 h-1.5 rounded-full ${
-                                                    secretDraftLen > 0
-                                                      ? "bg-[#2F65D9] animate-pulse"
-                                                      : secretMeta?.isSet
-                                                      ? "bg-emerald-500"
-                                                      : field.setupImportance === "required"
-                                                      ? "bg-rose-500"
-                                                      : "bg-slate-400"
-                                                  }`}
-                                                  aria-hidden="true"
-                                                />
                                                 {secretDraftLen > 0
                                                   ? `${secretDraftLen} chars staged`
                                                   : secretMeta?.isSet

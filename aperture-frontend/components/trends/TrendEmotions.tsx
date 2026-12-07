@@ -129,14 +129,19 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") clearAll();
     };
-    const onScroll = () => clearAll();
+    const openScrollY = typeof window !== "undefined" ? window.scrollY : 0;
+    const onScroll = () => {
+      if (typeof window !== "undefined" && Math.abs(window.scrollY - openScrollY) > 36) {
+        clearAll();
+      }
+    };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
-    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("scroll", onScroll);
     };
   }, [pinnedTip, hoverTip]);
 
@@ -282,7 +287,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
       <div ref={containerRef} className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-2.5 md:gap-3 stagger relative">
         {EMO.map((e, idx) => {
           const pct = emo[e.k] || 0;
-          const filled = Math.max(1, Math.round(pct / 5));
+          const filled = pct <= 0 ? 0 : Math.min(20, Math.max(1, Math.round(pct / 5)));
           const isSelected = tip?.e?.k === e.k;
           
           return (
@@ -815,7 +820,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#475569]">
                     {topEmotionsAtSnap.map((e) => (
                       <span key={e.k} className="inline-flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: e.c }} />
+                        <span className="w-2 h-2 rounded-xs" style={{ backgroundColor: e.c }} />
                         <span>{e.label}</span>
                         <strong className="text-[#0F172A]">{e.pct}%</strong>
                       </span>
