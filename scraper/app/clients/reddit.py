@@ -2666,10 +2666,62 @@ async def _fetch_arctic_shift_search(
 
     events = filter_recent_events(events)
     records_collected = len(events)
+
+    # Build lightweight non-X authorProfiles for canonical t2_* authors using observed post karma & subreddit reach
+    profiles_by_id: dict[str, dict] = {}
+    post_meta_by_author: dict[str, dict] = {}
+    for pd in raw_posts:
+        aid = pd.get("author_fullname")
+        ahandle = pd.get("author")
+        if not isinstance(aid, str) or not aid.startswith("t2_") or not ahandle:
+            continue
+        meta = post_meta_by_author.setdefault(
+            aid,
+            {
+                "handle": ahandle,
+                "score": 0,
+                "sub_subs": 0,
+                "sub": pd.get("subreddit"),
+            },
+        )
+        meta["score"] = max(meta["score"], int(pd.get("score") or 0))
+        meta["sub_subs"] = max(meta["sub_subs"], int(pd.get("subreddit_subscribers") or 0))
+
+    for ev in events:
+        auth = ev.get("author") if isinstance(ev.get("author"), dict) else {}
+        aid = auth.get("authorId")
+        ahandle = auth.get("authorHandle")
+        if not isinstance(aid, str) or not aid.startswith("t2_") or aid in profiles_by_id:
+            continue
+        pmeta = post_meta_by_author.get(aid)
+        if not pmeta:
+            continue
+        sub_subs = pmeta["sub_subs"]
+        score = pmeta["score"]
+        est_reach = max(score * 15, min(sub_subs // 100, 15000)) if sub_subs > 0 or score > 0 else None
+        profiles_by_id[aid] = {
+            "authorId": aid,
+            "platform": "reddit",
+            "authorHandle": ahandle or pmeta["handle"],
+            "authorName": ahandle or pmeta["handle"],
+            "authorBio": None,
+            "authorLocation": None,
+            "createdAt": None,
+            "followerCount": est_reach,
+            "verified": None,
+            "profileImageUrl": None,
+            "observedAt": utc_now(),
+            "platformData": {
+                "homeSubreddit": pmeta["sub"],
+                "subredditSubscribers": sub_subs or None,
+                "observedPostScore": score,
+            },
+        }
+
     return {
         "status": "success" if events else "success_empty",
         "events": events,
-        "authorProfiles": [],
+        "authorProfiles": list(profiles_by_id.values()),
         "pagination": {
             "requestedLimit": limit,
             "primaryResultsReturned": records_collected,
@@ -3335,26 +3387,55 @@ async def fetch_reddit_author(
         "?raw_json=1"
     )
 
-    response = await _get(
-        client,
-        url
-    )
+    profile = None
+    if not (base_url == REDDIT_BASE_URL and _reddit_direct_blocked_until > time.monotonic()):
+        try:
+            response = await _get(client, url)
+            raw = _parse_json(response)
+            if isinstance(raw, dict):
+                profile = normalize_reddit_author(raw)
+        except (RedditPermissionError, RedditRateLimitError, RedditUpstreamError):
+            pass
 
-    raw = _parse_json(
-        response
-    )
-
-    if not isinstance(
-        raw,
-        dict,
-    ):
-        raise RedditUpstreamError(
-            "Reddit author returned an unexpected structure"
-        )
-
-    profile = normalize_reddit_author(
-        raw
-    )
+    if profile is None:
+        try:
+            as_posts = await _arctic_shift_get(
+                client,
+                f"{ARCTIC_SHIFT_BASE_URL}/api/posts/search?author={encoded_handle}&limit=10&sort=desc",
+            )
+            items = as_posts.get("data") if isinstance(as_posts, dict) else None
+            if isinstance(items, list) and items:
+                first_aid = next(
+                    (
+                        str(p.get("author_fullname"))
+                        for p in items
+                        if isinstance(p.get("author_fullname"), str) and p["author_fullname"].startswith("t2_")
+                    ),
+                    None,
+                )
+                if first_aid:
+                    total_score = sum(max(0, int(p.get("score") or 0)) for p in items if isinstance(p, dict))
+                    max_sub_subs = max((int(p.get("subreddit_subscribers") or 0) for p in items if isinstance(p, dict)), default=0)
+                    subs_list = list(dict.fromkeys(str(p.get("subreddit")) for p in items if isinstance(p, dict) and p.get("subreddit")))[:5]
+                    est_reach = max(total_score * 15, min(max_sub_subs // 100, 15000)) if (total_score > 0 or max_sub_subs > 0) else None
+                    profile = {
+                        "authorId": first_aid,
+                        "platform": "reddit",
+                        "authorHandle": handle,
+                        "authorName": handle,
+                        "authorBio": None,
+                        "authorLocation": None,
+                        "createdAt": None,
+                        "followerCount": est_reach,
+                        "platformData": {
+                            "totalKarma": total_score,
+                            "recentPostCount": len(items),
+                            "subreddits": subs_list,
+                            "subredditSubscribers": max_sub_subs or None,
+                        },
+                    }
+        except Exception:
+            profile = None
 
     profiles = (
         [profile]

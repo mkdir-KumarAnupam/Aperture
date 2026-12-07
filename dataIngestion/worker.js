@@ -4213,7 +4213,7 @@ async function generateCachedTrendDescription(trendLabel, events) {
     return null;
   }
 
-  const cacheKey = `trend:desc:v2:${trendLabel}`;
+  const cacheKey = `trend:desc:v3:${trendLabel}`;
 
   try {
     const cached = await localSharedRedis.get(cacheKey);
@@ -4240,12 +4240,20 @@ async function generateCachedTrendDescription(trendLabel, events) {
    */
   const nowMs = Date.now();
   const seenSnippets = new Set();
+  const fillerRe = /^(good\s+(morning|evening|night)|nice(\s+video)?|super+|awesome|interesting\s+video|first+|congrats+|zindabad|wow)[\s!.,?\p{Emoji}]*$/iu;
+  const offTopicMediaTitleRe = /\b(official\s+(music\s+)?video|music\s+video|full\s+episode|web\s+series|home\s+tour|house\s+tour|flat\s+tour|villa\s+tour|4k\s+drone\s+view|amor\s+ep)\b/i;
+
   const rankedEvents = (events || [])
-    .filter(
-      (event) =>
-        typeof event?.content?.text === "string" &&
-        event.content.text.trim().length > 10,
-    )
+    .filter((event) => {
+      if (typeof event?.content?.text !== "string") return false;
+      const cleaned = event.content.text
+        .replace(/https?:\/\/\S+/gi, " ")
+        .replace(/#[\p{L}\p{N}_]+/gu, " ")
+        .replace(/@\w+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      return cleaned.length >= 22 && !fillerRe.test(cleaned);
+    })
     .map((event) => {
       const pubRaw = event?.time?.publishedAt || event?.publishedAt || event?.observedAt;
       const pubMs = pubRaw ? Date.parse(pubRaw) : NaN;
@@ -4256,8 +4264,24 @@ async function generateCachedTrendDescription(trendLabel, events) {
       const replies = Number(event?.engagement?.replies || 0);
       const reposts = Number(event?.engagement?.reposts || 0);
       const engagement = likes + replies * 2 + reposts * 2;
+      const platLower = String(event?.platform || "").toLowerCase();
+      const titleStr = typeof event?.content?.title === "string" ? event.content.title : "";
+      const isYoutubeComment =
+        platLower === "youtube" && String(event?.eventId || "").startsWith("youtube:comment:");
+      const isOffTopicMedia =
+        platLower === "youtube" && (offTopicMediaTitleRe.test(titleStr) || ageHours > 240);
+      const platformBonus =
+        platLower === "reddit" || platLower === "x" || platLower === "telegram"
+          ? 120
+          : isYoutubeComment
+            ? -80
+            : 60;
       const recencyBoost = ageHours <= 24 ? 500 - ageHours * 10 : Math.max(0, 200 - ageHours);
-      const score = recencyBoost + Math.log10(1 + Math.max(0, engagement)) * 80;
+      const score =
+        recencyBoost +
+        platformBonus +
+        (isOffTopicMedia ? -320 : 0) +
+        Math.log10(1 + Math.max(0, engagement)) * 80;
       return { event, ageHours, score };
     })
     .sort((a, b) => b.score - a.score);

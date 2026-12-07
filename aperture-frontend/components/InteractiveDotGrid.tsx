@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import { getResolvedThemeSync, subscribeResolvedTheme } from "@/lib/theme";
 
 /**
  * Event-driven cursor-reactive dotted canvas backdrop.
@@ -26,6 +27,7 @@ export function InteractiveDotGrid() {
     const baseCanvas = document.createElement("canvas");
     const baseCtx = baseCanvas.getContext("2d");
 
+    let isDark = getResolvedThemeSync() === "dark";
     let width = window.innerWidth;
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -43,7 +45,9 @@ export function InteractiveDotGrid() {
           baseCtx.arc(gx, gy, 1.15, 0, Math.PI * 2);
         }
       }
-      baseCtx.fillStyle = "rgba(190, 200, 218, 0.56)";
+      baseCtx.fillStyle = isDark
+        ? "rgba(161, 161, 170, 0.16)"
+        : "rgba(190, 200, 218, 0.56)";
       baseCtx.fill();
     };
 
@@ -130,10 +134,12 @@ export function InteractiveDotGrid() {
             if (k > 0.025) {
               const clamped = Math.min(1, k);
               const radius = 1.15 + clamped * 2.05;
-              const red = Math.round(190 + (47 - 190) * clamped);
-              const green = Math.round(200 + (101 - 200) * clamped);
-              const blue = Math.round(218 + (217 - 218) * clamped);
-              const alpha = 0.56 + clamped * 0.42;
+              const [bR, bG, bB, aBase] = isDark ? [161, 161, 170, 0.16] : [190, 200, 218, 0.56];
+              const [tR, tG, tB, aBoost] = isDark ? [228, 228, 231, 0.34] : [47, 101, 217, 0.42];
+              const red = Math.round(bR + (tR - bR) * clamped);
+              const green = Math.round(bG + (tG - bG) * clamped);
+              const blue = Math.round(bB + (tB - bB) * clamped);
+              const alpha = aBase + clamped * aBoost;
               ctx.beginPath();
               ctx.arc(gx, gy, radius, 0, Math.PI * 2);
               ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${alpha.toFixed(3)})`;
@@ -190,7 +196,17 @@ export function InteractiveDotGrid() {
       document.addEventListener("pointerleave", onPointerLeave);
     }
 
+    const unsubscribeTheme = subscribeResolvedTheme((resolved) => {
+      const nextDark = resolved === "dark";
+      if (nextDark !== isDark) {
+        isDark = nextDark;
+        buildBaseGrid();
+        drawStatic();
+      }
+    });
+
     return () => {
+      unsubscribeTheme();
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", onVisibility);
       if (!reducedMotion) {

@@ -19,12 +19,21 @@ export default async function TrendsPage({
   let initialTargetKey = requestedTopic;
 
   try {
-    const trends = await listLiveTrends();
-    initialTrends = trends;
-    const target = requestedTopic || trends[0]?.id || null;
-    initialTargetKey = target;
-    if (target) {
-      initialTopicDetail = await getLiveTrendDetail(target, requestedRange);
+    if (requestedTopic) {
+      const [trends, detail] = await Promise.all([
+        listLiveTrends(),
+        getLiveTrendDetail(requestedTopic, requestedRange),
+      ]);
+      initialTrends = trends;
+      initialTopicDetail = detail;
+    } else {
+      const trends = await listLiveTrends();
+      initialTrends = trends;
+      const target = trends[0]?.id || null;
+      initialTargetKey = target;
+      if (target) {
+        initialTopicDetail = await getLiveTrendDetail(target, requestedRange);
+      }
     }
   } catch {
     // Gracefully fall back to client fetch if SSR query fails

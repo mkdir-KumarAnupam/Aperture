@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { InteractiveDotGrid } from "@/components/InteractiveDotGrid";
 import { NavBar } from "@/components/NavBar";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { seamlessWavePath } from "@/lib/core-data";
 import {
   BUDGET_PRESETS,
@@ -40,13 +41,13 @@ const BOTTOM_WAVE_PRIMARY = [48, 30, 20, 36, 54, 42, 24, 34, 48];
 const BOTTOM_WAVE_ALT = [38, 50, 28, 46, 24, 44, 30, 48, 38];
 
 const SLAB_3D =
-  "bg-white/95 backdrop-blur-xs rounded-2xl border border-[#DCE3EE] shadow-[inset_0_1.5px_0_#FFFFFF,0_3px_0_#E3E8F1,0_16px_30px_-18px_rgba(15,23,42,0.12)]";
+  "bg-white/95 dark:bg-[#121216]/95 backdrop-blur-xs rounded-2xl border border-[#DCE3EE] dark:border-[#232329] shadow-[inset_0_1.5px_0_#FFFFFF,0_3px_0_#E3E8F1,0_16px_30px_-18px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_0_#050507,0_16px_30px_-18px_rgba(0,0,0,0.6)]";
 
 const TILE_3D =
-  "rounded-xl border border-[#E3E8F0] bg-gradient-to-b from-white to-[#FAFBFD] shadow-[inset_0_1px_0_#FFFFFF,0_2px_0_#E6EBF3,0_6px_14px_-12px_rgba(15,23,42,0.09)]";
+  "rounded-xl border border-[#E3E8F0] dark:border-[#232329] bg-gradient-to-b from-white to-[#FAFBFD] dark:from-[#16161B] dark:to-[#111115] shadow-[inset_0_1px_0_#FFFFFF,0_2px_0_#E6EBF3,0_6px_14px_-12px_rgba(15,23,42,0.09)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_2px_0_#050507,0_8px_16px_-12px_rgba(0,0,0,0.55)]";
 
 const CONTROL_WELL =
-  "rounded-lg border border-[#D8E0EC] bg-[#F7F9FC] text-[#0F172A] placeholder:text-[#94A3B8] shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color,background-color,box-shadow] duration-150 focus:bg-white focus:border-[#2F65D9] focus:shadow-[0_0_0_3px_rgba(47,101,217,0.11)]";
+  "rounded-lg border border-[#D8E0EC] dark:border-[#27272E] bg-[#F7F9FC] dark:bg-[#0D0D10] text-[#0F172A] dark:text-zinc-100 placeholder:text-[#94A3B8] dark:placeholder:text-zinc-500 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] transition-[border-color,background-color,box-shadow] duration-150 focus:bg-white dark:focus:bg-[#141418] focus:border-[#2F65D9] dark:focus:border-[#4F86F7] focus:shadow-[0_0_0_3px_rgba(47,101,217,0.11)]";
 
 function summarizeXReason(reason?: string | null): string {
   if (!reason) return "Account slot is currently cooling or unavailable.";
@@ -173,10 +174,10 @@ function SettingInfo({
           e.stopPropagation();
           setOpenId((prev) => (prev === id ? null : id));
         }}
-        className={`settings-pressable w-[16px] h-[16px] rounded-full border inline-flex items-center justify-center font-serif italic font-bold text-[10px] leading-none select-none cursor-pointer shadow-[inset_0_1px_1.5px_rgba(15,23,42,0.11),0_1px_0_#FFFFFF] ${
+        className={`settings-pressable w-[16px] h-[16px] rounded-full border inline-flex items-center justify-center font-serif italic font-bold text-[10px] leading-none select-none cursor-pointer shadow-[inset_0_1px_1.5px_rgba(15,23,42,0.11),0_1px_0_#FFFFFF] dark:shadow-[inset_0_1px_1.5px_rgba(0,0,0,0.45),0_1px_0_rgba(255,255,255,0.06)] ${
           isOpen
-            ? "bg-[#E6EEFC] border-[#8CABEA] text-[#2F65D9] scale-105"
-            : "bg-[#EEF2F7] border-[#D3DCE8] text-[#64748B] hover:text-[#1E3A8A] hover:border-[#B6C5DF] hover:bg-[#E7EEF9]"
+            ? "bg-[#E6EEFC] dark:bg-[#1F2B47] border-[#8CABEA] dark:border-[#4F86F7] text-[#2F65D9] dark:text-[#7AA4FF] scale-105"
+            : "bg-[#EEF2F7] dark:bg-[#19191F] border-[#D3DCE8] dark:border-[#2C2C34] text-[#64748B] dark:text-zinc-400 hover:text-[#1E3A8A] dark:hover:text-[#7AA4FF] hover:border-[#B6C5DF] dark:hover:border-[#4B6184] hover:bg-[#E7EEF9] dark:hover:bg-[#1E2B42]"
         }`}
       >
         i
@@ -188,33 +189,33 @@ function SettingInfo({
         aria-hidden={!isOpen}
         data-open={isOpen}
         style={{ transformOrigin: align === "right" ? "top right" : "top left" }}
-        className={`settings-popover-shell absolute top-full mt-2 w-64 sm:w-72 rounded-xl border border-[#CFD8E6] bg-white p-3.5 text-left z-50 shadow-[inset_0_1px_0_#FFFFFF,0_4px_0_#DCE3F0,0_18px_36px_-12px_rgba(15,23,42,0.22)] normal-case tracking-normal font-normal ${
+        className={`settings-popover-shell absolute top-full mt-2 w-64 sm:w-72 rounded-xl border border-[#CFD8E6] dark:border-[#282830] bg-white dark:bg-[#141419] p-3.5 text-left z-50 shadow-[inset_0_1px_0_#FFFFFF,0_4px_0_#DCE3F0,0_18px_36px_-12px_rgba(15,23,42,0.22)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_0_#050507,0_18px_36px_-12px_rgba(0,0,0,0.75)] normal-case tracking-normal font-normal ${
           align === "right" ? "right-0" : "left-0"
         }`}
       >
         <div className="flex items-start justify-between gap-2 mb-1.5">
-          <p className="text-[13px] font-bold text-[#111827] leading-snug">{field.label}</p>
-          <code className="text-[10.5px] font-mono bg-[#F4F6FA] border border-[#E2E7F0] rounded px-1.5 py-0.5 text-[#334155] shrink-0">
+          <p className="text-[13px] font-bold text-[#111827] dark:text-zinc-100 leading-snug">{field.label}</p>
+          <code className="text-[10.5px] font-mono bg-[#F4F6FA] dark:bg-[#0D0D10] border border-[#E2E7F0] dark:border-[#25252C] rounded px-1.5 py-0.5 text-[#334155] dark:text-zinc-300 shrink-0">
             {field.key}
           </code>
         </div>
-        <p className="text-[12px] text-[#334155] leading-relaxed">{field.description}</p>
-        <p className="mt-2 pt-2 border-t border-[#F0F3F8] text-[12px] text-[#64748B] leading-relaxed">
-          <strong className="font-semibold text-[#111827]">Impact:</strong> {field.impactNote}
+        <p className="text-[12px] text-[#334155] dark:text-zinc-300 leading-relaxed">{field.description}</p>
+        <p className="mt-2 pt-2 border-t border-[#F0F3F8] dark:border-[#212127] text-[12px] text-[#64748B] dark:text-zinc-400 leading-relaxed">
+          <strong className="font-semibold text-[#111827] dark:text-zinc-100">Impact:</strong> {field.impactNote}
         </p>
-        <div className="mt-2.5 rounded-lg border border-[#EAEFF6] bg-[#FAFBFD] px-2.5 py-1.5 space-y-1 text-[11px] tnum">
+        <div className="mt-2.5 rounded-lg border border-[#EAEFF6] dark:border-[#232329] bg-[#FAFBFD] dark:bg-[#0E0E12] px-2.5 py-1.5 space-y-1 text-[11px] tnum">
           {field.type !== "secret" && field.key !== "X_ACCOUNTS" && (
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-[#64748B]">Default</span>
-              <span className="font-semibold text-[#111827]">
+              <span className="font-semibold text-[#64748B] dark:text-zinc-400">Default</span>
+              <span className="font-semibold text-[#111827] dark:text-zinc-100">
                 {String(field.defaultValue)}
                 {field.unit ? ` ${field.unit}` : ""}
               </span>
             </div>
           )}
           <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-[#64748B]">Restart</span>
-            <span className="text-[#111827] font-medium text-right">{field.restartServices.join(", ")}</span>
+            <span className="font-semibold text-[#64748B] dark:text-zinc-400">Restart</span>
+            <span className="text-[#111827] dark:text-zinc-200 font-medium text-right">{field.restartServices.join(", ")}</span>
           </div>
         </div>
       </div>
@@ -1050,10 +1051,10 @@ export default function SettingsPage() {
                     onClick={() => setNotifOpen((o) => !o)}
                     className={`settings-pressable relative inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-semibold cursor-pointer ${
                       notifOpen
-                        ? "bg-[#EEF3FD] border-[#9BB5E8] text-[#1D4ED8]"
+                        ? "bg-[#EEF3FD] dark:bg-[#1B253B] border-[#9BB5E8] dark:border-[#4167B0] text-[#1D4ED8] dark:text-[#7AA4FF]"
                         : criticalNotifCount > 0
-                        ? "bg-[#FFF8F8] border-[#F3C6C6] text-[#991B1B] hover:border-[#E5A4A4]"
-                        : "bg-white border-[#DCE2EC] text-[#1E293B] hover:border-[#BFD0E6]"
+                        ? "bg-[#FFF8F8] dark:bg-rose-950/45 border-[#F3C6C6] dark:border-rose-500/40 text-[#991B1B] dark:text-rose-200 hover:border-[#E5A4A4] dark:hover:border-rose-400/60"
+                        : "bg-white dark:bg-[#16161B] border-[#DCE2EC] dark:border-[#27272E] text-[#1E293B] dark:text-zinc-200 hover:border-[#BFD0E6] dark:hover:border-[#363641]"
                     }`}
                   >
                     <span className="relative inline-flex items-center justify-center">
@@ -1100,31 +1101,31 @@ export default function SettingsPage() {
                     aria-hidden={!notifOpen}
                     data-open={notifOpen}
                     style={{ transformOrigin: "top right" }}
-                    className="settings-popover-shell absolute right-0 mt-2.5 w-[320px] sm:w-[392px] rounded-2xl border border-[#CFD8E6] bg-white/98 backdrop-blur-md shadow-[inset_0_1px_0_#FFFFFF,0_4px_0_#DCE3F0,0_24px_48px_-14px_rgba(15,23,42,0.24)] z-50 overflow-hidden"
+                    className="settings-popover-shell absolute right-0 mt-2.5 w-[320px] sm:w-[392px] rounded-2xl border border-[#CFD8E6] dark:border-[#282830] bg-white/98 dark:bg-[#121216]/98 backdrop-blur-md shadow-[inset_0_1px_0_#FFFFFF,0_4px_0_#DCE3F0,0_24px_48px_-14px_rgba(15,23,42,0.24)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_0_#050507,0_24px_48px_-14px_rgba(0,0,0,0.75)] z-50 overflow-hidden"
                   >
-                    <div className="px-4 py-3.5 border-b border-[#EEF2F7] bg-[#FAFBFD]">
+                    <div className="px-4 py-3.5 border-b border-[#EEF2F7] dark:border-[#212127] bg-[#FAFBFD] dark:bg-[#0E0E12]">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-[13px] font-bold text-[#0F172A]">Setup &amp; Action Checklist</p>
-                        <span className="tnum text-[11px] font-semibold text-[#2F65D9]">
+                        <p className="text-[13px] font-bold text-[#0F172A] dark:text-zinc-100">Setup &amp; Action Checklist</p>
+                        <span className="tnum text-[11px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF]">
                           {coreSetupStats.reqDone}/{coreSetupStats.reqTotal} core · {coreSetupStats.recDone}/
                           {coreSetupStats.recTotal} rec
                         </span>
                       </div>
-                      <div className="mt-2 h-1.5 w-full rounded-full bg-[#E6ECF5] overflow-hidden">
+                      <div className="mt-2 h-1.5 w-full rounded-full bg-[#E6ECF5] dark:bg-[#1D1D25] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-[#2F65D9] transition-transform duration-300 origin-left"
+                          className="h-full rounded-full bg-[#2F65D9] dark:bg-[#4F86F7] transition-transform duration-300 origin-left"
                           style={{ transform: `scaleX(${coreSetupStats.pct / 100})` }}
                         />
                       </div>
                     </div>
 
-                    <div className="max-h-[340px] overflow-y-auto divide-y divide-[#F1F5F9]">
+                    <div className="max-h-[340px] overflow-y-auto divide-y divide-[#F1F5F9] dark:divide-[#202027]">
                       {setupNotifications.length === 0 ? (
                         <div className="px-4 py-6 text-center">
-                          <p className="text-[13px] font-bold text-[#18794E]">
+                          <p className="text-[13px] font-bold text-[#18794E] dark:text-emerald-400">
                             All required &amp; recommended settings configured
                           </p>
-                          <p className="text-[12px] text-[#64748B] mt-1">
+                          <p className="text-[12px] text-[#64748B] dark:text-zinc-400 mt-1">
                             X pool is healthy and your core database, Redis, and LLM keys are set.
                           </p>
                         </div>
@@ -1141,29 +1142,29 @@ export default function SettingsPage() {
                                 setNotifOpen(false);
                               }
                             }}
-                            className="group w-full text-left px-4 py-3 hover:bg-[#F5F8FE] transition-colors flex items-start gap-3 cursor-pointer"
+                            className="group w-full text-left px-4 py-3 hover:bg-[#F5F8FE] dark:hover:bg-[#182236] transition-colors flex items-start gap-3 cursor-pointer"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
-                                <p className="text-[13px] font-semibold text-[#0F172A] truncate">{item.title}</p>
+                                <p className="text-[13px] font-semibold text-[#0F172A] dark:text-zinc-100 truncate">{item.title}</p>
                                 <span
                                   className={`text-[10.5px] font-bold uppercase tracking-[0.06em] px-1.5 py-0.5 rounded shrink-0 ${
                                     item.severity === "critical"
-                                      ? "bg-[#FEF2F2] text-[#B91C1C]"
+                                      ? "bg-[#FEF2F2] dark:bg-rose-950/60 text-[#B91C1C] dark:text-rose-300"
                                       : item.severity === "warning"
-                                      ? "bg-[#FFFBEB] text-[#B45309]"
-                                      : "bg-[#EFF6FF] text-[#1D4ED8]"
+                                      ? "bg-[#FFFBEB] dark:bg-amber-950/60 text-[#B45309] dark:text-amber-300"
+                                      : "bg-[#EFF6FF] dark:bg-blue-950/60 text-[#1D4ED8] dark:text-blue-300"
                                   }`}
                                 >
                                   {item.badge}
                                 </span>
                               </div>
-                              <p className="text-[12px] text-[#64748B] mt-0.5 leading-snug">{item.detail}</p>
+                              <p className="text-[12px] text-[#64748B] dark:text-zinc-400 mt-0.5 leading-snug">{item.detail}</p>
                             </div>
                             {item.targetKey && (
                               <span
                                 aria-hidden="true"
-                                className="text-[12px] font-bold text-[#2F65D9] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150 self-center"
+                                className="text-[12px] font-bold text-[#2F65D9] dark:text-[#7AA4FF] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150 self-center"
                               >
                                 →
                               </span>
@@ -1173,7 +1174,7 @@ export default function SettingsPage() {
                       )}
                     </div>
 
-                    <div className="px-4 py-2.5 border-t border-[#EEF2F7] bg-[#FAFBFD] flex items-center justify-between gap-2 text-[12px]">
+                    <div className="px-4 py-2.5 border-t border-[#EEF2F7] dark:border-[#212127] bg-[#FAFBFD] dark:bg-[#0E0E12] flex items-center justify-between gap-2 text-[12px]">
                       <button
                         type="button"
                         tabIndex={notifOpen ? 0 : -1}
@@ -1182,7 +1183,7 @@ export default function SettingsPage() {
                           setSearchQuery("");
                           setNotifOpen(false);
                         }}
-                        className="font-semibold text-[#2F65D9] hover:underline cursor-pointer"
+                        className="font-semibold text-[#2F65D9] dark:text-[#7AA4FF] hover:underline cursor-pointer"
                       >
                         Show Missing Only ({missingActionFields.length})
                       </button>
@@ -1190,7 +1191,7 @@ export default function SettingsPage() {
                         type="button"
                         tabIndex={notifOpen ? 0 : -1}
                         onClick={() => focusSettingKey("X_AUTH_TOKEN")}
-                        className="font-semibold text-[#475569] hover:text-[#0F172A] cursor-pointer"
+                        className="font-semibold text-[#475569] dark:text-zinc-300 hover:text-[#0F172A] dark:hover:text-white cursor-pointer"
                       >
                         Rotate X Cookies →
                       </button>
@@ -1202,8 +1203,8 @@ export default function SettingsPage() {
               <span
                 className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[12px] font-semibold transition-colors duration-200 ${
                   tweakUnlocked
-                    ? "bg-amber-50 border-amber-200 text-amber-800"
-                    : "bg-[#F4F5F7] border-[#DCE2EC] text-[#475569]"
+                    ? "bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-500/40 text-amber-800 dark:text-amber-300"
+                    : "bg-[#F4F5F7] dark:bg-[#16161B] border-[#DCE2EC] dark:border-[#27272E] text-[#475569] dark:text-zinc-300"
                 }`}
               >
                 {tweakUnlocked ? "Unlocked" : "Guarded"}
@@ -1212,7 +1213,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => void loadSettings()}
                 disabled={loading}
-                className="settings-pressable inline-flex items-center gap-1.5 rounded-xl border border-[#DCE2EC] bg-white hover:bg-[#F8FAFC] px-3 py-1.5 text-[12px] font-semibold text-[#1E293B] shadow-2xs cursor-pointer"
+                className="settings-pressable inline-flex items-center gap-1.5 rounded-xl border border-[#DCE2EC] dark:border-[#27272E] bg-white dark:bg-[#16161B] hover:bg-[#F8FAFC] dark:hover:bg-[#1C273D] px-3 py-1.5 text-[12px] font-semibold text-[#1E293B] dark:text-zinc-200 shadow-2xs cursor-pointer"
               >
                 <svg
                   width="12"
@@ -1337,13 +1338,13 @@ export default function SettingsPage() {
             {/* Hero Row: Title + Compact Single-Row Telemetry Cluster, followed by Full-Width Sliding Tabs */}
             <section className="settings-stagger space-y-3.5 pb-1">
               <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-                <h1 className="font-bold text-[28px] sm:text-[32px] text-[#111827] leading-[1.2] tracking-[-0.025em]">
+                <h1 className="font-bold text-[28px] sm:text-[32px] text-[#111827] dark:text-zinc-100 leading-[1.2] tracking-[-0.025em]">
                   Pipeline{" "}
                   <button
                     type="button"
                     onClick={() => void loadSettings()}
                     title="Reload runtime .env status"
-                    className="settings-pressable inline-block bg-gradient-to-b from-white to-[#F4F7FC] border border-[#CFD8E6] hover:border-[#2F65D9] text-[#2F65D9] px-2.5 py-0.5 rounded-lg shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#DCE3F0] hover:-translate-y-0.5 cursor-pointer"
+                    className="settings-pressable inline-block bg-gradient-to-b from-white to-[#F4F7FC] dark:from-[#1A2133] dark:to-[#121A2B] border border-[#CFD8E6] dark:border-[#2F436E] hover:border-[#2F65D9] dark:hover:border-[#4F86F7] text-[#2F65D9] dark:text-[#7AA4FF] px-2.5 py-0.5 rounded-lg shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#DCE3F0] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2.5px_0_#050507] hover:-translate-y-0.5 cursor-pointer"
                   >
                     Settings
                   </button>{" "}
@@ -1359,7 +1360,7 @@ export default function SettingsPage() {
                       className={`${TILE_3D} settings-tile-interactive settings-pressable px-3 py-2 flex items-center gap-2 text-left whitespace-nowrap cursor-pointer`}
                     >
                       <svg width="32" height="32" viewBox="0 0 38 38" className="-rotate-90 shrink-0" aria-hidden="true">
-                        <circle cx="19" cy="19" r={readinessRadius} fill="none" stroke="#E6ECF5" strokeWidth="3.5" />
+                        <circle cx="19" cy="19" r={readinessRadius} fill="none" stroke="var(--donut-track)" strokeWidth="3.5" />
                         <circle
                           cx="19"
                           cy="19"
@@ -1374,10 +1375,10 @@ export default function SettingsPage() {
                         />
                       </svg>
                       <div>
-                        <p className="text-[10.5px] uppercase tracking-[0.06em] text-[#64748B] font-bold">Readiness</p>
-                        <p className="text-[13px] font-bold text-[#111827] tnum">
+                        <p className="text-[10.5px] uppercase tracking-[0.06em] text-[#64748B] dark:text-zinc-400 font-bold">Readiness</p>
+                        <p className="text-[13px] font-bold text-[#111827] dark:text-zinc-100 tnum">
                           {coreSetupStats.pct}%{" "}
-                          <span className="text-[11px] font-medium text-[#64748B]">
+                          <span className="text-[11px] font-medium text-[#64748B] dark:text-zinc-400">
                             ({coreSetupStats.reqDone}/{coreSetupStats.reqTotal})
                           </span>
                         </p>
@@ -1389,7 +1390,7 @@ export default function SettingsPage() {
                     type="button"
                     onClick={() => focusSettingKey(isTwitterApiActive ? "TWITTERAPI_IO_KEY" : "X_AUTH_TOKEN")}
                     className={`${TILE_3D} settings-tile-interactive settings-pressable px-3.5 py-2 flex items-center gap-2.5 text-left whitespace-nowrap cursor-pointer ${
-                      xLockedOrDown ? "border-[#FECACA] bg-gradient-to-b from-[#FFFDFD] to-[#FFF6F6]" : ""
+                      xLockedOrDown ? "border-[#FECACA] dark:border-rose-500/45 bg-gradient-to-b from-[#FFFDFD] to-[#FFF6F6] dark:from-[#261419] dark:to-[#1C1015]" : ""
                     }`}
                   >
                     <span className="relative inline-flex items-center justify-center w-3 h-3 shrink-0" aria-hidden="true">
@@ -1405,10 +1406,10 @@ export default function SettingsPage() {
                       />
                     </span>
                     <div>
-                      <p className="text-[10.5px] uppercase tracking-[0.06em] text-[#64748B] font-bold">
+                      <p className="text-[10.5px] uppercase tracking-[0.06em] text-[#64748B] dark:text-zinc-400 font-bold">
                         {isTwitterApiActive ? "X Provider · API" : "X Auth Pool"}
                       </p>
-                      <p className={`text-[13px] font-bold tnum ${xLockedOrDown ? "text-[#B91C1C]" : "text-[#111827]"}`}>
+                      <p className={`text-[13px] font-bold tnum ${xLockedOrDown ? "text-[#B91C1C] dark:text-rose-300" : "text-[#111827] dark:text-zinc-100"}`}>
                         {!xPool?.reachable
                           ? "Offline"
                           : isTwitterApiActive
@@ -1428,26 +1429,26 @@ export default function SettingsPage() {
 
                   <div className={`${TILE_3D} settings-tile-interactive px-3.5 py-2 flex items-center gap-3 text-[12px] whitespace-nowrap`}>
                     <div>
-                      <p className="text-[10.5px] uppercase tracking-[0.06em] text-[#64748B] font-bold">Secrets</p>
-                      <p className="text-[13px] font-bold text-[#111827] tnum">
+                      <p className="text-[10.5px] uppercase tracking-[0.06em] text-[#64748B] dark:text-zinc-400 font-bold">Secrets</p>
+                      <p className="text-[13px] font-bold text-[#111827] dark:text-zinc-100 tnum">
                         {payload ? `${secretSetCount.set}/${secretSetCount.total} set` : "—"}
                       </p>
                     </div>
-                    <div className="h-6 w-px bg-[#E5E9F2]" />
+                    <div className="h-6 w-px bg-[#E5E9F2] dark:bg-[#212127]" />
                     <div>
-                      <p className="text-[10.5px] uppercase tracking-[0.06em] text-[#64748B] font-bold">Edited</p>
-                      <p className={`text-[13px] font-bold tnum ${changedValueKeys.length > 0 ? "text-[#2F65D9]" : "text-[#111827]"}`}>
+                      <p className="text-[10.5px] uppercase tracking-[0.06em] text-[#64748B] dark:text-zinc-400 font-bold">Edited</p>
+                      <p className={`text-[13px] font-bold tnum ${changedValueKeys.length > 0 ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-[#111827] dark:text-zinc-100"}`}>
                         {changedValueKeys.length}
                       </p>
                     </div>
                     {payload?.supervisorRunning && (
                       <>
-                        <div className="h-6 w-px bg-[#E5E9F2]" />
+                        <div className="h-6 w-px bg-[#E5E9F2] dark:bg-[#212127]" />
                         <button
                           type="button"
                           onClick={() => void handleRestartPipeline()}
                           disabled={restarting}
-                          className="settings-pressable inline-flex items-center gap-1.5 rounded-lg bg-[#F2F6FC] hover:bg-[#E5EEFB] border border-[#BFD3F5] px-2.5 py-1.5 text-[12px] font-semibold text-[#1D4ED8] cursor-pointer"
+                          className="settings-pressable inline-flex items-center gap-1.5 rounded-lg bg-[#F2F6FC] dark:bg-[#1B253B] hover:bg-[#E5EEFB] dark:hover:bg-[#21355E] border border-[#BFD3F5] dark:border-[#3A5A9E] px-2.5 py-1.5 text-[12px] font-semibold text-[#1D4ED8] dark:text-[#7AA4FF] cursor-pointer"
                         >
                           <svg
                             width="12"
@@ -1472,12 +1473,13 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {/* Dedicated Full-Width Sliding Pill Category Tabs */}
+              {/* Dedicated Full-Width Sliding Pill Category Tabs + Appearance Switcher */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
               <div
                 ref={tabsContainerRef}
                 role="tablist"
                 aria-label="Settings categories"
-                className="relative inline-flex flex-wrap items-center bg-[#E9EEF6]/90 backdrop-blur-xs border border-[#DCE2EC] rounded-xl p-1 text-[12px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]"
+                className="relative inline-flex flex-wrap items-center bg-[#E9EEF6]/90 dark:bg-[#0D0D10]/90 backdrop-blur-xs border border-[#DCE2EC] dark:border-[#232329] rounded-xl p-1 text-[12px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]"
               >
                 {tabIndicator.ready && (
                   <span
@@ -1487,7 +1489,7 @@ export default function SettingsPage() {
                       height: `${tabIndicator.height}px`,
                       transform: `translate3d(${tabIndicator.left}px, ${tabIndicator.top}px, 0)`,
                     }}
-                    className="settings-slider-pill pointer-events-none absolute left-0 top-0 rounded-lg bg-white shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC,0_4px_10px_-4px_rgba(15,23,42,0.12)] after:content-[''] after:absolute after:inset-x-3 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
+                    className="settings-slider-pill pointer-events-none absolute left-0 top-0 rounded-lg bg-white dark:bg-[#1A1A20] shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC,0_4px_10px_-4px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1.5px_0_#050507,0_4px_10px_-4px_rgba(0,0,0,0.5)] after:content-[''] after:absolute after:inset-x-3 after:bottom-0 after:border-b-2 after:border-[#2F65D9] dark:after:border-[#4F86F7]"
                   />
                 )}
                 {VIEW_TABS.map((tab) => {
@@ -1504,7 +1506,7 @@ export default function SettingsPage() {
                       aria-selected={selected}
                       onClick={() => switchView(tab.id, filterMode)}
                       className={`settings-pressable relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap px-3.5 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                        selected ? "text-[#111827]" : "text-[#5B6472] hover:text-[#111827]"
+                        selected ? "text-[#111827] dark:text-zinc-100" : "text-[#5B6472] dark:text-zinc-400 hover:text-[#111827] dark:hover:text-zinc-100"
                       }`}
                     >
                       <span>{tab.label}</span>
@@ -1520,6 +1522,14 @@ export default function SettingsPage() {
                   );
                 })}
               </div>
+
+              <div className="flex items-center gap-2.5">
+                <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#64748B] dark:text-zinc-400 whitespace-nowrap">
+                  Appearance
+                </span>
+                <ThemeToggle variant="segmented" />
+              </div>
+              </div>
             </section>
 
             {/* Concise X-Locked Banner (smooth enter & exit) */}
@@ -1530,7 +1540,7 @@ export default function SettingsPage() {
             >
               <div>
                 <div
-                  className={`${SLAB_3D} border-[#F5C6C6] bg-gradient-to-r from-[#FFFDFD] to-[#FFF8F8] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3`}
+                  className={`${SLAB_3D} border-[#F5C6C6] dark:border-rose-500/40 bg-gradient-to-r from-[#FFFDFD] to-[#FFF8F8] dark:from-[#261419] dark:to-[#1C1015] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <p
@@ -1539,9 +1549,9 @@ export default function SettingsPage() {
                           ? xPool?.apiSlots?.find((s) => s.reason)?.reason || undefined
                           : xPool?.slots.find((s) => s.reason)?.reason || undefined
                       }
-                      className="text-[13px] font-medium text-[#334155] truncate"
+                      className="text-[13px] font-medium text-[#334155] dark:text-zinc-200 truncate"
                     >
-                      <strong className="text-[#991B1B] font-semibold">X scraping paused:</strong>{" "}
+                      <strong className="text-[#991B1B] dark:text-rose-300 font-semibold">X scraping paused:</strong>{" "}
                       {isTwitterApiActive
                         ? xPool?.apiSlots?.find((s) => s.reason)?.reason ||
                           "Add a TwitterAPI.io key or rotate in fresh trial credits."
@@ -1552,7 +1562,7 @@ export default function SettingsPage() {
                     <button
                       type="button"
                       onClick={() => focusSettingKey("TWITTERAPI_IO_KEY")}
-                      className="settings-pressable rounded-lg border border-[#BFD3F5] bg-[#F2F6FC] hover:bg-[#E5EEFB] px-2.5 py-1 text-[12px] font-semibold text-[#1D4ED8] cursor-pointer"
+                      className="settings-pressable rounded-lg border border-[#BFD3F5] dark:border-[#3A5A9E] bg-[#F2F6FC] dark:bg-[#1B253B] hover:bg-[#E5EEFB] dark:hover:bg-[#21355E] px-2.5 py-1 text-[12px] font-semibold text-[#1D4ED8] dark:text-[#7AA4FF] cursor-pointer"
                     >
                       {isTwitterApiActive ? "Update TwitterAPI.io Key" : "Use TwitterAPI.io Key"}
                     </button>
@@ -1560,7 +1570,7 @@ export default function SettingsPage() {
                       <button
                         type="button"
                         onClick={() => focusSettingKey("X_AUTH_TOKEN")}
-                        className="settings-pressable rounded-lg border border-[#F2D0D0] bg-white hover:bg-[#FEF2F2] px-2.5 py-1 text-[12px] font-semibold text-[#991B1B] cursor-pointer"
+                        className="settings-pressable rounded-lg border border-[#F2D0D0] dark:border-rose-500/40 bg-white dark:bg-[#231419] hover:bg-[#FEF2F2] dark:hover:bg-[#2F1820] px-2.5 py-1 text-[12px] font-semibold text-[#991B1B] dark:text-rose-300 cursor-pointer"
                       >
                         Update X Cookies
                       </button>
@@ -1571,16 +1581,16 @@ export default function SettingsPage() {
             </div>
 
             {cloudProtected && (
-              <div className={`${SLAB_3D} settings-stagger border-[#CFD8E6] px-6 py-6 space-y-2.5`}>
-                <div className="inline-flex items-center gap-2 rounded-full bg-[#F2F6FC] border border-[#BFD3F5] px-3 py-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#1D4ED8]">
+              <div className={`${SLAB_3D} settings-stagger border-[#CFD8E6] dark:border-[#282830] px-6 py-6 space-y-2.5`}>
+                <div className="inline-flex items-center gap-2 rounded-full bg-[#F2F6FC] dark:bg-[#1B253B] border border-[#BFD3F5] dark:border-[#3A5A9E] px-3 py-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#1D4ED8] dark:text-[#7AA4FF]">
                   Deployed Host · Secrets Isolated
                 </div>
-                <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[#0F172A]">
+                <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[#0F172A] dark:text-zinc-100">
                   Runtime settings editing is locked on deployed hosts
                 </h2>
-                <p className="text-[13px] text-[#475569] leading-relaxed max-w-3xl">
+                <p className="text-[13px] text-[#475569] dark:text-zinc-300 leading-relaxed max-w-3xl">
                   To protect your database, Redis, AI API pools, and X cookies on public deployments (such as Vercel),
-                  the <code className="text-[12px] bg-slate-100 px-1 py-0.5 rounded">/api/settings</code> endpoints return{" "}
+                  the <code className="text-[12px] bg-slate-100 dark:bg-[#1C1C23] dark:text-zinc-200 px-1 py-0.5 rounded">/api/settings</code> endpoints return{" "}
                   <code>403</code> here. Rotate volatile X cookies or change pipeline tunables on your local host or
                   backend worker server instead (where Scraper API &amp; BullMQ Workers actually execute).
                 </p>
@@ -1588,14 +1598,14 @@ export default function SettingsPage() {
             )}
 
             {payload && !payload.isLocalWorkspace && (
-              <div className={`${SLAB_3D} settings-stagger border-[#FDE68A] bg-[#FFFDF5] px-4 py-3 text-[12px] text-[#92400E]`}>
+              <div className={`${SLAB_3D} settings-stagger border-[#FDE68A] dark:border-amber-500/40 bg-[#FFFDF5] dark:bg-amber-950/35 px-4 py-3 text-[12px] text-[#92400E] dark:text-amber-200`}>
                 <strong>Read-only host:</strong> Mount local <code>scraper/</code> and <code>dataIngestion/</code> to
                 save <code>.env</code> edits.
               </div>
             )}
 
             {loadError && (
-              <div className={`${SLAB_3D} settings-stagger border-[#FECACA] px-4 py-3 text-[12px] font-semibold text-[#B91C1C]`}>
+              <div className={`${SLAB_3D} settings-stagger border-[#FECACA] dark:border-rose-500/40 px-4 py-3 text-[12px] font-semibold text-[#B91C1C] dark:text-rose-300`}>
                 {loadError}
               </div>
             )}
@@ -1613,16 +1623,16 @@ export default function SettingsPage() {
                     aria-live="polite"
                     className={`${SLAB_3D} px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-[12px] ${
                       lastBannerRef.current.kind === "success"
-                        ? "border-[#A7F3D0] bg-[#F7FEF9] text-[#047857]"
+                        ? "border-[#A7F3D0] dark:border-emerald-500/40 bg-[#F7FEF9] dark:bg-emerald-950/35 text-[#047857] dark:text-emerald-300"
                         : lastBannerRef.current.kind === "warning"
-                        ? "border-[#FDE68A] bg-[#FFFDF5] text-[#92400E]"
-                        : "border-[#FECACA] bg-[#FFFBFB] text-[#B91C1C]"
+                        ? "border-[#FDE68A] dark:border-amber-500/40 bg-[#FFFDF5] dark:bg-amber-950/35 text-[#92400E] dark:text-amber-200"
+                        : "border-[#FECACA] dark:border-rose-500/40 bg-[#FFFBFB] dark:bg-rose-950/35 text-[#B91C1C] dark:text-rose-300"
                     }`}
                   >
                     <div>
                       <span className="font-bold">{lastBannerRef.current.title}</span>
                       {lastBannerRef.current.detail && (
-                        <span className="text-[#475569] ml-2">{lastBannerRef.current.detail}</span>
+                        <span className="text-[#475569] dark:text-zinc-300 ml-2">{lastBannerRef.current.detail}</span>
                       )}
                     </div>
                     <div className="flex items-center gap-2">

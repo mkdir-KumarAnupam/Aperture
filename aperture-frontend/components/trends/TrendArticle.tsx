@@ -19,7 +19,7 @@ const TrendMap = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="h-[500px] rounded-2xl border border-[#DCE2EC] bg-[#F8FAFD] skeleton-shimmer" />
+      <div className="h-[500px] rounded-2xl border border-[#DCE2EC] dark:border-[#25252C] bg-[#F8FAFD] dark:bg-[#111115] skeleton-shimmer" />
     ),
   }
 );
@@ -29,19 +29,19 @@ const TrendNetwork = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="h-[460px] rounded-2xl border border-[#DCE2EC] bg-[#F8FAFD] skeleton-shimmer" />
+      <div className="h-[460px] rounded-2xl border border-[#DCE2EC] dark:border-[#25252C] bg-[#F8FAFD] dark:bg-[#111115] skeleton-shimmer" />
     ),
   }
 );
 
 function TrendSlideKicker({ cat, name }: { cat: string; name: string }) {
   return (
-    <div className="slide-kicker presentation-only items-center gap-2 text-xs font-semibold text-[#5B6472] mb-2 select-none">
-      <span className="text-[#2F65D9] font-bold uppercase tracking-[0.08em] text-[10.5px]">
+    <div className="slide-kicker presentation-only items-center gap-2 text-xs font-semibold text-[#5B6472] dark:text-zinc-400 mb-2 select-none">
+      <span className="text-[#2F65D9] dark:text-[#7AA4FF] font-bold uppercase tracking-[0.08em] text-[10.5px]">
         {cat}
       </span>
-      <span className="text-[#CBD5E1]">·</span>
-      <span className="text-gray-900 font-semibold tracking-tight text-xs line-clamp-1">
+      <span className="text-[#CBD5E1] dark:text-zinc-600">·</span>
+      <span className="text-gray-900 dark:text-zinc-100 font-semibold tracking-tight text-xs line-clamp-1">
         {name}
       </span>
     </div>
@@ -170,14 +170,14 @@ export function TrendArticle({
         title={topic.name}
       />
       {/* Editorial Research Report Header (reading mode) */}
-      <header className="dossier-cover-masthead mb-10 pb-9 border-b border-[#E3E8F1] relative">
+      <header className="dossier-cover-masthead mb-10 pb-9 border-b border-[#E3E8F1] dark:border-[#212127] relative">
         <PrintDossierHeader topic={topic} range={range} region={region} selectedState={selectedState} />
         <div className="mb-4">
           <h1 ref={titleRef} className="trends-title-slanted text-[1.65rem] sm:text-[2.2rem] leading-[1.16] font-bold text-white tracking-[-0.02em]">
             {topic.name}
           </h1>
         </div>
-        <p className="text-[0.9375rem] sm:text-base text-[#475569] leading-[1.6] text-pretty max-w-3xl mb-6">
+        <p className="text-[0.9375rem] sm:text-base text-[#475569] dark:text-zinc-300 leading-[1.6] text-pretty max-w-3xl mb-6">
           {topic.desc}
         </p>
 
@@ -190,12 +190,12 @@ export function TrendArticle({
                 ? `${fmt(targetVol)} mentions in ${range} window · ${fmt(allTimeScaledVol)} total tracked`
                 : `${fmt(targetVol)} mentions in ${range} window`
             }
-            className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6]"
+            className="ui-rise rounded-2xl border border-[#DCE3EF] dark:border-[#25252C] bg-gradient-to-b from-white to-[#F7F9FD] dark:from-[#16161B] dark:to-[#121216] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.045),0_1px_0_#050507,0_10px_24px_-14px_rgba(0,0,0,0.75)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6] dark:hover:border-[#33333D]"
           >
-            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
+            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472] dark:text-zinc-400">
               Mentions · {range}
             </p>
-            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">
+            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] dark:text-zinc-100 tnum mt-1">
               <CountUpNumber value={targetVol} />
             </p>
           </div>
@@ -206,39 +206,39 @@ export function TrendArticle({
                 ? `${fmt(targetReach)} reach in ${range} window · ${fmt(allTimeScaledReach)} total tracked`
                 : `${fmt(targetReach)} reach in ${range} window`
             }
-            className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6]"
+            className="ui-rise rounded-2xl border border-[#DCE3EF] dark:border-[#25252C] bg-gradient-to-b from-white to-[#F7F9FD] dark:from-[#16161B] dark:to-[#121216] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.045),0_1px_0_#050507,0_10px_24px_-14px_rgba(0,0,0,0.75)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6] dark:hover:border-[#33333D]"
           >
-            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
+            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472] dark:text-zinc-400">
               Total Reach · {range}
             </p>
-            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] tnum mt-1">
+            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#0F172A] dark:text-zinc-100 tnum mt-1">
               <CountUpNumber value={targetReach} />
             </p>
           </div>
           <div
             style={{ animationDelay: "140ms" }}
             title={`Activity velocity inside the active ${range} chart window (overview cards track latest 24-snapshot momentum)`}
-            className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6]"
+            className="ui-rise rounded-2xl border border-[#DCE3EF] dark:border-[#25252C] bg-gradient-to-b from-white to-[#F7F9FD] dark:from-[#16161B] dark:to-[#121216] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.045),0_1px_0_#050507,0_10px_24px_-14px_rgba(0,0,0,0.75)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6] dark:hover:border-[#33333D]"
           >
-            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">
+            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472] dark:text-zinc-400">
               Trend Pace · {range}
             </p>
-            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#2F65D9] tnum mt-1">
+            <p className="text-[1.375rem] font-bold tracking-[-0.02em] text-[#2F65D9] dark:text-[#7AA4FF] tnum mt-1">
               <CountUpNumber
                 value={targetGrowth}
                 format={(n) => formatGrowthLabel(n)}
               />
             </p>
-            <p className="text-[10.5px] font-medium text-[#64748B] mt-0.5 tnum">
+            <p className="text-[10.5px] font-medium text-[#64748B] dark:text-zinc-400 mt-0.5 tnum">
               {range} window pace
             </p>
           </div>
           <div
             style={{ animationDelay: "190ms" }}
-            className="ui-rise rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6]"
+            className="ui-rise rounded-2xl border border-[#DCE3EF] dark:border-[#25252C] bg-gradient-to-b from-white to-[#F7F9FD] dark:from-[#16161B] dark:to-[#121216] px-4 py-3.5 shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_16px_-12px_rgba(15,23,42,0.09)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.045),0_1px_0_#050507,0_10px_24px_-14px_rgba(0,0,0,0.75)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#CFD8E6] dark:hover:border-[#33333D]"
           >
-            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472]">Coverage</p>
-            <p key={`${selectedState || region}-${range}`} className="dossier-metric-pop text-[0.9375rem] font-bold text-[#0F172A] mt-2 truncate tnum">
+            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.09em] text-[#5B6472] dark:text-zinc-400">Coverage</p>
+            <p key={`${selectedState || region}-${range}`} className="dossier-metric-pop text-[0.9375rem] font-bold text-[#0F172A] dark:text-zinc-100 mt-2 truncate tnum">
               {selectedState || region} · {range}
             </p>
           </div>
@@ -247,7 +247,7 @@ export function TrendArticle({
 
       {/* 00 — Presentation Cover */}
       <section className="present-cover slide-panel">
-        <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#2F65D9] mb-4">
+        <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#2F65D9] dark:text-[#7AA4FF] mb-4">
           {topic.cat} · {range}
         </p>
         <div className="mb-6">
@@ -255,22 +255,22 @@ export function TrendArticle({
             {topic.name}
           </h1>
         </div>
-        <p className="text-base sm:text-lg lg:text-xl text-gray-500 max-w-2xl mb-10 leading-relaxed font-normal">
+        <p className="text-base sm:text-lg lg:text-xl text-gray-500 dark:text-zinc-300 max-w-2xl mb-10 leading-relaxed font-normal">
           {topic.desc}
         </p>
 
-        <div className="grid grid-cols-3 gap-6 lg:gap-8 bg-white border border-gray-200/80 p-8 lg:p-10 rounded-2xl shadow-sm w-full max-w-3xl">
+        <div className="grid grid-cols-3 gap-6 lg:gap-8 bg-white dark:bg-[#131317] border border-gray-200/80 dark:border-[#25252C] p-8 lg:p-10 rounded-2xl shadow-sm w-full max-w-3xl">
           <div>
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Mentions · {range}</p>
-            <p className="text-3xl lg:text-4xl font-extrabold text-gray-900 tnum">{fmt(volOf(topic, selectedState, region))}</p>
+            <p className="text-xs font-bold text-gray-400 dark:text-zinc-400 uppercase tracking-widest mb-1.5">Mentions · {range}</p>
+            <p className="text-3xl lg:text-4xl font-extrabold text-gray-900 dark:text-zinc-100 tnum">{fmt(volOf(topic, selectedState, region))}</p>
           </div>
-          <div className="border-l border-gray-100 pl-6 lg:pl-8">
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Total Reach · {range}</p>
-            <p className="text-3xl lg:text-4xl font-extrabold text-gray-900 tnum">{fmt(reachOf(topic, selectedState, region))}</p>
+          <div className="border-l border-gray-100 dark:border-[#212127] pl-6 lg:pl-8">
+            <p className="text-xs font-bold text-gray-400 dark:text-zinc-400 uppercase tracking-widest mb-1.5">Total Reach · {range}</p>
+            <p className="text-3xl lg:text-4xl font-extrabold text-gray-900 dark:text-zinc-100 tnum">{fmt(reachOf(topic, selectedState, region))}</p>
           </div>
-          <div className="border-l border-gray-100 pl-6 lg:pl-8">
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1.5">Trend Pace · {range}</p>
-            <p className="text-3xl lg:text-4xl font-extrabold text-blue-600 tnum">
+          <div className="border-l border-gray-100 dark:border-[#212127] pl-6 lg:pl-8">
+            <p className="text-xs font-bold text-gray-400 dark:text-zinc-400 uppercase tracking-widest mb-1.5">Trend Pace · {range}</p>
+            <p className="text-3xl lg:text-4xl font-extrabold text-blue-600 dark:text-[#7AA4FF] tnum">
               {formatGrowthLabel(topic.growth)}
             </p>
           </div>
@@ -283,24 +283,24 @@ export function TrendArticle({
         <div className="flex items-baseline justify-between gap-4 mb-2.5">
           <div className="flex items-center gap-2.5">
             <span className="marker">§1</span>
-            <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">Interest over time</h2>
+            <h2 className="text-[1.25rem] font-bold text-[#0F172A] dark:text-zinc-100 tracking-[-0.015em]">Interest over time</h2>
           </div>
-          <label className="flex items-center gap-2 text-[0.6875rem] font-bold text-[#475569] uppercase tracking-[0.08em] cursor-pointer select-none shrink-0 hover:text-[#0F172A] transition-colors">
+          <label className="flex items-center gap-2 text-[0.6875rem] font-bold text-[#475569] dark:text-zinc-300 uppercase tracking-[0.08em] cursor-pointer select-none shrink-0 hover:text-[#0F172A] dark:hover:text-white transition-colors">
             <input type="checkbox" checked={forecast} onChange={(e) => setForecast(e.target.checked)} className="accent-[#2F65D9] w-3.5 h-3.5 cursor-pointer" /> Forecast
           </label>
         </div>
-        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-5">How actively people posted over time (100 pts = peak volume). Turn on Forecast to preview the next 6 steps.</p>
+        <p className="text-[0.875rem] text-[#525E70] dark:text-zinc-400 leading-[1.55] text-pretty mb-5">How actively people posted over time (100 pts = peak volume). Turn on Forecast to preview the next 6 steps.</p>
 
         <TrendChart topic={topic} range={range} region={region} forecast={forecast} />
 
       </section>
 
       {/* 02 — narrative landscape & emotional signals */}
-      <section id="sec-2" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-28">
+      <section id="sec-2" className="reveal in scroll-animate border-t border-[#DCE2EE] dark:border-[#212127] slide-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-center gap-2.5 mb-2">
           <span className="marker">§2</span>
-          <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">Key narratives</h2>
+          <h2 className="text-[1.25rem] font-bold text-[#0F172A] dark:text-zinc-100 tracking-[-0.015em]">Key narratives</h2>
         </div>
         <NarrativeLandscape
           narratives={topic.narratives || getNarrativesForTopic(topic.id)}
@@ -309,40 +309,40 @@ export function TrendArticle({
           topic={topic}
           embedded
         />
-        <div className="mt-9 pt-7 border-t border-[#E6EAF2]">
-          <h3 className="text-[1.0625rem] font-bold text-[#0F172A] tracking-[-0.01em] mb-2">Emotional signals</h3>
+        <div className="mt-9 pt-7 border-t border-[#E6EAF2] dark:border-[#212127]">
+          <h3 className="text-[1.0625rem] font-bold text-[#0F172A] dark:text-zinc-100 tracking-[-0.01em] mb-2">Emotional signals</h3>
           <TrendEmotions topic={topic} />
         </div>
 
         {topic?.pressIntel && (
-          <div className="mt-9 pt-7 border-t border-[#E6EAF2]" data-testid="press-domain-intelligence">
+          <div className="mt-9 pt-7 border-t border-[#E6EAF2] dark:border-[#212127]" data-testid="press-domain-intelligence">
             <div className="mb-3">
-              <h3 className="text-[1.0625rem] font-bold text-[#0F172A] tracking-[-0.01em]">
+              <h3 className="text-[1.0625rem] font-bold text-[#0F172A] dark:text-zinc-100 tracking-[-0.01em]">
                 Press context
               </h3>
-              <p className="text-[0.8125rem] text-[#525E70]">
+              <p className="text-[0.8125rem] text-[#525E70] dark:text-zinc-400">
                 What Indian news outlets are reporting alongside social chatter.
               </p>
             </div>
 
             <div className="trends-paper-card-3d rounded-xl p-4">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-                <p className="text-[0.8125rem] text-[#1E293B] font-medium">
+                <p className="text-[0.8125rem] text-[#1E293B] dark:text-zinc-200 font-medium">
                   {topic.pressIntel.summary}
                 </p>
                 <div className="flex items-center gap-3 text-[0.75rem] font-semibold tnum shrink-0">
                   {topic.pressIntel.pressToneScore !== null && (
-                    <span className="text-[#334155]">
+                    <span className="text-[#334155] dark:text-zinc-300">
                       Press tone:{" "}
-                      <span className={topic.pressIntel.pressToneScore >= 0 ? "text-[#18794E]" : "text-[#B91C1C]"}>
+                      <span className={topic.pressIntel.pressToneScore >= 0 ? "text-[#18794E] dark:text-emerald-400" : "text-[#B91C1C] dark:text-rose-400"}>
                         {topic.pressIntel.pressToneScore >= 0 ? `+${topic.pressIntel.pressToneScore}` : topic.pressIntel.pressToneScore}
                       </span>
                     </span>
                   )}
                   {topic.pressIntel.socialToneScore !== null && (
-                    <span className="text-[#334155]">
+                    <span className="text-[#334155] dark:text-zinc-300">
                       Social tone:{" "}
-                      <span className={topic.pressIntel.socialToneScore >= 0 ? "text-[#2F65D9]" : "text-[#B91C1C]"}>
+                      <span className={topic.pressIntel.socialToneScore >= 0 ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-[#B91C1C] dark:text-rose-400"}>
                         {topic.pressIntel.socialToneScore >= 0 ? `+${topic.pressIntel.socialToneScore}` : topic.pressIntel.socialToneScore}
                       </span>
                     </span>
@@ -351,21 +351,21 @@ export function TrendArticle({
               </div>
 
               {Array.isArray(topic.pressIntel.articles) && topic.pressIntel.articles.length > 0 && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-[#E6EAF2]/80">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-[#E6EAF2]/80 dark:border-[#212127]">
                   {topic.pressIntel.articles.slice(0, 6).map((art: any, idx: number) => (
                     <a
                       key={`${art.link}-${idx}`}
                       href={art.link}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="group block rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] hover:bg-white hover:border-[#BFD0EC] px-3 py-2.5 transition-colors"
+                      className="group block rounded-lg border border-[#E2E8F0] dark:border-[#25252C] bg-[#FAFBFD] dark:bg-[#131317] hover:bg-white dark:hover:bg-[#19191F] hover:border-[#BFD0EC] dark:hover:border-[#385691] px-3 py-2.5 transition-colors"
                     >
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-[0.6875rem] font-bold uppercase tracking-wide text-[#475569] truncate">
+                        <span className="text-[0.6875rem] font-bold uppercase tracking-wide text-[#475569] dark:text-zinc-400 truncate">
                           {art.publisher || "Indian Press"}
                         </span>
                       </div>
-                      <p className="text-[0.8125rem] font-semibold text-[#0F172A] group-hover:text-[#2F65D9] line-clamp-2 leading-snug">
+                      <p className="text-[0.8125rem] font-semibold text-[#0F172A] dark:text-zinc-100 group-hover:text-[#2F65D9] dark:group-hover:text-[#7AA4FF] line-clamp-2 leading-snug">
                         {art.title}
                       </p>
                     </a>
@@ -378,41 +378,41 @@ export function TrendArticle({
       </section>
 
       {/* 03 — demographics */}
-      <section id="sec-3" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel present-demo-panel scroll-mt-28">
+      <section id="sec-3" className="reveal in scroll-animate border-t border-[#DCE2EE] dark:border-[#212127] slide-panel present-demo-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-center justify-center lg:justify-start gap-2.5 mb-2 flex-wrap">
           <span className="marker">§3</span>
-          <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">Who&apos;s talking</h2>
-          <span className="text-[11px] font-medium text-[#64748B]">
+          <h2 className="text-[1.25rem] font-bold text-[#0F172A] dark:text-zinc-100 tracking-[-0.015em]">Who&apos;s talking</h2>
+          <span className="text-[11px] font-medium text-[#64748B] dark:text-zinc-400">
             · Estimated audience profile
           </span>
         </div>
-        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-6">
+        <p className="text-[0.875rem] text-[#525E70] dark:text-zinc-400 leading-[1.55] text-pretty mb-6">
           Detected directly from the languages people post in, with age, gender, and interest groups inferred from public bios.
         </p>
         <TrendDemographics topic={topic} />
       </section>
 
       {/* 04 — map */}
-      <section id="sec-4" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel present-map-panel scroll-mt-28">
+      <section id="sec-4" className="reveal in scroll-animate border-t border-[#DCE2EE] dark:border-[#212127] slide-panel present-map-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2 map-header">
           <div className="flex items-center gap-2.5">
             <span className="marker">§4</span>
-            <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">Regional distribution</h2>
+            <h2 className="text-[1.25rem] font-bold text-[#0F172A] dark:text-zinc-100 tracking-[-0.015em]">Regional distribution</h2>
           </div>
           {selectedState && (
-            <button onClick={() => setSelectedState(null)} className="text-[0.6875rem] font-semibold text-red-600 bg-red-50 px-2 py-1 rounded hover:bg-red-100 transition-colors cursor-pointer">
+            <button onClick={() => setSelectedState(null)} className="text-[0.6875rem] font-semibold text-red-600 dark:text-rose-300 bg-red-50 dark:bg-rose-950/70 px-2 py-1 rounded hover:bg-red-100 dark:hover:bg-rose-900/70 transition-colors cursor-pointer">
               Clear filter: {selectedState}
             </button>
           )}
         </div>
-        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty mb-4 map-desc">Where across India people are talking most. Bright yellow shows where the conversation kicked off.</p>
+        <p className="text-[0.875rem] text-[#525E70] dark:text-zinc-400 leading-[1.55] text-pretty mb-4 map-desc">Where across India people are talking most. Bright yellow shows where the conversation kicked off.</p>
         <TrendMap topic={topic} region={region} selectedState={selectedState} setSelectedState={setSelectedState} />
       </section>
 
       {/* 05 — network */}
-      <section id="sec-5" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-28">
+      <section id="sec-5" className="reveal in scroll-animate border-t border-[#DCE2EE] dark:border-[#212127] slide-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <TrendNetwork topic={topic} range={range} sectionPrefix={<span className="marker">§5</span>} />
         {topic?.coordination && (
@@ -423,14 +423,14 @@ export function TrendArticle({
       </section>
 
       {/* 06 — feed */}
-      <section id="sec-6" className="reveal in scroll-animate border-t border-[#DCE2EE] slide-panel scroll-mt-28">
+      <section id="sec-6" className="reveal in scroll-animate border-t border-[#DCE2EE] dark:border-[#212127] slide-panel scroll-mt-28">
         <TrendSlideKicker cat={topic.cat} name={topic.name} />
         <div className="flex items-center gap-2.5 mb-2">
           <span className="marker">§6</span>
-          <h2 className="text-[1.25rem] font-bold text-[#0F172A] tracking-[-0.015em]">What they&apos;re saying</h2>
+          <h2 className="text-[1.25rem] font-bold text-[#0F172A] dark:text-zinc-100 tracking-[-0.015em]">What they&apos;re saying</h2>
         </div>
         <div className="flex flex-col gap-3 mb-5">
-          <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty">
+          <p className="text-[0.875rem] text-[#525E70] dark:text-zinc-400 leading-[1.55] text-pretty">
             {topic?.realFeed?.length > 0
               ? "Collected social posts across X, Reddit, Telegram, and YouTube for this trend."
               : "Representative quotes capturing the core sentiment breakdown of the selected window."}
@@ -440,7 +440,7 @@ export function TrendArticle({
               <div
                 role="group"
                 aria-label="Filter posts by platform"
-                className="inline-flex items-center bg-[#F4F6FA]/90 border border-[#DCE2EC] rounded-xl p-0.5 overflow-x-auto shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]"
+                className="inline-flex items-center bg-[#F4F6FA]/90 dark:bg-[#0D0D10] border border-[#DCE2EC] dark:border-[#232329] rounded-xl p-0.5 overflow-x-auto shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]"
               >
                 {(
                   [
@@ -464,8 +464,8 @@ export function TrendArticle({
                       onClick={() => setPlatformFilter(opt.id)}
                       className={`ui-chip-interactive px-3 py-1 rounded-[9px] text-xs whitespace-nowrap cursor-pointer tnum ${
                         active
-                          ? "bg-white text-gray-900 font-semibold shadow-2xs"
-                          : "text-gray-600 hover:text-gray-900 font-medium"
+                          ? "bg-white dark:bg-[#1B1B22] text-gray-900 dark:text-zinc-100 font-semibold shadow-2xs"
+                          : "text-gray-600 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200 font-medium"
                       }`}
                     >
                       {opt.label} ({count})
@@ -477,7 +477,7 @@ export function TrendArticle({
               <div
                 role="group"
                 aria-label="Sort posts"
-                className="inline-flex items-center bg-[#F4F6FA]/90 border border-[#DCE2EC] rounded-xl p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]"
+                className="inline-flex items-center bg-[#F4F6FA]/90 dark:bg-[#0D0D10] border border-[#DCE2EC] dark:border-[#232329] rounded-xl p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]"
               >
                 <button
                   type="button"
@@ -485,8 +485,8 @@ export function TrendArticle({
                   onClick={() => setFeedSort("recent")}
                   className={`ui-chip-interactive px-2.5 py-1 rounded-[9px] cursor-pointer ${
                     feedSort === "recent"
-                      ? "bg-white text-gray-900 font-semibold shadow-2xs"
-                      : "text-gray-600 hover:text-gray-900 font-medium"
+                      ? "bg-white dark:bg-[#1B1B22] text-gray-900 dark:text-zinc-100 font-semibold shadow-2xs"
+                      : "text-gray-600 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200 font-medium"
                   }`}
                 >
                   Recent
@@ -497,8 +497,8 @@ export function TrendArticle({
                   onClick={() => setFeedSort("top")}
                   className={`ui-chip-interactive px-2.5 py-1 rounded-[9px] cursor-pointer ${
                     feedSort === "top"
-                      ? "bg-white text-gray-900 font-semibold shadow-2xs"
-                      : "text-gray-600 hover:text-gray-900 font-medium"
+                      ? "bg-white dark:bg-[#1B1B22] text-gray-900 dark:text-zinc-100 font-semibold shadow-2xs"
+                      : "text-gray-600 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200 font-medium"
                   }`}
                 >
                   Top Engagement
@@ -526,7 +526,7 @@ export function TrendArticle({
             <div className="normal-feed-box trends-plate-3d rounded-2xl overflow-hidden">
               <div key={`${platformFilter}-${feedSort}`} className="max-h-[400px] overflow-y-auto scroll p-2">
                 {visibleFeed.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">
+                  <div className="p-6 text-center text-sm text-gray-500 dark:text-zinc-400">
                     {feed.length === 0
                       ? "No collected posts stored for this trend yet."
                       : `No ${platformFilter.toUpperCase()} posts in this sample yet.`}
@@ -547,21 +547,21 @@ export function TrendArticle({
                           setExpandedPostId(isExpanded ? null : f.id);
                         }
                       }}
-                      className={`dossier-metric-pop p-4 border-b border-[#E6EAF2] last:border-0 border-l-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2F65D9]/50 transition-[background-color,border-color,padding] duration-150 cursor-pointer ${
+                      className={`dossier-metric-pop p-4 border-b border-[#E6EAF2] dark:border-[#212127] last:border-0 border-l-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2F65D9]/50 transition-[background-color,border-color,padding] duration-150 cursor-pointer ${
                         isExpanded
-                          ? "bg-[#F4F6FA] border-l-[#2F65D9]"
-                          : "border-l-transparent hover:bg-[#F4F6FA]/70 hover:border-l-[#2F65D9]/55 hover:pl-5"
+                          ? "bg-[#F4F6FA] dark:bg-[#18181D] border-l-[#2F65D9] dark:border-l-[#5B8DF9]"
+                          : "border-l-transparent hover:bg-[#F4F6FA]/70 dark:hover:bg-[#151F30] hover:border-l-[#2F65D9]/55 hover:pl-5"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <PlatformIcon platform={f.plat.id || f.plat.n} size="sm" />
-                          <span className="text-[13px] font-bold text-gray-900 truncate">
+                          <span className="text-[13px] font-bold text-gray-900 dark:text-zinc-100 truncate">
                             {f.author || `@user_${f.userId}`}
                           </span>
-                          <span className="text-[12px] text-gray-500 font-medium shrink-0">{f.ago}</span>
+                          <span className="text-[12px] text-gray-500 dark:text-zinc-400 font-medium shrink-0">{f.ago}</span>
                         </div>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 shrink-0">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 dark:text-zinc-400 shrink-0">
                           <span>{isExpanded ? "Collapse" : "Inspect"}</span>
                           <svg
                             className={`w-3 h-3 transition-transform duration-150 ${isExpanded ? "rotate-180" : ""}`}
@@ -574,7 +574,7 @@ export function TrendArticle({
                           </svg>
                         </span>
                       </div>
-                      <p className={`text-[14px] text-[#3c4043] mb-3 leading-relaxed font-medium ${isExpanded ? "" : "line-clamp-3"}`}>
+                      <p className={`text-[14px] text-[#3c4043] dark:text-zinc-200 mb-3 leading-relaxed font-medium ${isExpanded ? "" : "line-clamp-3"}`}>
                         {f.text}
                       </p>
                       <div className="flex items-center justify-between gap-3">
@@ -583,13 +583,13 @@ export function TrendArticle({
                             className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider"
                             style={{
                               color: f.emObj.c,
-                              backgroundColor: `${f.emObj.c}15`
+                              backgroundColor: `${f.emObj.c}22`
                             }}
                           >
                             {f.emObj.label}
                           </span>
                           {(f.isReply || f.conversationId) && (
-                            <span className="px-2 py-0.5 rounded-md border border-[#DCE3EF] bg-[#F4F6FA] text-[10px] font-semibold text-[#334155]">
+                            <span className="px-2 py-0.5 rounded-md border border-[#DCE3EF] dark:border-[#282830] bg-[#F4F6FA] dark:bg-[#1A1A20] text-[10px] font-semibold text-[#334155] dark:text-zinc-300">
                               {f.isReply
                                 ? f.replyToHandle
                                   ? `Reply → ${f.replyToHandle}`
@@ -598,7 +598,7 @@ export function TrendArticle({
                             </span>
                           )}
                           {(f.likes > 0 || f.reposts > 0 || f.replies > 0) && (
-                            <span className="text-[11px] text-gray-500 font-medium tnum">
+                            <span className="text-[11px] text-gray-500 dark:text-zinc-400 font-medium tnum">
                               {fmt(f.likes)} likes · {fmt(f.reposts)} reposts
                               {f.replies > 0 ? ` · ${fmt(f.replies)} replies` : ""}
                             </span>
@@ -610,7 +610,7 @@ export function TrendArticle({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="text-[12px] font-semibold text-[#2F65D9] hover:underline shrink-0"
+                            className="text-[12px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF] hover:underline shrink-0"
                           >
                             Source ↗
                           </a>
@@ -629,31 +629,31 @@ export function TrendArticle({
           {feed.slice(0, 6).map((f) => (
             <div
               key={f.id}
-              className="bg-white border border-gray-200/90 rounded-xl p-4 shadow-sm flex flex-col justify-between hover:border-gray-300 transition-all"
+              className="bg-white dark:bg-[#131317] border border-gray-200/90 dark:border-[#25252C] rounded-xl p-4 shadow-sm flex flex-col justify-between hover:border-gray-300 dark:hover:border-[#363641] transition-all"
             >
               <div>
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-1.5">
                     <PlatformIcon platform={f.plat.id || f.plat.n} size="sm" />
-                    <span className="text-[12px] font-bold text-gray-800">{f.author || `@user_${f.userId}`}</span>
+                    <span className="text-[12px] font-bold text-gray-800 dark:text-zinc-100">{f.author || `@user_${f.userId}`}</span>
                   </div>
-                  <span className="text-[11px] text-gray-400 font-medium">{f.ago}</span>
+                  <span className="text-[11px] text-gray-400 dark:text-zinc-400 font-medium">{f.ago}</span>
                 </div>
-                <p className="text-[13px] text-gray-700 font-medium leading-snug mb-3">
+                <p className="text-[13px] text-gray-700 dark:text-zinc-300 font-medium leading-snug mb-3">
                   “{f.text}”
                 </p>
               </div>
-              <div className="pt-2 border-t border-gray-50 flex items-center justify-between">
+              <div className="pt-2 border-t border-gray-50 dark:border-[#212127] flex items-center justify-between">
                 <span
                   className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider"
                   style={{
                     color: f.emObj.c,
-                    backgroundColor: `${f.emObj.c}15`,
+                    backgroundColor: `${f.emObj.c}22`,
                   }}
                 >
                   {f.emObj.label}
                 </span>
-                <span className="text-[11px] font-medium text-gray-400 capitalize">{f.plat.n}</span>
+                <span className="text-[11px] font-medium text-gray-400 dark:text-zinc-400 capitalize">{f.plat.n}</span>
               </div>
             </div>
           ))}

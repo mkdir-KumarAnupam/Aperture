@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useRef } from "react";
 import { stateScore, REGION_OF, lerpColor, C, STATES } from "@/lib/core-data";
+import { useTheme } from "@/lib/theme";
 
 const EXTRA: Record<string, string> = {
   orissa:'Odisha',uttaranchal:'Uttarakhand',nctofdelhi:'Delhi',pondicherry:'Andhra Pradesh',puducherry:'Andhra Pradesh',chandigarh:'Punjab',lakshadweep:'Kerala',daman:'Gujarat',dadranagarhaveli:'Gujarat',damandiu:'Gujarat',
@@ -46,6 +47,7 @@ async function loadIndiaSvg(): Promise<string | null> {
 }
 
 export function TrendMap({ topic, region, selectedState, setSelectedState }: { topic: any; region: string; selectedState: string | null; setSelectedState: (s: string | null) => void; }) {
+  const { isDark } = useTheme();
   const mapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pathMetaRef = useRef<Array<{ path: SVGPathElement; sName: string | null }>>([]);
@@ -140,16 +142,16 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
       const line1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
       line1.setAttribute('x1', '0'); line1.setAttribute('y1', '0');
       line1.setAttribute('x2', '0'); line1.setAttribute('y2', '8');
-      line1.setAttribute('stroke', '#ffffff');
+      line1.setAttribute('stroke', 'var(--ap-paper)');
       line1.setAttribute('stroke-width', '2');
-      line1.setAttribute('opacity', '0.8');
+      line1.setAttribute('opacity', '0.78');
 
       const line2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
       line2.setAttribute('x1', '0'); line2.setAttribute('y1', '0');
       line2.setAttribute('x2', '8'); line2.setAttribute('y2', '0');
-      line2.setAttribute('stroke', '#ffffff');
+      line2.setAttribute('stroke', 'var(--ap-paper)');
       line2.setAttribute('stroke-width', '2');
-      line2.setAttribute('opacity', '0.8');
+      line2.setAttribute('opacity', '0.78');
 
       pattern.appendChild(bg);
       pattern.appendChild(line1);
@@ -168,7 +170,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
           cursor: pointer;
         }
         path.map-state.in-region:hover {
-          stroke: #202124 !important;
+          stroke: var(--ap-ink) !important;
           stroke-width: 2.5px !important;
         }
       `;
@@ -224,13 +226,16 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
     };
   }, [mapState, mapSvgStr]);
 
-  // Update path fills/strokes cleanly in-place when data, region, or selection changes
+  // Update path fills/strokes cleanly in-place when data, region, selection, or theme changes
   useEffect(() => {
     const entries = pathMetaRef.current;
     if (entries.length === 0) return;
+    const unmappedFill = isDark ? '#15151A' : '#f1f3f4';
+    const dimmedFill = isDark ? '#1B1B22' : '#e8eaed';
+    const borderStroke = isDark ? '#0A0A0D' : '#ffffff';
     entries.forEach(({ path: p, sName }) => {
       if (!sName) {
-        p.setAttribute('fill', '#f1f3f4');
+        p.setAttribute('fill', unmappedFill);
         return;
       }
       const score = stateScore(topic, sName);
@@ -238,9 +243,9 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
       const isSelected = selectedState === sName;
       const isOrigin = Boolean(originState && sName === originState);
 
-      let fill = '#f1f3f4';
-      if (inRegion) fill = lerpColor(score / 100);
-      if (selectedState && !isSelected && inRegion) fill = '#e8eaed';
+      let fill = unmappedFill;
+      if (inRegion) fill = lerpColor(score / 100, isDark);
+      if (selectedState && !isSelected && inRegion) fill = dimmedFill;
       if (isSelected) fill = C.yellow;
       if (isOrigin && inRegion) fill = 'url(#checkPattern)';
 
@@ -259,11 +264,11 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
       }
 
       p.setAttribute('fill', fill);
-      p.setAttribute('stroke', isOrigin ? '#f9ab00' : isSelected ? '#2F65D9' : '#ffffff');
+      p.setAttribute('stroke', isOrigin ? '#f9ab00' : isSelected ? (isDark ? '#6094FF' : '#2F65D9') : borderStroke);
       p.setAttribute('stroke-width', isOrigin || isSelected ? '2.5' : '1.5');
       if (isOrigin) p.parentNode?.appendChild(p);
     });
-  }, [mapState, mapSvgStr, topic, region, selectedState, originState]);
+  }, [mapState, mapSvgStr, topic, region, selectedState, originState, isDark]);
 
   // Update zoom transform without touching SVG DOM or listeners
   useEffect(() => {
@@ -275,28 +280,28 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
   return (
     <div className="relative w-full min-h-[500px] trends-plate-3d rounded-2xl overflow-hidden interactive-card trend-map-card">
       <div ref={mapRef} className="w-full h-[500px] flex items-center justify-center trend-map-inner">
-        {mapState === 'loading' && <p className="text-sm font-medium text-gray-400">Loading map...</p>}
-        {mapState === 'fail' && <p className="text-sm text-gray-400">Map data unavailable.</p>}
+        {mapState === 'loading' && <p className="text-sm font-medium text-gray-400 dark:text-zinc-500">Loading map...</p>}
+        {mapState === 'fail' && <p className="text-sm text-gray-400 dark:text-zinc-500">Map data unavailable.</p>}
       </div>
 
       {tip && (
         <div
-          className="absolute z-20 pointer-events-none bg-gray-900 text-white shadow-xl rounded-md px-3 py-2 text-xs transition-all duration-75 ease-out"
+          className="absolute z-20 pointer-events-none bg-gray-900 dark:bg-[#1A1A21] text-white shadow-xl rounded-md px-3 py-2 text-xs border border-white/10 transition-all duration-75 ease-out"
           style={{ left: Math.min(tip.x + 14, 500), top: tip.y - 10 }}
         >
           <p className="font-bold text-white mb-0.5">{tip.name}</p>
-          <p className="text-gray-400">
+          <p className="text-gray-400 dark:text-zinc-300">
             Relevance score: <span className="text-white font-medium">{tip.score}</span>
           </p>
         </div>
       )}
 
-      <div className="absolute right-3 top-3 flex flex-col bg-[#FFFFFF] border border-[#DCE2EC] rounded-md shadow-sm text-gray-600 overflow-hidden">
-        <button onClick={() => setZoom((z) => Math.min(3, z + 0.5))} className="w-8 h-8 hover:bg-[#F4F6FA] hover:text-[#2F65D9] border-b border-[#E6EAF2] transition-colors text-lg cursor-pointer" aria-label="Zoom in">+</button>
-        <button onClick={() => setZoom((z) => Math.max(1, z - 0.5))} className="w-8 h-8 hover:bg-[#F4F6FA] hover:text-[#2F65D9] transition-colors text-lg cursor-pointer" aria-label="Zoom out">−</button>
+      <div className="absolute right-3 top-3 flex flex-col bg-[#FFFFFF] dark:bg-[#141419] border border-[#DCE2EC] dark:border-[#282830] rounded-md shadow-sm text-gray-600 dark:text-zinc-300 overflow-hidden">
+        <button onClick={() => setZoom((z) => Math.min(3, z + 0.5))} className="w-8 h-8 hover:bg-[#F4F6FA] dark:hover:bg-[#1D283E] hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] border-b border-[#E6EAF2] dark:border-[#232329] transition-colors text-lg cursor-pointer" aria-label="Zoom in">+</button>
+        <button onClick={() => setZoom((z) => Math.max(1, z - 0.5))} className="w-8 h-8 hover:bg-[#F4F6FA] dark:hover:bg-[#1D283E] hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] transition-colors text-lg cursor-pointer" aria-label="Zoom out">−</button>
       </div>
 
-      <div className="absolute bottom-4 left-4 bg-[#FFFFFF]/95 px-3 py-2 rounded-lg border border-[#DCE2EC] shadow-sm text-[10px] font-bold text-gray-600 uppercase tracking-widest flex items-center gap-2 select-none z-10">
+      <div className="absolute bottom-4 left-4 bg-[#FFFFFF]/95 dark:bg-[#141419]/95 px-3 py-2 rounded-lg border border-[#DCE2EC] dark:border-[#282830] shadow-sm text-[10px] font-bold text-gray-600 dark:text-zinc-300 uppercase tracking-widest flex items-center gap-2 select-none z-10">
         <span>Low</span>
         <div className="segmented-scale">
           <span className="seg-1"></span><span className="seg-2"></span><span className="seg-3"></span><span className="seg-4"></span><span className="seg-5"></span>
@@ -304,7 +309,7 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
         <span>High</span>
       </div>
 
-      <div className="absolute bottom-4 right-4 bg-[#FFFFFF]/95 px-3 py-2 rounded-lg border border-[#DCE2EC] shadow-sm flex items-center gap-1.5 select-none z-10">
+      <div className="absolute bottom-4 right-4 bg-[#FFFFFF]/95 dark:bg-[#141419]/95 px-3 py-2 rounded-lg border border-[#DCE2EC] dark:border-[#282830] shadow-sm flex items-center gap-1.5 select-none z-10">
         <span 
           className="w-3.5 h-3.5 rounded-[3px] border border-[#f9ab00] shrink-0 shadow-xs" 
           style={{ 
@@ -312,12 +317,12 @@ export function TrendMap({ topic, region, selectedState, setSelectedState }: { t
             backgroundImage: 'repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(255,255,255,0.75) 2px, rgba(255,255,255,0.75) 4px)'
           }}
         />
-        <span className="text-[11px] font-semibold text-gray-700 whitespace-nowrap">
+        <span className="text-[11px] font-semibold text-gray-700 dark:text-zinc-200 whitespace-nowrap">
           {originState
             ? `${isZoneFallbackOrigin ? `${region} hub` : "Origin"}: ${originState}`
             : "Trend origin"}
           {topic?.geoMeta?.source && topic.geoMeta.source !== "google_trends" && (
-            <span className="ml-1 text-[10px] font-normal text-gray-400">
+            <span className="ml-1 text-[10px] font-normal text-gray-400 dark:text-zinc-400">
               ({topic.geoMeta.source === "social_signals" ? "social" : "est."})
             </span>
           )}

@@ -201,7 +201,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
     <div>
       {/* Subheader with description, view tabs & polarity pill */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
-        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty">
+        <p className="text-[0.875rem] text-[#525E70] dark:text-zinc-400 leading-[1.55] text-pretty">
           How people feel across sampled posts about this topic.
         </p>
 
@@ -210,7 +210,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
             <div
               role="tablist"
               aria-label="Emotion view"
-              className="inline-flex items-center bg-[#F4F6FA] border border-[#DCE2EC] rounded-lg p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]"
+              className="inline-flex items-center bg-[#F4F6FA] dark:bg-[#0D0D10] border border-[#DCE2EC] dark:border-[#232329] rounded-lg p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]"
               onKeyDown={(e) => {
                 if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
                   e.preventDefault();
@@ -233,8 +233,8 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                 }}
                 className={`relative px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all ${
                   emoTab === "mix"
-                    ? "bg-white text-[#0F172A] shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
-                    : "text-[#5B6472] hover:text-[#0F172A]"
+                    ? "bg-white dark:bg-[#1B1B22] text-[#0F172A] dark:text-zinc-100 shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9] dark:after:border-[#5B8DF9]"
+                    : "text-[#5B6472] dark:text-zinc-400 hover:text-[#0F172A] dark:hover:text-zinc-200"
                 }`}
               >
                 Emotional Mix
@@ -252,22 +252,22 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                 }}
                 className={`relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all tnum ${
                   emoTab === "timeline"
-                    ? "bg-white text-[#0F172A] shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
-                    : "text-[#5B6472] hover:text-[#0F172A]"
+                    ? "bg-white dark:bg-[#1B1B22] text-[#0F172A] dark:text-zinc-100 shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9] dark:after:border-[#5B8DF9]"
+                    : "text-[#5B6472] dark:text-zinc-400 hover:text-[#0F172A] dark:hover:text-zinc-200"
                 }`}
               >
                 <span>Over Time</span>
-                <span className="text-[10px] font-bold text-[#2F65D9]">({sentimentTimeline.length})</span>
+                <span className="text-[10px] font-bold text-[#2F65D9] dark:text-[#7AA4FF]">({sentimentTimeline.length})</span>
               </button>
             </div>
           )}
 
           <div
             title="Overall mood from 1 (mostly critical) to 5 (mostly positive)"
-            className="flex items-center gap-2 bg-[#F4F6FA] border border-[#DCE2EC] rounded-full px-3 py-1 shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]"
+            className="flex items-center gap-2 bg-[#F4F6FA] dark:bg-[#141418] border border-[#DCE2EC] dark:border-[#25252C] rounded-full px-3 py-1 shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)]"
           >
-            <span className="text-[0.75rem] font-bold text-[#0F172A] tnum">
-              {sc}<span className="text-[#5B6472] font-semibold text-[0.6875rem] ml-1 uppercase tracking-[0.06em]">/5 Mood</span>
+            <span className="text-[0.75rem] font-bold text-[#0F172A] dark:text-zinc-100 tnum">
+              {sc}<span className="text-[#5B6472] dark:text-zinc-400 font-semibold text-[0.6875rem] ml-1 uppercase tracking-[0.06em]">/5 Mood</span>
             </span>
           </div>
         </div>
@@ -279,7 +279,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
         aria-labelledby={showTimelineTab ? mixTabId : undefined}
         hidden={showTimelineTab && emoTab !== "mix"}
       >
-      <p className="text-[0.75rem] text-[#64748B] mb-3.5">
+      <p className="text-[0.75rem] text-[#64748B] dark:text-zinc-400 mb-3.5">
         Hover or tap a column for excerpt evidence and classifier confidence.
       </p>
       
@@ -298,8 +298,8 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
               aria-label={`${e.label} emotion: ${pct} percent`}
               className={`cursor-pointer group p-2.5 sm:p-3 rounded-xl border transition-all duration-200 select-none outline-none focus-visible:ring-2 focus-visible:ring-[#2F65D9] ${
                 isSelected 
-                  ? "bg-[#EDF2FC] border-[#C8D8F5] shadow-2xs ring-1 ring-[#C8D8F5]" 
-                  : "bg-[#F4F6FA]/75 hover:bg-[#FFFFFF] hover:border-[#CFD8E6] hover:shadow-2xs border-[#E2E7F0]"
+                  ? "bg-[#EDF2FC] dark:bg-[#1A2236] border-[#C8D8F5] dark:border-[#34508A] shadow-2xs ring-1 ring-[#C8D8F5] dark:ring-[#34508A]" 
+                  : "bg-[#F4F6FA]/75 dark:bg-[#121216]/90 hover:bg-[#FFFFFF] dark:hover:bg-[#19191F] hover:border-[#CFD8E6] dark:hover:border-[#344664] hover:shadow-2xs border-[#E2E7F0] dark:border-[#232329]"
               }`}
               onClick={(ev) => {
                 if (pinnedTip?.e?.k === e.k) {
@@ -340,17 +340,17 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                       key={`${animKey}-${k}`}
                       className="w-full aspect-square rounded-[2px] sm:rounded-[3px] waffle-sq"
                       style={{
-                        background: isFilled ? e.c : '#e9ecef',
+                        background: isFilled ? e.c : 'var(--waffle-empty)',
                         animation: isFilled ? `popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) ${delay}ms both` : 'none',
                       }}
                     />
                   );
                 })}
               </div>
-              <p className="text-[1.125rem] font-bold leading-tight text-[#0F172A] tnum group-hover:text-[#2F65D9] transition-colors duration-200">
+              <p className="text-[1.125rem] font-bold leading-tight text-[#0F172A] dark:text-zinc-100 tnum group-hover:text-[#2F65D9] dark:group-hover:text-[#7AA4FF] transition-colors duration-200">
                 {pct}%
               </p>
-              <p className="text-[0.6875rem] font-bold text-[#5B6472] mt-0.5 uppercase tracking-[0.06em] truncate">
+              <p className="text-[0.6875rem] font-bold text-[#5B6472] dark:text-zinc-400 mt-0.5 uppercase tracking-[0.06em] truncate">
                 {e.label}
               </p>
             </div>
@@ -480,9 +480,9 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
         const hoverCursorPct = (xFor(inspectedIdx) / w) * 100;
 
         return (
-          <div className="rounded-xl border border-[#E2E7F0] bg-white px-3 sm:px-4 pt-3 pb-2.5">
+          <div className="rounded-xl border border-[#E2E7F0] dark:border-[#25252C] bg-white dark:bg-[#121216] px-3 sm:px-4 pt-3 pb-2.5">
             {/* Single Calm Legend + Replay & Scrubbed Readout Bar */}
-            <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 pb-2.5 mb-2 border-b border-[#E6EAF2]">
+            <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 pb-2.5 mb-2 border-b border-[#E6EAF2] dark:border-[#212127]">
               <div className="flex flex-wrap items-center gap-0.5 min-w-0" role="group" aria-label="Filter emotion series">
                 <button
                   type="button"
@@ -494,8 +494,8 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                   aria-pressed={activeSeries === "all"}
                   className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition-all duration-150 active:scale-[0.97] ${
                     activeSeries === "all"
-                      ? "bg-[#F4F6FA] border-[#CFD8E6] text-gray-950"
-                      : "border-transparent text-gray-500 hover:text-gray-800 hover:bg-[#F4F6FA]"
+                      ? "bg-[#F4F6FA] dark:bg-[#1C1C24] border-[#CFD8E6] dark:border-[#31313B] text-gray-950 dark:text-zinc-100"
+                      : "border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200 hover:bg-[#F4F6FA] dark:hover:bg-[#18181D]"
                   }`}
                 >
                   All
@@ -518,12 +518,12 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                       aria-pressed={active}
                       className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition-all duration-150 active:scale-[0.97] ${
                         active
-                          ? "bg-[#F4F6FA] border-[#CFD8E6] text-gray-950"
+                          ? "bg-[#F4F6FA] dark:bg-[#1C1C24] border-[#CFD8E6] dark:border-[#31313B] text-gray-950 dark:text-zinc-100"
                           : isPreview
-                            ? "bg-[#F4F6FA]/85 border-[#DCE2EC] text-gray-950"
+                            ? "bg-[#F4F6FA]/85 dark:bg-[#18181D] border-[#DCE2EC] dark:border-[#2A2A32] text-gray-950 dark:text-zinc-100"
                             : activeSeries !== "all"
-                              ? "border-transparent text-gray-400 hover:text-gray-700"
-                              : "border-transparent text-gray-600 hover:bg-[#F4F6FA]"
+                              ? "border-transparent text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300"
+                              : "border-transparent text-gray-600 dark:text-zinc-300 hover:bg-[#F4F6FA] dark:hover:bg-[#18181D]"
                       }`}
                     >
                       <span
@@ -546,40 +546,40 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                   aria-pressed={activeSeries === "polarity"}
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition-all duration-150 active:scale-[0.97] ${
                     activeSeries === "polarity"
-                      ? "bg-[#EDF2FC] border-[#C8D8F5] text-[#2F65D9]"
-                      : "border-transparent text-[#2F65D9] hover:bg-[#F4F6FA]"
+                      ? "bg-[#EDF2FC] dark:bg-[#192236] border-[#C8D8F5] dark:border-[#2E477B] text-[#2F65D9] dark:text-[#7AA4FF]"
+                      : "border-transparent text-[#2F65D9] dark:text-[#7AA4FF] hover:bg-[#F4F6FA] dark:hover:bg-[#18181D]"
                   }`}
                 >
-                  <span className="w-2 h-0.5 rounded-full bg-[#2F65D9] shrink-0" aria-hidden="true" />
+                  <span className="w-2 h-0.5 rounded-full bg-[#2F65D9] dark:bg-[#5B8DF9] shrink-0" aria-hidden="true" />
                   <span>Polarity</span>
                 </button>
               </div>
 
-              <div className="flex items-center gap-1.5 text-[10.5px] text-[#5B6472] tnum whitespace-nowrap shrink-0">
+              <div className="flex items-center gap-1.5 text-[10.5px] text-[#5B6472] dark:text-zinc-400 tnum whitespace-nowrap shrink-0">
                 {activeSnap && (
                   pinnedTimeIdx !== null ? (
                     <button
                       type="button"
                       onClick={() => setPinnedTimeIdx(null)}
                       title="Unpin snapshot"
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#EDF2FC] border border-[#C8D8F5] text-[#2F65D9] hover:bg-[#DCE7FB] cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#EDF2FC] dark:bg-[#192236] border border-[#C8D8F5] dark:border-[#2E477B] text-[#2F65D9] dark:text-[#7AA4FF] hover:bg-[#DCE7FB] dark:hover:bg-[#1F3459] cursor-pointer transition-colors"
                     >
-                      <span className="font-semibold text-[#0F172A]">{activeSnap.label}</span>
+                      <span className="font-semibold text-[#0F172A] dark:text-zinc-100">{activeSnap.label}</span>
                       {activeSnap.postCount > 0 ? `· ${activeSnap.postCount}p` : ""}
                       <span className="font-semibold">· {activeSnap.polarity.toFixed(1)}/5</span>
                       <span aria-hidden="true" className="font-bold ml-0.5">×</span>
                     </button>
                   ) : (
                     <span>
-                      <span className="font-semibold text-[#0F172A]">{activeSnap.label}</span>
+                      <span className="font-semibold text-[#0F172A] dark:text-zinc-100">{activeSnap.label}</span>
                       {activeSnap.postCount > 0 ? ` · ${activeSnap.postCount}p` : ""}
-                      <span className="ml-1.5 font-semibold text-[#2F65D9]">
+                      <span className="ml-1.5 font-semibold text-[#2F65D9] dark:text-[#7AA4FF]">
                         · {activeSnap.polarity.toFixed(1)}/5
                       </span>
                       {activeDelta !== null && activeDelta !== 0 && (
                         <span
                           className={`ml-1 font-semibold ${
-                            activeDelta > 0 ? "text-emerald-600" : "text-rose-600"
+                            activeDelta > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
                           }`}
                         >
                           ({activeDelta > 0 ? `+${activeDelta}` : activeDelta}
@@ -594,7 +594,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                   onClick={startTimelineSweep}
                   title="Replay timeline reveal"
                   aria-label={isPlayingTimeline ? "Replaying timeline" : "Replay timeline animation"}
-                  className="w-6 h-6 rounded-full bg-[#F4F6FA] hover:bg-[#EDF2FC] border border-[#DCE2EC] hover:border-[#C8D8F5] text-[#475569] hover:text-[#2F65D9] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  className="w-6 h-6 rounded-full bg-[#F4F6FA] dark:bg-[#1A1A20] hover:bg-[#EDF2FC] dark:hover:bg-[#22304A] border border-[#DCE2EC] dark:border-[#2A2A32] hover:border-[#C8D8F5] text-[#475569] dark:text-zinc-300 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
                   {isPlayingTimeline ? (
                     <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -666,7 +666,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                       y1={tick.y}
                       x2={w - padR}
                       y2={tick.y}
-                      stroke={idx === 0 ? "#E2E8F0" : "#F1F5F9"}
+                      stroke={idx === 0 ? "var(--chart-axis)" : "var(--chart-grid)"}
                       strokeWidth={idx === 0 ? 1.4 : 1.1}
                     />
                     <text
@@ -675,7 +675,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                       textAnchor="end"
                       fontSize="10"
                       fontWeight="500"
-                      fill="#64748B"
+                      fill="var(--chart-axis-text)"
                       className="tnum"
                     >
                       {tick.label}
@@ -693,7 +693,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                         d={polarityLineD}
                         pathLength={100}
                         fill="none"
-                        stroke="#2F65D9"
+                        stroke="var(--ap-brand)"
                         strokeWidth="2.3"
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -759,8 +759,8 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                         cx={xFor(inspectedIdx)}
                         cy={yForPol(activeSnap.polarity)}
                         r="4.5"
-                        fill="#2F65D9"
-                        stroke="#ffffff"
+                        fill="var(--ap-brand)"
+                        stroke="var(--chart-dot-ring)"
                         strokeWidth="1.8"
                       />
                     ) : (
@@ -776,7 +776,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                             cy={cy}
                             r={emphasize ? 4.4 : 3.2}
                             fill={item.c}
-                            stroke="#ffffff"
+                            stroke="var(--chart-dot-ring)"
                             strokeWidth="1.6"
                             className="transition-all duration-100"
                           />
@@ -796,7 +796,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
                       textAnchor={idx === 0 ? "start" : idx === nPts - 1 ? "end" : "middle"}
                       fontSize="10"
                       fontWeight="500"
-                      fill="#64748B"
+                      fill="var(--chart-axis-text)"
                       className="tnum"
                     >
                       {sentimentTimeline[idx]?.label}
@@ -807,22 +807,22 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
               {/* Lightweight Floating Inspection Popover Only While Hovering */}
               {hoverTimeIdx !== null && activeSnap && !isPlayingTimeline && (
                 <div
-                  className="pointer-events-none absolute top-1 z-20 rounded-xl bg-white/95 backdrop-blur-xs border border-[#DCE2EC] px-2.5 py-1.5 shadow-sm text-[10.5px] tnum transition-all duration-75"
+                  className="pointer-events-none absolute top-1 z-20 rounded-xl bg-white/95 dark:bg-[#131317]/95 backdrop-blur-xs border border-[#DCE2EC] dark:border-[#282830] px-2.5 py-1.5 shadow-sm dark:shadow-xl text-[10.5px] tnum transition-all duration-75"
                   style={{
                     left: hoverCursorPct > 65 ? undefined : `calc(${Math.min(72, Math.max(8, hoverCursorPct))}% + 10px)`,
                     right: hoverCursorPct > 65 ? `calc(${Math.max(4, 100 - hoverCursorPct)}% + 10px)` : undefined,
                   }}
                 >
-                  <div className="flex items-center gap-2 font-bold text-[#0F172A] mb-0.5">
+                  <div className="flex items-center gap-2 font-bold text-[#0F172A] dark:text-zinc-100 mb-0.5">
                     <span>{activeSnap.label}</span>
-                    <span className="text-[#2F65D9]">{activeSnap.polarity.toFixed(1)}/5</span>
+                    <span className="text-[#2F65D9] dark:text-[#7AA4FF]">{activeSnap.polarity.toFixed(1)}/5</span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#475569]">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#475569] dark:text-zinc-300">
                     {topEmotionsAtSnap.map((e) => (
                       <span key={e.k} className="inline-flex items-center gap-1">
                         <span className="w-2 h-2 rounded-xs" style={{ backgroundColor: e.c }} />
                         <span>{e.label}</span>
-                        <strong className="text-[#0F172A]">{e.pct}%</strong>
+                        <strong className="text-[#0F172A] dark:text-zinc-100">{e.pct}%</strong>
                       </span>
                     ))}
                   </div>
@@ -832,7 +832,7 @@ export const TrendEmotions = memo(function TrendEmotions({ topic, narrative, com
           </div>
         );
       })() : (
-        <div className="rounded-xl border border-[#E2E7F0] bg-[#F4F6FA]/75 px-4 py-6 text-center text-[12px] text-[#5B6472] tnum">
+        <div className="rounded-xl border border-[#E2E7F0] dark:border-[#232329] bg-[#F4F6FA]/75 dark:bg-[#121216]/80 px-4 py-6 text-center text-[12px] text-[#5B6472] dark:text-zinc-400 tnum">
           1 sentiment snapshot recorded ({sentimentTimeline[0]?.label} · Polarity {sentimentTimeline[0]?.polarity.toFixed(1)}/5) — temporal emotion curves plot automatically once 2+ chronological snapshots are collected.
         </div>
       )}

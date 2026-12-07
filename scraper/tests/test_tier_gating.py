@@ -10,8 +10,16 @@ def test_progressive_tier_gating_5_10_15():
     """Verify progressive 5 -> 10 -> 15 unlocking and multi-timestamp gate."""
     orig_redis = daemon.redis_client
     orig_tiered = daemon.TIERED_SCRAPING_ENABLED
+    orig_breakpoints = list(daemon.TIER_BREAKPOINTS)
+    orig_min_events = daemon.TIER_MIN_EVENTS
+    orig_min_collections = daemon.TIER_MIN_COLLECTIONS
+    orig_max_attempts = daemon.TIER_MAX_ATTEMPTS
     daemon.redis_client = None
     daemon.TIERED_SCRAPING_ENABLED = True
+    daemon.TIER_BREAKPOINTS = [5, 10, 15]
+    daemon.TIER_MIN_EVENTS = 30
+    daemon.TIER_MIN_COLLECTIONS = 2
+    daemon.TIER_MAX_ATTEMPTS = 4
     daemon._local_tier_stats.clear()
     try:
         trends = [{"label": f"Trend_{i}"} for i in range(1, 16)]
@@ -50,4 +58,8 @@ def test_progressive_tier_gating_5_10_15():
     finally:
         daemon.redis_client = orig_redis
         daemon.TIERED_SCRAPING_ENABLED = orig_tiered
+        daemon.TIER_BREAKPOINTS = orig_breakpoints
+        daemon.TIER_MIN_EVENTS = orig_min_events
+        daemon.TIER_MIN_COLLECTIONS = orig_min_collections
+        daemon.TIER_MAX_ATTEMPTS = orig_max_attempts
         daemon._local_tier_stats.clear()

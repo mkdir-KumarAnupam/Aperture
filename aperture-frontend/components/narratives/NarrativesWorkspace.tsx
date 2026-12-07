@@ -79,13 +79,13 @@ function FilterDropdown<T extends string>({
         onClick={() => setOpen((o) => !o)}
         className={`inline-flex items-center justify-between gap-2.5 pl-3.5 pr-3 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
           open
-            ? "bg-white border-[#2F65D9] text-[#0F172A] shadow-2xs"
-            : "bg-white border-[#DCE2EC] hover:border-[#BFD0EC] text-gray-700"
+            ? "bg-white dark:bg-[#1B1B22] border-[#2F65D9] dark:border-[#4F86F7] text-[#0F172A] dark:text-zinc-100 shadow-2xs"
+            : "bg-white dark:bg-[#16161B] border-[#DCE2EC] dark:border-[#27272E] hover:border-[#BFD0EC] dark:hover:border-[#363641] text-gray-700 dark:text-zinc-200"
         }`}
       >
         <span>{activeLabel}</span>
         <svg
-          className={`w-3.5 h-3.5 text-[#5B6472] transition-transform duration-150 ${open ? "rotate-180 text-[#2F65D9]" : ""}`}
+          className={`w-3.5 h-3.5 text-[#5B6472] dark:text-zinc-400 transition-transform duration-150 ${open ? "rotate-180 text-[#2F65D9] dark:text-[#7AA4FF]" : ""}`}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -102,7 +102,7 @@ function FilterDropdown<T extends string>({
         <div
           role="listbox"
           aria-label={label}
-          className="absolute right-0 mt-1.5 min-w-[168px] z-50 rounded-xl border border-[#DCE2EC] bg-white p-1.5 shadow-[0_12px_28px_-10px_rgba(15,23,42,0.18)]"
+          className="absolute right-0 mt-1.5 min-w-[168px] z-50 rounded-xl border border-[#DCE2EC] dark:border-[#282830] bg-white dark:bg-[#141419] p-1.5 shadow-[0_12px_28px_-10px_rgba(15,23,42,0.18)] dark:shadow-[0_14px_32px_-10px_rgba(0,0,0,0.7)]"
         >
           {options.map((opt) => {
             const active = opt.value === value;
@@ -118,8 +118,8 @@ function FilterDropdown<T extends string>({
                 }}
                 className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                   active
-                    ? "bg-[#EDF2FC] text-[#2F65D9]"
-                    : "text-[#334155] hover:bg-[#F4F6FA]"
+                    ? "bg-[#EDF2FC] dark:bg-[#1B253B] text-[#2F65D9] dark:text-[#7AA4FF]"
+                    : "text-[#334155] dark:text-zinc-300 hover:bg-[#F4F6FA] dark:hover:bg-[#1B1B22]"
                 }`}
               >
                 <span>{opt.label}</span>
@@ -532,13 +532,13 @@ export function NarrativesWorkspace({
         onClick={exitPresentation}
         title="Exit Presentation Mode (Esc)"
         aria-label="Exit slideshow presentation"
-        className="top-6 right-6 z-40 fixed flex items-center gap-2 bg-white/95 hover:bg-white shadow-md hover:shadow-lg px-4 py-2 border border-gray-200/80 rounded-full font-bold text-gray-700 hover:text-red-600 text-xs uppercase tracking-wider transition-all cursor-pointer backdrop-blur-xs"
+        className="top-6 right-6 z-40 fixed flex items-center gap-2 bg-white/95 dark:bg-[#141419]/95 hover:bg-white dark:hover:bg-[#1B273C] shadow-md hover:shadow-lg px-4 py-2 border border-gray-200/80 dark:border-[#282830] rounded-full font-bold text-gray-700 dark:text-zinc-200 hover:text-red-600 dark:hover:text-rose-400 text-xs uppercase tracking-wider transition-all cursor-pointer backdrop-blur-xs"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
           <path d="M18 6L6 18M6 6l12 12" />
         </svg>
         <span>Exit</span>
-        <kbd className="hidden sm:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-semibold text-gray-400 bg-gray-100 rounded border border-gray-200">
+        <kbd className="hidden sm:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-zinc-400 bg-gray-100 dark:bg-[#1C1C23] rounded border border-gray-200 dark:border-[#2C2C34]">
           ESC
         </kbd>
       </button>
@@ -551,7 +551,7 @@ export function NarrativesWorkspace({
           <>
             <form
               onSubmit={handleSearchSubmit}
-              className="hidden lg:flex items-center bg-[#F4F6FA] focus-within:bg-white border border-[#DCE2EC] focus-within:border-[#2F65D9] rounded-xl px-3 py-1.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] transition-colors duration-200"
+              className="hidden lg:flex items-center bg-[#F4F6FA] dark:bg-[#141419] focus-within:bg-white dark:focus-within:bg-[#1B1B22] border border-[#DCE2EC] dark:border-[#25252C] focus-within:border-[#2F65D9] dark:focus-within:border-[#4F86F7] rounded-xl px-3 py-1.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] transition-colors duration-200"
             >
               <label htmlFor="narratives-nav-search" className="sr-only">
                 Search narratives
@@ -562,11 +562,11 @@ export function NarrativesWorkspace({
                 value={navSearch}
                 onChange={(e) => setNavSearch(e.target.value)}
                 placeholder="Search narratives..."
-                className="bg-transparent text-xs text-gray-800 placeholder:text-gray-500 outline-none w-28 xl:w-36 focus:outline-none!"
+                className="bg-transparent text-xs text-gray-800 dark:text-zinc-100 placeholder:text-gray-500 dark:placeholder:text-zinc-400 outline-none w-28 xl:w-36 focus:outline-none!"
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2F65D9] hover:text-[#2453B8] ml-1.5 cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF] hover:text-[#2453B8] dark:hover:text-[#A3C4FF] ml-1.5 cursor-pointer"
               >
                 {loadingList ? (
                   <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
@@ -594,7 +594,7 @@ export function NarrativesWorkspace({
                     setCurSlide(0);
                     setIsPresentation(true);
                   }}
-                  className="hidden sm:flex items-center gap-1.5 text-[12.5px] font-semibold text-gray-800 hover:text-[#2F65D9] bg-[#F4F6FA] hover:bg-white px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] hover:border-[#2F65D9]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] active:translate-y-px cursor-pointer whitespace-nowrap"
+                  className="hidden sm:flex items-center gap-1.5 text-[12.5px] font-semibold text-gray-800 dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] bg-[#F4F6FA] dark:bg-[#16161B] hover:bg-white dark:hover:bg-[#1E1E26] px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] dark:border-[#27272E] hover:border-[#2F65D9]/45 dark:hover:border-[#4F86F7]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1.5px_0_#050507] active:translate-y-px cursor-pointer whitespace-nowrap"
                 >
                   <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <rect x="2" y="3" width="20" height="14" rx="2" />
@@ -602,7 +602,7 @@ export function NarrativesWorkspace({
                   </svg>
                   Present
                 </button>
-                <div className="hidden sm:block w-px h-4 bg-[#DCE2EC]" />
+                <div className="hidden sm:block w-px h-4 bg-[#DCE2EC] dark:bg-[#25252C]" />
               </>
             )}
 
@@ -610,7 +610,7 @@ export function NarrativesWorkspace({
             <div
               role="group"
               aria-label="Time window"
-              className="hidden sm:flex items-center bg-[#EEF1F6] border border-[#DCE2EC] rounded-xl p-0.5 text-xs font-medium text-gray-600 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)]"
+              className="hidden sm:flex items-center bg-[#EEF1F6] dark:bg-[#0D0D10] border border-[#DCE2EC] dark:border-[#24242B] rounded-xl p-0.5 text-xs font-medium text-gray-600 dark:text-zinc-400 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.45)]"
             >
               {NARRATIVE_RANGES.map((r) => (
                 <button
@@ -620,8 +620,8 @@ export function NarrativesWorkspace({
                   onClick={() => setRange(r.value)}
                   className={`px-2.5 py-1 rounded-[9px] cursor-pointer transition-all duration-150 whitespace-nowrap ${
                     range === r.value
-                      ? "bg-white shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC] font-bold text-gray-900"
-                      : "hover:text-gray-900 hover:bg-white/60"
+                      ? "bg-white dark:bg-[#1A1A20] shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1.5px_0_#050507] font-bold text-gray-900 dark:text-zinc-100"
+                      : "hover:text-gray-900 dark:hover:text-zinc-200 hover:bg-white/60 dark:hover:bg-[#16161B]"
                   }`}
                 >
                   {r.label}
@@ -638,7 +638,7 @@ export function NarrativesWorkspace({
           <div
             role="group"
             aria-label="Time window"
-            className="flex items-center bg-[#EEF1F6] border border-[#DCE2EC] rounded-xl p-0.5 text-[11px] font-medium text-gray-600"
+            className="flex items-center bg-[#EEF1F6] dark:bg-[#0D0D10] border border-[#DCE2EC] dark:border-[#24242B] rounded-xl p-0.5 text-[11px] font-medium text-gray-600 dark:text-zinc-400"
           >
             {NARRATIVE_RANGES.map((r) => (
               <button
@@ -647,7 +647,7 @@ export function NarrativesWorkspace({
                 aria-pressed={range === r.value}
                 onClick={() => setRange(r.value)}
                 className={`px-2 py-1 rounded-[9px] cursor-pointer ${
-                  range === r.value ? "bg-white font-bold text-gray-900 shadow-2xs" : ""
+                  range === r.value ? "bg-white dark:bg-[#1A1A20] font-bold text-gray-900 dark:text-zinc-100 shadow-2xs" : ""
                 }`}
               >
                 {r.label}
@@ -684,7 +684,7 @@ export function NarrativesWorkspace({
                   router.replace("/narratives", { scroll: false });
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#F4F6FA] border border-[#DCE2EC] hover:border-[#2F65D9]/45 text-xs font-semibold text-gray-800 hover:text-[#2F65D9] shadow-2xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-[#16161B] hover:bg-[#F4F6FA] dark:hover:bg-[#1E1E26] border border-[#DCE2EC] dark:border-[#27272E] hover:border-[#2F65D9]/45 dark:hover:border-[#4F86F7]/60 text-xs font-semibold text-gray-800 dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] shadow-2xs transition-colors cursor-pointer"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M19 12H5M12 19l-7-7 7-7" />
@@ -692,22 +692,22 @@ export function NarrativesWorkspace({
               All Narratives
             </button>
           ) : (
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-[#0F172A]">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-[#0F172A] dark:text-zinc-100">
               Narratives
             </h1>
           )}
 
           {summary && (
-            <p className="text-xs font-medium text-[#5B6472] tnum">
-              <strong className="font-semibold text-[#2F65D9]">{fmt(summary.crossTrendClusters)}</strong> cross-trend
+            <p className="text-xs font-medium text-[#5B6472] dark:text-zinc-400 tnum">
+              <strong className="font-semibold text-[#2F65D9] dark:text-[#7AA4FF]">{fmt(summary.crossTrendClusters)}</strong> cross-trend
               {" · "}
-              <strong className="font-semibold text-[#0F172A]">{fmt(summary.totalClusters)}</strong> stories
+              <strong className="font-semibold text-[#0F172A] dark:text-zinc-100">{fmt(summary.totalClusters)}</strong> stories
             </p>
           )}
         </div>
 
         {errorMsg && (
-          <div className="mt-4 rounded-2xl border border-[#FECDCA] bg-[#FEF3F2] px-4 py-3 text-sm text-[#B42318]">
+          <div className="mt-4 rounded-2xl border border-[#FECDCA] dark:border-rose-500/35 bg-[#FEF3F2] dark:bg-rose-950/35 px-4 py-3 text-sm text-[#B42318] dark:text-rose-200">
             {errorMsg}
           </div>
         )}
@@ -756,8 +756,8 @@ export function NarrativesWorkspace({
                 />
               ) : (
                 <div className="flex-1 min-w-0 trends-paper-card-3d rounded-2xl p-10 text-center">
-                  <h2 className="text-lg font-bold text-gray-900">Select a narrative to inspect</h2>
-                  <p className="text-sm text-gray-500 mt-1">
+                  <h2 className="text-lg font-bold text-gray-900 dark:text-zinc-100">Select a narrative to inspect</h2>
+                  <p className="text-sm text-gray-500 dark:text-zinc-400 mt-1">
                     Pick any story from the directory or switch to Browse All.
                   </p>
                 </div>
@@ -806,7 +806,7 @@ export function NarrativesWorkspace({
                       setLimit(12);
                     }}
                     placeholder="Search narratives, topics, or trends…"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#DCE2EC] bg-[#FAFBFD] focus:bg-white focus:border-[#2F65D9] focus:outline-none text-sm text-gray-900 placeholder:text-gray-400 transition-colors"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#DCE2EC] dark:border-[#25252C] bg-[#FAFBFD] dark:bg-[#0E0E12] focus:bg-white dark:focus:bg-[#141419] focus:border-[#2F65D9] dark:focus:border-[#4F86F7] focus:outline-none text-sm text-gray-900 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-zinc-500 transition-colors"
                   />
                 </div>
 
@@ -817,8 +817,8 @@ export function NarrativesWorkspace({
                     onClick={() => setCrossTrendOnly((v) => !v)}
                     className={`px-3 py-2.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
                       crossTrendOnly
-                        ? "bg-[#EDF2FC] text-[#2F65D9] border-[#BFD3F5]"
-                        : "bg-white text-gray-700 border-[#DCE2EC] hover:bg-[#F6F8FC]"
+                        ? "bg-[#EDF2FC] dark:bg-[#1B253B] text-[#2F65D9] dark:text-[#7AA4FF] border-[#BFD3F5] dark:border-[#3A5A9E]"
+                        : "bg-white dark:bg-[#16161B] text-gray-700 dark:text-zinc-200 border-[#DCE2EC] dark:border-[#27272E] hover:bg-[#F6F8FC] dark:hover:bg-[#1C1C24]"
                     }`}
                   >
                     Across 2+ Trends
@@ -862,12 +862,12 @@ export function NarrativesWorkspace({
                     ]}
                   />
 
-                  <div className="inline-flex rounded-xl border border-[#DCE2EC] bg-[#EEF1F6] p-0.5 text-xs font-semibold">
+                  <div className="inline-flex rounded-xl border border-[#DCE2EC] dark:border-[#24242B] bg-[#EEF1F6] dark:bg-[#0D0D10] p-0.5 text-xs font-semibold">
                     <button
                       type="button"
                       onClick={() => setBrowseLayout("cards")}
                       className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                        browseLayout === "cards" ? "bg-white text-gray-900 shadow-2xs" : "text-gray-500"
+                        browseLayout === "cards" ? "bg-white dark:bg-[#1A1A20] text-gray-900 dark:text-zinc-100 shadow-2xs" : "text-gray-500 dark:text-zinc-400"
                       }`}
                     >
                       Cards
@@ -876,7 +876,7 @@ export function NarrativesWorkspace({
                       type="button"
                       onClick={() => setBrowseLayout("table")}
                       className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                        browseLayout === "table" ? "bg-white text-gray-900 shadow-2xs" : "text-gray-500"
+                        browseLayout === "table" ? "bg-white dark:bg-[#1A1A20] text-gray-900 dark:text-zinc-100 shadow-2xs" : "text-gray-500 dark:text-zinc-400"
                       }`}
                     >
                       Table
@@ -899,7 +899,7 @@ export function NarrativesWorkspace({
                       <div className="h-3.5 w-full rounded skeleton-shimmer" />
                       <div className="h-3.5 w-2/3 rounded skeleton-shimmer" />
                     </div>
-                    <div className="pt-3 border-t border-[#E6EAF2] flex justify-between items-center">
+                    <div className="pt-3 border-t border-[#E6EAF2] dark:border-[#212127] flex justify-between items-center">
                       <div className="h-4 w-16 rounded skeleton-shimmer" />
                       <div className="h-7 w-20 rounded-lg skeleton-shimmer" />
                     </div>
@@ -921,7 +921,7 @@ export function NarrativesWorkspace({
                           variant={sentimentToSlantedVariant(c.dominantSentiment)}
                           size="xs"
                         />
-                        <span className="font-bold text-[#2F65D9] tnum">
+                        <span className="font-bold text-[#2F65D9] dark:text-[#7AA4FF] tnum">
                           {c.trendCount} {c.trendCount === 1 ? "trend" : "trends"}
                         </span>
                       </div>
@@ -931,12 +931,12 @@ export function NarrativesWorkspace({
                         onClick={() => handleSelectStory(c.id)}
                         className="text-left group cursor-pointer block w-full"
                       >
-                        <h2 className="text-base font-bold text-[#0F172A] group-hover:text-[#2F65D9] leading-snug line-clamp-2 transition-colors">
+                        <h2 className="text-base font-bold text-[#0F172A] dark:text-zinc-100 group-hover:text-[#2F65D9] dark:group-hover:text-[#7AA4FF] leading-snug line-clamp-2 transition-colors">
                           {c.label}
                         </h2>
                       </button>
 
-                      <p className="text-xs text-[#475569] leading-relaxed line-clamp-3">
+                      <p className="text-xs text-[#475569] dark:text-zinc-300 leading-relaxed line-clamp-3">
                         {c.description}
                       </p>
 
@@ -946,7 +946,7 @@ export function NarrativesWorkspace({
                             <Link
                               key={tr.trendId}
                               href={`/trends?topic=${encodeURIComponent(tr.trendKey || tr.trendLabel)}`}
-                              className="ui-chip-interactive px-2 py-0.5 rounded-lg bg-[#F4F6FA] hover:bg-[#EDF2FC] border border-[#DCE2EC] text-[11px] font-medium text-[#334155] hover:text-[#2F65D9] max-w-[160px] truncate"
+                              className="ui-chip-interactive px-2 py-0.5 rounded-lg bg-[#F4F6FA] dark:bg-[#141419] hover:bg-[#EDF2FC] dark:hover:bg-[#1B2B4A] border border-[#DCE2EC] dark:border-[#25252C] text-[11px] font-medium text-[#334155] dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] max-w-[160px] truncate"
                             >
                               {tr.trendLabel}
                             </Link>
@@ -955,15 +955,15 @@ export function NarrativesWorkspace({
                       )}
                     </div>
 
-                    <div className="pt-3 border-t border-[#E6EAF2] flex items-center justify-between gap-2">
+                    <div className="pt-3 border-t border-[#E6EAF2] dark:border-[#212127] flex items-center justify-between gap-2">
                       <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                        <span className="text-xs font-bold text-[#0F172A] tnum">
+                        <span className="text-xs font-bold text-[#0F172A] dark:text-zinc-100 tnum">
                           {fmt(c.totalEvents)}{" "}
-                          <span className="text-[11px] font-medium text-[#64748B]">posts</span>
+                          <span className="text-[11px] font-medium text-[#64748B] dark:text-zinc-400">posts</span>
                         </span>
                         {c.coordination && c.coordination.label !== "Organic" && (
                           <>
-                            <span className="text-[#CBD5E1] text-xs" aria-hidden="true">·</span>
+                            <span className="text-[#CBD5E1] dark:text-zinc-600 text-xs" aria-hidden="true">·</span>
                             <CoordinationInlineBadge coordination={c.coordination} compact />
                           </>
                         )}
@@ -973,7 +973,7 @@ export function NarrativesWorkspace({
                         <button
                           type="button"
                           onClick={() => handleSelectStory(c.id)}
-                          className="px-3 py-1 rounded-lg bg-[#EDF2FC] hover:bg-[#2F65D9] text-[11px] font-bold text-[#2F65D9] hover:text-white transition-colors cursor-pointer"
+                          className="px-3 py-1 rounded-lg bg-[#EDF2FC] dark:bg-[#1B253B] hover:bg-[#2F65D9] dark:hover:bg-[#3A75F5] text-[11px] font-bold text-[#2F65D9] dark:text-[#7AA4FF] hover:text-white transition-colors cursor-pointer"
                         >
                           Open
                         </button>
@@ -994,12 +994,12 @@ export function NarrativesWorkspace({
                     <caption id={tableCaptionId} className="sr-only">
                       Narratives directory table
                     </caption>
-                    <thead className="sticky top-0 z-10 bg-[#F4F6FA] border-b border-[#DCE2EC] text-[11px] uppercase tracking-wider text-[#5B6472]">
+                    <thead className="sticky top-0 z-10 bg-[#F4F6FA] dark:bg-[#0E0E12] border-b border-[#DCE2EC] dark:border-[#212127] text-[11px] uppercase tracking-wider text-[#5B6472] dark:text-zinc-400">
                       <tr>
                         <th
                           scope="col"
                           aria-sort={tableSortCol === "label" ? tableSortDir : undefined}
-                          className="sticky left-0 z-20 bg-[#F4F6FA] border-r border-[#E4E9F2]"
+                          className="sticky left-0 z-20 bg-[#F4F6FA] dark:bg-[#0E0E12] border-r border-[#E4E9F2] dark:border-[#212127]"
                         >
                           <button
                             type="button"
@@ -1049,24 +1049,24 @@ export function NarrativesWorkspace({
                         <th scope="col" className="px-4 py-3 font-semibold">Trend</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EDF1F7]">
+                    <tbody className="divide-y divide-[#EDF1F7] dark:divide-[#202027]">
                       {tableSorted.map((c) => (
-                        <tr key={c.id} className="hover:bg-[#F9FBFF] transition-colors">
+                        <tr key={c.id} className="hover:bg-[#F9FBFF] dark:hover:bg-[#18181D] transition-colors">
                           <th
                             scope="row"
-                            className="sticky left-0 bg-white px-4 py-3 font-semibold text-[#0F172A] border-r border-[#F1F5F9] max-w-xs"
+                            className="sticky left-0 bg-white dark:bg-[#101014] px-4 py-3 font-semibold text-[#0F172A] dark:text-zinc-100 border-r border-[#F1F5F9] dark:border-[#202027] max-w-xs"
                           >
                             <button
                               type="button"
                               onClick={() => handleSelectStory(c.id)}
-                              className="text-left hover:text-[#2F65D9] line-clamp-2 cursor-pointer"
+                              className="text-left hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] line-clamp-2 cursor-pointer"
                             >
                               {c.label}
                             </button>
                           </th>
-                          <td className="px-3 py-3 text-right tnum font-semibold text-[#2F65D9]">{c.trendCount}</td>
-                          <td className="px-3 py-3 text-right tnum font-medium">{c.narrativeCount}</td>
-                          <td className="px-3 py-3 text-right tnum font-semibold">{fmt(c.totalEvents)}</td>
+                          <td className="px-3 py-3 text-right tnum font-semibold text-[#2F65D9] dark:text-[#7AA4FF]">{c.trendCount}</td>
+                          <td className="px-3 py-3 text-right tnum font-medium dark:text-zinc-200">{c.narrativeCount}</td>
+                          <td className="px-3 py-3 text-right tnum font-semibold dark:text-zinc-100">{fmt(c.totalEvents)}</td>
                           <td className="px-3 py-3 whitespace-nowrap">
                             <SlantedSignalBadge
                               label={friendlyTone(c.dominantSentiment)}
@@ -1097,7 +1097,7 @@ export function NarrativesWorkspace({
                 <button
                   type="button"
                   onClick={() => setLimit((prev) => prev + 12)}
-                  className="px-5 py-2.5 rounded-xl trends-plate-3d text-xs font-bold text-[#0F172A] hover:text-[#2F65D9] cursor-pointer transition-colors"
+                  className="px-5 py-2.5 rounded-xl trends-plate-3d text-xs font-bold text-[#0F172A] dark:text-zinc-100 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] cursor-pointer transition-colors"
                 >
                   Load more stories ({clusters.length} of {fmt(totalMatched)})
                 </button>

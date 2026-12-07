@@ -204,7 +204,10 @@ export function classifyDomainCategory(domain: string): string {
   return "Other Web";
 }
 
-export function analyzeDomainIntelligenceFromDbEvents(events: any[]): DomainIntelligenceData {
+export function analyzeDomainIntelligenceFromDbEvents(
+  events: any[],
+  pressArticles: PressArticleItem[] = []
+): DomainIntelligenceData {
   const counts = new Map<string, number>();
   let totalLinks = 0;
 
@@ -222,6 +225,13 @@ export function analyzeDomainIntelligenceFromDbEvents(events: any[]): DomainInte
       totalLinks += 1;
       counts.set(host, (counts.get(host) || 0) + 1);
     }
+  }
+
+  for (const art of pressArticles || []) {
+    const host = cleanHost(art?.publisherDomain || "") || hostFromUrl(art?.link || "");
+    if (!host || host === "news.google.com" || SHORTENER_DOMAINS.has(host)) continue;
+    totalLinks += 1;
+    counts.set(host, (counts.get(host) || 0) + 1);
   }
 
   const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
@@ -419,6 +429,46 @@ export function computeDivergenceWithSocial(
   };
 }
 
+const INDIA_REGIONAL_FEEDS: Array<{ hl: string; ceid: string; lang: string }> = [
+  { hl: "hi", ceid: "IN:hi", lang: "hi" },
+  { hl: "ta", ceid: "IN:ta", lang: "ta" },
+  { hl: "te", ceid: "IN:te", lang: "te" },
+  { hl: "mr", ceid: "IN:mr", lang: "mr" },
+  { hl: "bn", ceid: "IN:bn", lang: "bn" },
+];
+
+function expandPressSearchPhrase(raw: string): string {
+  const clean = String(raw || "")
+    .replace(/^#/, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/([A-Za-z])(\d+(?:st|nd|rd|th)(?=[A-Z]|$))/g, "$1 $2")
+    .replace(/(\d(?:st|nd|rd|th))([A-Z])/g, "$1 $2")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([a-z])([0-9])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+  const toks = clean.split(" ").filter(Boolean);
+  while (toks.length >= 3 && /^(live|updates?|today|official|news|breaking|trending?)$/i.test(toks[toks.length - 1])) {
+    toks.pop();
+  }
+  return toks.length >= 2 ? toks.join(" ") : clean;
+}
+
+function detectPressScriptFeeds(text: string): Array<{ hl: string; ceid: string; lang: string }> {
+  if (/[\u0B80-\u0BFF]/.test(text)) return [{ hl: "ta", ceid: "IN:ta", lang: "ta" }];
+  if (/[\u0C00-\u0C7F]/.test(text)) return [{ hl: "te", ceid: "IN:te", lang: "te" }];
+  if (/[\u0980-\u09FF]/.test(text)) return [{ hl: "bn", ceid: "IN:bn", lang: "bn" }];
+  if (/[\u0D00-\u0D7F]/.test(text)) return [{ hl: "ml", ceid: "IN:ml", lang: "ml" }];
+  if (/[\u0900-\u097F]/.test(text)) {
+    return [
+      { hl: "hi", ceid: "IN:hi", lang: "hi" },
+      { hl: "mr", ceid: "IN:mr", lang: "mr" },
+    ];
+  }
+  return [];
+}
+
 export async function getOrFetchPressIntel(
   trendName: string,
   options: {
@@ -437,24 +487,18 @@ export async function getOrFetchPressIntel(
     };
   }
 
-  const cleanPrimary = String(trendName || "")
-    .replace(/^#/, "")
-    .replace(/_/g, " ")
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/([a-z])(\d)/g, "$1 $2")
-    .replace(/\s+/g, " ")
-    .trim();
+  const cleanPrimary = expandPressSearchPhrase(trendName);
   if (!cleanPrimary) return null;
 
-  const cacheKey = `aperture:press:v1:${cleanPrimary.toLowerCase()}`;
+  const cacheKey = `aperture:press:v2:${cleanPrimary.toLowerCase()}`;
   let cachedArticles = await getCachedJson<PressArticleItem[]>(cacheKey);
 
   if (!cachedArticles) {
     let enAlias: string | null = /^[\x00-\x7F]+$/.test(cleanPrimary) ? cleanPrimary : null;
-    const hiQuery: string | null = /[^\x00-\x7F]/.test(cleanPrimary) ? cleanPrimary : null;
-    if (!enAlias && hiQuery) {
+    const nonAsciiQuery: string | null = /[^\x00-\x7F]/.test(cleanPrimary) ? cleanPrimary : null;
+    if (!enAlias && nonAsciiQuery) {
       for (const [src, dst] of INDIC_GLOSSARY) {
-        if (hiQuery.includes(src)) {
+        if (nonAsciiQuery.includes(src)) {
           enAlias = dst;
           break;
         }
@@ -462,15 +506,26 @@ export async function getOrFetchPressIntel(
     }
 
     const tasks: Promise<PressArticleItem[]>[] = [];
-    if (enAlias) tasks.push(fetchGoogleNewsRssBatch(enAlias, "en-IN", "IN:en", "en"));
-    if (hiQuery) tasks.push(fetchGoogleNewsRssBatch(hiQuery, "hi", "IN:hi", "hi"));
+    if (enAlias) {
+      tasks.push(fetchGoogleNewsRssBatch(enAlias, "en-IN", "IN:en", "en"));
+      for (const rf of INDIA_REGIONAL_FEEDS) {
+        tasks.push(fetchGoogleNewsRssBatch(enAlias, rf.hl, rf.ceid, rf.lang));
+      }
+    }
+    if (nonAsciiQuery) {
+      const feeds = detectPressScriptFeeds(nonAsciiQuery);
+      for (const rf of feeds.length > 0 ? feeds : [{ hl: "hi", ceid: "IN:hi", lang: "hi" }]) {
+        tasks.push(fetchGoogleNewsRssBatch(nonAsciiQuery, rf.hl, rf.ceid, rf.lang));
+      }
+    }
     if (tasks.length === 0) tasks.push(fetchGoogleNewsRssBatch(cleanPrimary, "en-IN", "IN:en", "en"));
 
-    const results = await Promise.all(tasks);
+    const settled = await Promise.allSettled(tasks);
     const merged: PressArticleItem[] = [];
     const seen = new Set<string>();
-    for (const batch of results) {
-      for (const art of batch) {
+    for (const s of settled) {
+      if (s.status !== "fulfilled") continue;
+      for (const art of s.value) {
         const k = `${art.publisher.toLowerCase()}::${art.title.toLowerCase().slice(0, 80)}`;
         if (seen.has(k)) continue;
         seen.add(k);
@@ -478,7 +533,7 @@ export async function getOrFetchPressIntel(
       }
     }
     merged.sort((a, b) => (Date.parse(b.publishedAt || "") || 0) - (Date.parse(a.publishedAt || "") || 0));
-    cachedArticles = merged.slice(0, 8);
+    cachedArticles = merged.slice(0, 14);
     await setCachedJson(cacheKey, cachedArticles, 1200);
   }
 
@@ -489,7 +544,7 @@ export async function getOrFetchPressIntel(
   }
   const topPublishers = Array.from(pubMap.entries())
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
+    .slice(0, 8)
     .map(([name, count]) => ({ name, count }));
 
   return {

@@ -119,9 +119,13 @@ export function PlatformIcon({
 
   const bg = customBg || meta.color;
 
+  const isX = norm === "x";
+
   return (
     <div
-      className={`${badgeSizes[size]} ${shapeClasses[shape]} flex flex-shrink-0 items-center justify-center text-white shrink-0 shadow-sm ${className}`}
+      className={`${badgeSizes[size]} ${shapeClasses[shape]} flex flex-shrink-0 items-center justify-center text-white shrink-0 shadow-sm ${
+        isX ? "dark:ring-1 dark:ring-zinc-400/35" : ""
+      } ${className}`}
       style={{ backgroundColor: bg }}
       title={meta.name}
     >

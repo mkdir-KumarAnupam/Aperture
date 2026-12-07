@@ -16,7 +16,9 @@ from dotenv import load_dotenv
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from app.clients.x import extract_tweet_ids_from_events
 from app.processing.bilingual import expand_bilingual_queries
+from app.processing.text import expand_trend_search_queries
 
 
 # ============================================================
@@ -110,8 +112,13 @@ YOUTUBE_COMMENTS_PER_TREND = max(
 
 AUTHOR_LOOKUP_LIMIT = max(
     0,
-    int(os.getenv("AUTHOR_LOOKUP_LIMIT", 0)),
+    int(os.getenv("AUTHOR_LOOKUP_LIMIT", 8)),
 )
+
+X_AUTHOR_LOOKUP_ENABLED = os.getenv(
+    "X_AUTHOR_LOOKUP_ENABLED",
+    "false",
+).strip().lower() in {"1", "true", "yes", "on"}
 
 TREND_CONCURRENCY = max(
     1,
@@ -318,15 +325,12 @@ def reddit_query(
     value: str,
 ) -> str:
     """
-    Reddit receives the plain trend keyword rather
-    than a forced hashtag.
+    Expand hashtags and CamelCase/underscore trend labels into readable phrases for Reddit/YouTube.
     """
     value = value.strip()
-
-    if value.startswith("#"):
-        return value[1:]
-
-    return value
+    if not value:
+        return value
+    return expand_trend_search_queries(value)["primaryPhrase"] or value.lstrip("#")
 
 
 # ============================================================
@@ -861,13 +865,14 @@ def collect_author_profiles(
     now = time.monotonic()
 
     with _author_cache_lock:
-        for handle in x_handles:
-            ckey = f"x:{handle.lower()}"
-            cached = _author_profile_cache.get(ckey)
-            if cached and cached[0] > now:
-                profiles.extend(cached[1])
-            else:
-                tasks.append(("x", "/scrape/x/author", handle))
+        if X_AUTHOR_LOOKUP_ENABLED:
+            for handle in x_handles:
+                ckey = f"x:{handle.lower()}"
+                cached = _author_profile_cache.get(ckey)
+                if cached and cached[0] > now:
+                    profiles.extend(cached[1])
+                else:
+                    tasks.append(("x", "/scrape/x/author", handle))
 
         if _reddit_author_cooldown_until <= now:
             for handle in reddit_handles:
@@ -1440,6 +1445,43 @@ def _x_budget_skipped_block(
 # ONE TREND
 # ============================================================
 
+def _merge_platform_fallback_runs(
+    base_events: list[dict],
+    base_profiles: list[dict],
+    base_block: dict | None,
+    extra_runs: list[tuple[list[dict], list[dict], dict | None]],
+    cap_limit: int,
+) -> tuple[list[dict], list[dict], dict | None]:
+    """Merge deduplicated fallback-query events & profiles into a platform collection slice."""
+    merged_events = list(base_events or [])
+    seen_eids = {ev.get("eventId") for ev in merged_events if isinstance(ev, dict) and ev.get("eventId")}
+    merged_profiles = list(base_profiles or [])
+    seen_pids = {p.get("authorId") for p in merged_profiles if isinstance(p, dict) and p.get("authorId")}
+
+    for extra_ev, extra_prof, _ in extra_runs:
+        for ev in extra_ev or []:
+            if len(merged_events) >= cap_limit:
+                break
+            eid = ev.get("eventId") if isinstance(ev, dict) else None
+            if not eid or eid in seen_eids:
+                continue
+            seen_eids.add(eid)
+            merged_events.append(ev)
+        for prof in extra_prof or []:
+            pid = prof.get("authorId") if isinstance(prof, dict) else None
+            if pid and pid not in seen_pids:
+                seen_pids.add(pid)
+                merged_profiles.append(prof)
+
+    updated_block = dict(base_block) if isinstance(base_block, dict) else base_block
+    if isinstance(updated_block, dict) and merged_events:
+        updated_block["status"] = "success"
+        pag = dict(updated_block.get("pagination") or {})
+        pag["recordsCollected"] = len(merged_events)
+        updated_block["pagination"] = pag
+    return merged_events, merged_profiles, updated_block
+
+
 def collect_one_trend(
     trend_obj: dict,
     trend_rank: int | None = None,
@@ -1468,29 +1510,39 @@ def collect_one_trend(
     # Platform-specific query forms
     # --------------------------------------------------------
 
-    x_query = x_search_query(
-        target_label
-    )
-
-    telegram_query = normalize_hashtag(
-        target_label
-    )
-
-    reddit_search_query = reddit_query(
-        target_label
-    )
-
+    query_plan = expand_trend_search_queries(target_label)
     bilingual = expand_bilingual_queries(target_label)
+
+    x_query = query_plan["xQuery"] or x_search_query(target_label)
+    reddit_search_query = query_plan["primaryPhrase"] or reddit_query(target_label)
+    telegram_query = (
+        query_plan["primaryPhrase"]
+        if query_plan.get("isCompoundHashtag") and query_plan.get("primaryPhrase")
+        else normalize_hashtag(target_label)
+    )
+    youtube_search_query = reddit_search_query
+
     if isinstance(trend_obj, dict) and bilingual.get("aliases"):
         trend_obj = dict(trend_obj)
         trend_obj["bilingualAliases"] = bilingual["aliases"]
+
+    fallback_queries = list(
+        dict.fromkeys(
+            q for q in [
+                *query_plan.get("fallbacks", []),
+                *(bilingual.get("aliases") or []),
+                normalize_hashtag(target_label) if query_plan.get("isCompoundHashtag") else "",
+            ]
+            if q and q.strip()
+        )
+    )
 
     logging.info(
         f"Trend queries: "
         f"X={x_query!r}, "
         f"Reddit={reddit_search_query!r}, "
         f"Telegram={telegram_query!r}"
-        + (f", Aliases={bilingual['aliases']!r}" if bilingual.get("aliases") else "")
+        + (f", Fallbacks={fallback_queries!r}" if fallback_queries else "")
     )
 
     collection_id = str(uuid.uuid4())
@@ -1563,7 +1615,7 @@ def collect_one_trend(
                 platform="youtube",
                 path="/scrape/youtube/search",
                 params={
-                    "keyword": reddit_search_query,
+                    "keyword": youtube_search_query,
                     "limit": YOUTUBE_COMMENTS_PER_TREND,
                 },
             )
@@ -1600,6 +1652,94 @@ def collect_one_trend(
             youtube_events, youtube_profiles, youtube_block, _ = fut_youtube.result()
         else:
             youtube_events, youtube_profiles, youtube_block = [], [], None
+
+    # Multi-query fallback expansion when primary expanded query returns sparse results
+    fallback_min_events = int(os.getenv("FALLBACK_MIN_EVENTS", 5))
+    if fallback_queries and fallback_min_events > 0:
+        fb_specs: list[tuple[str, str, str, int]] = []
+        if len(reddit_events) < fallback_min_events and (not reddit_block or reddit_block.get("status") != "error"):
+            rd_alts = [q for q in fallback_queries if q.casefold() != reddit_search_query.casefold() and not q.startswith("#")][:2]
+            for alt_q in rd_alts:
+                fb_specs.append(("reddit", "/scrape/reddit/search", alt_q, REDDIT_POSTS_PER_TREND))
+        if len(telegram_events) < fallback_min_events and (not telegram_block or telegram_block.get("status") != "error"):
+            tg_alts = [q for q in fallback_queries if q.casefold() != telegram_query.casefold()][:2]
+            for alt_q in tg_alts:
+                fb_specs.append(("telegram", "/scrape/telegram/search", alt_q, TELEGRAM_MESSAGES_PER_TREND))
+        if (
+            YOUTUBE_COMMENTS_PER_TREND > 0
+            and len(youtube_events) < fallback_min_events
+            and (not youtube_block or youtube_block.get("status") != "error")
+        ):
+            yt_alts = [q for q in fallback_queries if q.casefold() != youtube_search_query.casefold() and not q.startswith("#")][:2]
+            for alt_q in yt_alts:
+                fb_specs.append(("youtube", "/scrape/youtube/search", alt_q, YOUTUBE_COMMENTS_PER_TREND))
+
+        if fb_specs:
+            fb_results: dict[str, list[tuple[list[dict], list[dict], dict | None]]] = {
+                "reddit": [],
+                "telegram": [],
+                "youtube": [],
+            }
+            with ThreadPoolExecutor(max_workers=min(6, len(fb_specs))) as fb_pool:
+                fb_futs = {
+                    fb_pool.submit(
+                        collect_platform_events,
+                        platform=plat,
+                        path=api_path,
+                        params={"keyword": alt_q, "limit": lim},
+                    ): plat
+                    for plat, api_path, alt_q, lim in fb_specs
+                }
+                for fut, plat in fb_futs.items():
+                    ev_list, prof_list, blk, _ = fut.result()
+                    fb_results[plat].append((ev_list, prof_list, blk))
+
+            if fb_results["reddit"]:
+                reddit_events, reddit_profiles, reddit_block = _merge_platform_fallback_runs(
+                    reddit_events, reddit_profiles, reddit_block, fb_results["reddit"], REDDIT_POSTS_PER_TREND
+                )
+            if fb_results["telegram"]:
+                telegram_events, telegram_profiles, telegram_block = _merge_platform_fallback_runs(
+                    telegram_events, telegram_profiles, telegram_block, fb_results["telegram"], TELEGRAM_MESSAGES_PER_TREND
+                )
+            if fb_results["youtube"]:
+                youtube_events, youtube_profiles, youtube_block = _merge_platform_fallback_runs(
+                    youtube_events, youtube_profiles, youtube_block, fb_results["youtube"], YOUTUBE_COMMENTS_PER_TREND
+                )
+
+    # Harvest embedded x.com/.../status/<id> links from Reddit/Telegram/YouTube & hydrate free via syndication
+    harvested_ids = extract_tweet_ids_from_events(
+        reddit_events + telegram_events + youtube_events,
+        max_ids=12,
+    )
+    if harvested_ids:
+        existing_x_ids = {
+            str(ev.get("platformPostId") or ev.get("eventId") or "").replace("x:", "")
+            for ev in x_events
+            if isinstance(ev, dict)
+        }
+        new_ids = [tid for tid in harvested_ids if tid not in existing_x_ids]
+        if new_ids:
+            syn_events, syn_profiles, syn_block, _ = collect_platform_events(
+                platform="x",
+                path="/scrape/x/syndication",
+                params={
+                    "keyword": target_label,
+                    "ids": ",".join(new_ids[:12]),
+                    "limit": min(12, len(new_ids)),
+                },
+            )
+            if syn_events:
+                x_events, x_profiles, x_block = _merge_platform_fallback_runs(
+                    x_events,
+                    x_profiles,
+                    x_block if isinstance(x_block, dict) else syn_block,
+                    [(syn_events, syn_profiles, syn_block)],
+                    cap_limit=max(POSTS_PER_TREND, len(x_events) + len(syn_events)),
+                )
+                logging.info(
+                    f"{target_label}: Syndication hydrated {len(syn_events)} embedded X post(s) from {len(new_ids)} link(s)"
+                )
 
     logging.info(
         f"{target_label}: "

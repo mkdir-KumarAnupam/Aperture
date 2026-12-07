@@ -156,26 +156,26 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
       className="trends-plate-3d p-6 sm:p-7 rounded-2xl w-full overflow-hidden trend-demographics-card transition-shadow duration-300"
     >
       {/* Top Band: Age Brackets + Primary Language */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-7 md:gap-8 pb-6 border-b border-[#E6EAF2] items-stretch">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-7 md:gap-8 pb-6 border-b border-[#E6EAF2] dark:border-[#212127] items-stretch">
         {/* 1. Age Brackets */}
         <div className="flex flex-col justify-between h-full">
           <div className="flex items-center justify-between gap-2 mb-4">
-            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] whitespace-nowrap">
+            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] dark:text-zinc-400 uppercase tracking-[0.10em] whitespace-nowrap">
               Age Bracket Estimates
             </h3>
             {hoveredAge ? (
-              <span className="text-[11px] font-semibold text-[#2F65D9] whitespace-nowrap tnum">
+              <span className="text-[11px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF] whitespace-nowrap tnum">
                 {hoveredAge}: {agesData.find((a) => a.label === hoveredAge)?.pct ?? 0}%
               </span>
             ) : maxAge ? (
-              <span className="text-[11px] font-medium text-gray-500 whitespace-nowrap tnum">
-                Peak: <span className="font-semibold text-gray-800">{maxAge.label}</span>
+              <span className="text-[11px] font-medium text-gray-500 dark:text-zinc-400 whitespace-nowrap tnum">
+                Peak: <span className="font-semibold text-gray-800 dark:text-zinc-100">{maxAge.label}</span>
               </span>
             ) : null}
           </div>
 
           {agesData.length === 0 ? (
-            <div className="my-auto py-8 text-center text-xs text-gray-500">
+            <div className="my-auto py-8 text-center text-xs text-gray-500 dark:text-zinc-400">
               Awaiting demographic sample.
             </div>
           ) : (
@@ -190,29 +190,29 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                     onMouseEnter={() => setHoveredAge(d.label)}
                     onMouseLeave={() => setHoveredAge(null)}
                     className={`rounded-lg px-2 py-1 -mx-2 cursor-pointer transition-all duration-200 ${
-                      isHover ? "bg-[#F4F6FA]" : ""
+                      isHover ? "bg-[#F4F6FA] dark:bg-[#1A1A20]" : ""
                     }`}
                     style={{ opacity: isDimmed ? 0.52 : 1 }}
                   >
                     <div className="flex items-center justify-between mb-1.5 text-[11.5px]">
                       <div className="flex items-center gap-2">
-                        <span className={`font-semibold ${isPeak || isHover ? "text-[#2F65D9]" : "text-gray-700"}`}>
+                        <span className={`font-semibold ${isPeak || isHover ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-gray-700 dark:text-zinc-300"}`}>
                           {d.label}
                         </span>
                         {isPeak && (
-                          <span className="text-[9px] font-bold uppercase tracking-wider text-[#2F65D9] bg-[#F4F6FA] px-1.5 py-0.5 rounded border border-[#DCE2EC] leading-none">
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-[#2F65D9] dark:text-[#7AA4FF] bg-[#F4F6FA] dark:bg-[#192133] px-1.5 py-0.5 rounded border border-[#DCE2EC] dark:border-[#2B406E] leading-none">
                             Peak
                           </span>
                         )}
                       </div>
-                      <span className={`tnum ${isPeak || isHover ? "text-[#2F65D9] font-bold" : "text-gray-900 font-semibold"}`}>
+                      <span className={`tnum ${isPeak || isHover ? "text-[#2F65D9] dark:text-[#7AA4FF] font-bold" : "text-gray-900 dark:text-zinc-100 font-semibold"}`}>
                         {d.pct}%
                       </span>
                     </div>
-                    <div className="bg-[#EEF1F6] rounded-full w-full h-1.5 overflow-hidden">
+                    <div className="bg-[#EEF1F6] dark:bg-[#1C1C23] rounded-full w-full h-1.5 overflow-hidden">
                       <div
                         className={`rounded-full h-1.5 transition-all ${
-                          isHover || isPeak ? "bg-[#2F65D9]" : "bg-[#2F65D9]/60"
+                          isHover || isPeak ? "bg-[#2F65D9] dark:bg-[#5B8DF9]" : "bg-[#2F65D9]/60 dark:bg-[#5B8DF9]/60"
                         }`}
                         style={{
                           width: isFilled ? `${d.pct}%` : "0%",
@@ -230,14 +230,14 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
         </div>
 
         {/* 2. Primary Language: Side-by-Side Donut + Vertical Ledger */}
-        <div className="flex flex-col justify-between h-full md:border-l md:border-[#E6EAF2] md:pl-8 pt-6 md:pt-0 border-t md:border-t-0 border-[#E6EAF2]">
+        <div className="flex flex-col justify-between h-full md:border-l md:border-[#E6EAF2] dark:md:border-[#212127] md:pl-8 pt-6 md:pt-0 border-t md:border-t-0 border-[#E6EAF2] dark:border-[#212127]">
           <div className="flex items-center justify-between gap-2 mb-4">
-            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] whitespace-nowrap">
+            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] dark:text-zinc-400 uppercase tracking-[0.10em] whitespace-nowrap">
               Primary Language
             </h3>
             {maxLang && (
-              <span className="text-[11px] font-medium text-gray-500 whitespace-nowrap tnum">
-                Dominant: <span className="font-semibold text-gray-800">{maxLang.label}</span>
+              <span className="text-[11px] font-medium text-gray-500 dark:text-zinc-400 whitespace-nowrap tnum">
+                Dominant: <span className="font-semibold text-gray-800 dark:text-zinc-100">{maxLang.label}</span>
               </span>
             )}
           </div>
@@ -245,7 +245,7 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
           <div className="my-auto flex flex-col sm:flex-row items-center gap-6 py-1">
             <div className="relative w-36 h-36 shrink-0 lang-donut-container">
               <svg viewBox="0 0 100 100" className="w-full h-full transform -rotate-90">
-                <circle cx="50" cy="50" r="40" fill="transparent" stroke="#eef0f3" strokeWidth="10.5" />
+                <circle cx="50" cy="50" r="40" fill="transparent" stroke="var(--donut-track)" strokeWidth="10.5" />
                 {langsData.map((d, i) => (
                   <circle
                     key={i}
@@ -266,10 +266,10 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                 ))}
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <span className="text-[28px] font-extrabold text-gray-900 tnum leading-none mb-1 transition-all duration-200">
+                <span className="text-[28px] font-extrabold text-gray-900 dark:text-zinc-100 tnum leading-none mb-1 transition-all duration-200">
                   {hoveredLang ? langsData.find((l) => l.label === hoveredLang)?.pct : maxLang?.pct}%
                 </span>
-                <span className="text-[10px] font-bold text-gray-600 uppercase tracking-wider truncate max-w-[88px]">
+                <span className="text-[10px] font-bold text-gray-600 dark:text-zinc-400 uppercase tracking-wider truncate max-w-[88px]">
                   {hoveredLang || maxLang?.label}
                 </span>
               </div>
@@ -285,15 +285,15 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                     onMouseLeave={() => setHoveredLang(null)}
                     className={`flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl border text-[12px] cursor-pointer transition-all duration-150 ${
                       isActive
-                        ? "bg-[#FFFFFF] border-[#2F65D9]/45 shadow-2xs text-gray-950 font-semibold translate-x-0.5"
-                        : "bg-[#F4F6FA]/85 border-[#DCE2EC]/85 text-gray-700 hover:bg-[#FFFFFF]"
+                        ? "bg-[#FFFFFF] dark:bg-[#1B1B22] border-[#2F65D9]/45 dark:border-[#5B8DF9]/55 shadow-2xs text-gray-950 dark:text-zinc-100 font-semibold translate-x-0.5"
+                        : "bg-[#F4F6FA]/85 dark:bg-[#121216]/90 border-[#DCE2EC]/85 dark:border-[#25252C] text-gray-700 dark:text-zinc-300 hover:bg-[#FFFFFF] dark:hover:bg-[#18181D]"
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: d.c }} />
                       <span className="truncate font-medium">{d.label}</span>
                     </span>
-                    <span className="font-bold tnum text-gray-900 shrink-0">{d.pct}%</span>
+                    <span className="font-bold tnum text-gray-900 dark:text-zinc-100 shrink-0">{d.pct}%</span>
                   </div>
                 );
               })}
@@ -308,11 +308,11 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
         <div className="flex flex-col justify-between h-full">
           <div>
             <div className="flex items-center justify-between gap-2 mb-4">
-              <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] whitespace-nowrap">
+              <h3 className="text-[0.6875rem] font-bold text-[#5B6472] dark:text-zinc-400 uppercase tracking-[0.10em] whitespace-nowrap">
                 Audience Split
               </h3>
               {profilesAnalyzed > 0 && (
-                <span className="text-[11px] font-medium text-gray-500 tnum">
+                <span className="text-[11px] font-medium text-gray-500 dark:text-zinc-400 tnum">
                   Based on {profilesAnalyzed} {profilesAnalyzed === 1 ? "profile" : "profiles"}
                 </span>
               )}
@@ -320,7 +320,7 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
 
             {genderData.length > 0 ? (
               <div className="space-y-3.5">
-                <div className="flex h-2.5 rounded-full overflow-hidden bg-[#EEF1F6] gap-0.5 p-0.5">
+                <div className="flex h-2.5 rounded-full overflow-hidden bg-[#EEF1F6] dark:bg-[#1B1B22] gap-0.5 p-0.5">
                   {genderData.map((g) => {
                     const isHover = hoveredGender === g.label;
                     const isDim = hoveredGender && hoveredGender !== g.label;
@@ -351,43 +351,43 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                         onMouseLeave={() => setHoveredGender(null)}
                         className={`rounded-xl border px-3 py-2 cursor-pointer transition-all duration-150 ${
                           isHover
-                            ? "bg-[#FFFFFF] border-[#2F65D9]/45 shadow-2xs -translate-y-0.5"
-                            : "border-[#DCE2EC]/85 bg-[#F4F6FA]/85 hover:bg-[#FFFFFF]"
+                            ? "bg-[#FFFFFF] dark:bg-[#1B1B22] border-[#2F65D9]/45 dark:border-[#5B8DF9]/55 shadow-2xs -translate-y-0.5"
+                            : "border-[#DCE2EC]/85 dark:border-[#25252C] bg-[#F4F6FA]/85 dark:bg-[#121216]/90 hover:bg-[#FFFFFF] dark:hover:bg-[#18181D]"
                         }`}
                       >
-                        <div className="flex items-center gap-1.5 text-[11px] text-gray-600 font-medium">
+                        <div className="flex items-center gap-1.5 text-[11px] text-gray-600 dark:text-zinc-400 font-medium">
                           <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: g.c }} />
                           <span className="truncate">{g.label}</span>
                         </div>
-                        <p className="text-[15px] font-bold text-gray-900 tnum mt-0.5">{g.pct}%</p>
+                        <p className="text-[15px] font-bold text-gray-900 dark:text-zinc-100 tnum mt-0.5">{g.pct}%</p>
                       </div>
                     );
                   })}
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-gray-500 py-4">Not enough profile clues yet.</p>
+              <p className="text-xs text-gray-500 dark:text-zinc-400 py-4">Not enough profile clues yet.</p>
             )}
           </div>
 
-          <p className="text-[11px] text-gray-500 mt-5 leading-relaxed">
+          <p className="text-[11px] text-gray-500 dark:text-zinc-400 mt-5 leading-relaxed">
             Age, gender, and interests estimated from public bios. Languages come directly from live posts.
           </p>
         </div>
 
         {/* Bottom-Right: Interactive Page-Edge Bookmark Cohorts */}
-        <div className="flex flex-col justify-between h-full md:border-l md:border-[#E6EAF2] md:pl-8 pt-6 md:pt-0 border-t md:border-t-0 border-[#E6EAF2]">
+        <div className="flex flex-col justify-between h-full md:border-l md:border-[#E6EAF2] dark:md:border-[#212127] md:pl-8 pt-6 md:pt-0 border-t md:border-t-0 border-[#E6EAF2] dark:border-[#212127]">
           <div className="flex items-center justify-between gap-2 mb-3.5">
-            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] whitespace-nowrap">
+            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] dark:text-zinc-400 uppercase tracking-[0.10em] whitespace-nowrap">
               Main Interests
             </h3>
-            <span className="text-[11px] font-medium text-gray-500">
+            <span className="text-[11px] font-medium text-gray-500 dark:text-zinc-400">
               {activeCohort ? `Group 0${(selectedCohortIdx ?? 0) + 1}` : "Click tab"}
             </span>
           </div>
 
           {cohorts.length === 0 ? (
-            <div className="my-auto py-6 text-center text-xs text-gray-500">
+            <div className="my-auto py-6 text-center text-xs text-gray-500 dark:text-zinc-400">
               No interest groups found yet.
             </div>
           ) : (
@@ -406,19 +406,19 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                     title={`${c.c} — click for details`}
                     style={{
                       width: widthPct,
-                      borderRightColor: isSelected ? "#2F65D9" : accent,
+                      borderRightColor: isSelected ? "var(--ap-brand)" : accent,
                       animationDelay: `${120 + i * 65}ms`,
                     }}
                     className={`ui-bookmark-in group relative flex items-center justify-between gap-3 pl-3.5 pr-5 py-2 rounded-l-xl border border-r-[4px] transition-all duration-200 cursor-pointer select-none text-left ${
                       isSelected
-                        ? "bg-white border-[#2F65D9]/45 -translate-x-2 shadow-sm"
-                        : "border-gray-200/80 bg-[#F4F5F7] hover:bg-white hover:-translate-x-1 hover:shadow-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                        ? "bg-white dark:bg-[#1B1B22] border-[#2F65D9]/45 dark:border-[#5B8DF9]/55 -translate-x-2 shadow-sm"
+                        : "border-gray-200/80 dark:border-[#25252C] bg-[#F4F5F7] dark:bg-[#131317] hover:bg-white dark:hover:bg-[#19191F] hover:-translate-x-1 hover:shadow-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <span
                         className={`text-[12px] font-semibold truncate ${
-                          isSelected ? "text-[#2F65D9]" : "text-gray-800 group-hover:text-gray-950"
+                          isSelected ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-gray-800 dark:text-zinc-200 group-hover:text-gray-950 dark:group-hover:text-white"
                         }`}
                       >
                         {c.c}
@@ -426,7 +426,7 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
                     </span>
                     <span
                       className={`text-[10.5px] font-semibold tnum shrink-0 ${
-                        isSelected ? "text-[#2F65D9]" : "text-gray-500 group-hover:text-gray-700"
+                        isSelected ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-gray-500 dark:text-zinc-400 group-hover:text-gray-700 dark:group-hover:text-zinc-200"
                       }`}
                     >
                       0{i + 1}
@@ -438,8 +438,8 @@ export const TrendDemographics = memo(function TrendDemographics({ topic }: { to
           )}
 
           {activeCohort && (
-            <p className="mt-3 text-[11px] text-gray-600 bg-[#F4F5F7] border border-gray-200/80 rounded-lg px-3 py-1.5 leading-snug">
-              Top group #0{(selectedCohortIdx ?? 0) + 1}: <span className="font-semibold text-gray-900">{activeCohort.c}</span>
+            <p className="mt-3 text-[11px] text-gray-600 dark:text-zinc-300 bg-[#F4F5F7] dark:bg-[#141419] border border-gray-200/80 dark:border-[#25252C] rounded-lg px-3 py-1.5 leading-snug">
+              Top group #0{(selectedCohortIdx ?? 0) + 1}: <span className="font-semibold text-gray-900 dark:text-zinc-100">{activeCohort.c}</span>
             </p>
           )}
         </div>

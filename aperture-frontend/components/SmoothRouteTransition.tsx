@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  getRouteDirection,
   registerTransitionExitHandler,
   type TransitionDirection,
 } from "@/lib/route-transition";
@@ -30,6 +31,7 @@ export function SmoothRouteTransition({
   useEffect(() => {
     router.prefetch("/");
     router.prefetch("/desk");
+    router.prefetch("/trends");
     router.prefetch("/narratives");
     router.prefetch("/health");
   }, [router]);
@@ -77,21 +79,17 @@ export function SmoothRouteTransition({
       return;
     }
 
-    let dir: TransitionDirection = "forward";
-    if (pendingDirRef.current && pendingDirRef.current.target === pathname) {
-      dir = pendingDirRef.current.dir;
-    } else if (prev === "/desk" && pathname === "/") {
-      dir = "backward";
-    } else if (prev === "/" && pathname === "/desk") {
-      dir = "forward";
-    }
+    const dir: TransitionDirection =
+      pendingDirRef.current && pendingDirRef.current.target === pathname
+        ? pendingDirRef.current.dir
+        : getRouteDirection(prev, pathname);
     pendingDirRef.current = null;
 
     setPhase(dir === "forward" ? "entering-forward" : "entering-backward");
     phaseTimerRef.current = window.setTimeout(() => {
       phaseTimerRef.current = null;
       setPhase("idle");
-    }, 520);
+    }, 280);
   }, [pathname]);
 
   return (

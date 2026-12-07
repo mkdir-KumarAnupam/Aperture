@@ -28,6 +28,110 @@ const FALLBACK_TOPICS = TOPICS.map((t) => ({
   isRealData: false,
 })) as unknown as LiveTrendSummary[];
 
+function RegionDropdown({
+  region,
+  onSelect,
+  variant = "desktop",
+}: {
+  region: string;
+  onSelect: (nextRegion: string) => void;
+  variant?: "desktop" | "mobile";
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(ev.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const isDesktop = variant === "desktop";
+
+  return (
+    <div
+      ref={rootRef}
+      className={`relative shrink-0 ${isDesktop ? "hidden md:block" : "block"}`}
+    >
+      <button
+        type="button"
+        aria-label={isDesktop ? "Region filter" : "Mobile region filter"}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex items-center justify-between gap-2 whitespace-nowrap text-xs font-medium rounded-xl cursor-pointer transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] ${
+          isDesktop
+            ? "h-8 px-3 bg-[#F4F6FA] dark:bg-[#16161B] hover:bg-white dark:hover:bg-[#1E1E26] border border-[#DCE2EC] dark:border-[#27272E] hover:border-[#2F65D9]/45 dark:hover:border-white/25 text-gray-800 dark:text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_1px_0_#050507]"
+            : "px-2.5 py-1.5 bg-white dark:bg-[#131317] border border-[#DCE2EC] dark:border-[#25252C] text-gray-800 dark:text-zinc-200"
+        }`}
+      >
+        <span>{region}</span>
+        <svg
+          className={`w-3.5 h-3.5 text-gray-500 dark:text-zinc-400 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Select region"
+          style={{ transformOrigin: "top right" }}
+          className="settings-popover-enter absolute right-0 mt-1.5 min-w-[168px] rounded-xl bg-white dark:bg-[#141419] border border-[#DCE2EC] dark:border-[#27272E] p-1 shadow-[0_12px_28px_-10px_rgba(15,23,42,0.18)] dark:shadow-[0_16px_36px_-10px_rgba(0,0,0,0.8)] z-50"
+        >
+          {REGIONS.map((r) => {
+            const active = region === r;
+            return (
+              <button
+                key={r}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onClick={() => {
+                  onSelect(r);
+                  setOpen(false);
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs whitespace-nowrap cursor-pointer transition-colors ${
+                  active
+                    ? "bg-[#EEF3FD] dark:bg-[#1B243A] text-[#2F65D9] dark:text-[#7AA4FF] font-semibold"
+                    : "text-gray-700 dark:text-zinc-300 hover:bg-[#F4F6FA] dark:hover:bg-[#1C1C23] hover:text-gray-900 dark:hover:text-white font-medium"
+                }`}
+              >
+                <span>{r}</span>
+                {active && (
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface TrendsWorkspaceProps {
   initialTrends?: LiveTrendSummary[] | null;
   initialTopicDetail?: LiveTrendDetail | null;
@@ -361,14 +465,14 @@ function TrendsContent({
       <button
         id="exitPresentBtn"
         onClick={exitPresentation}
-        className="top-6 right-6 z-40 fixed flex items-center gap-2 bg-white/95 hover:bg-white shadow-md hover:shadow-lg px-4 py-2 border border-gray-200/80 rounded-full font-bold text-gray-700 hover:text-red-600 text-xs uppercase tracking-wider transition-all cursor-pointer backdrop-blur-xs"
+        className="top-6 right-6 z-40 fixed flex items-center gap-2 bg-white/95 dark:bg-[#141419]/95 hover:bg-white dark:hover:bg-[#1B1B22] shadow-md hover:shadow-lg px-4 py-2 border border-gray-200/80 dark:border-[#282830] rounded-full font-bold text-gray-700 dark:text-zinc-200 hover:text-red-600 dark:hover:text-rose-400 text-xs uppercase tracking-wider transition-all cursor-pointer backdrop-blur-xs"
         title="Exit Presentation Mode (Esc)"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
           <path d="M18 6L6 18M6 6l12 12" />
         </svg>
         <span>Exit</span>
-        <kbd className="hidden sm:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-semibold text-gray-400 bg-gray-100 rounded border border-gray-200">ESC</kbd>
+        <kbd className="hidden sm:inline-block ml-0.5 px-1.5 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-zinc-400 bg-gray-100 dark:bg-[#202027] rounded border border-gray-200 dark:border-[#2A2A32]">ESC</kbd>
       </button>
       <div
         id="presentNav"
@@ -428,7 +532,7 @@ function TrendsContent({
         surface="paper"
         rightSlot={
           <>
-            <form onSubmit={handleHeaderSearchSubmit} className="hidden md:flex items-center bg-[#F4F6FA] focus-within:bg-white border border-[#DCE2EC] focus-within:border-[#2F65D9] rounded-xl px-3 py-1.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] transition-colors duration-200">
+            <form onSubmit={handleHeaderSearchSubmit} className="hidden md:flex items-center bg-[#F4F6FA] dark:bg-[#0D0D10] focus-within:bg-white dark:focus-within:bg-[#15151A] border border-[#DCE2EC] dark:border-[#25252C] focus-within:border-[#2F65D9] dark:focus-within:border-[#5B8DF9] rounded-xl px-3 py-1.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] transition-colors duration-200">
               <label htmlFor="trends-nav-search" className="sr-only">Search trend or keyword</label>
               <input
                 id="trends-nav-search"
@@ -441,12 +545,12 @@ function TrendsContent({
                   }
                 }}
                 placeholder="Search trends..."
-                className="bg-transparent text-xs text-gray-800 placeholder:text-gray-500 outline-none w-24 2xl:w-36 focus:outline-none!"
+                className="bg-transparent text-xs text-gray-800 dark:text-zinc-100 placeholder:text-gray-500 dark:placeholder:text-zinc-400 outline-none w-24 2xl:w-36 focus:outline-none!"
               />
               <button
                 type="submit"
                 disabled={loadingDetail}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2F65D9] hover:text-[#2453B8] disabled:opacity-60 ml-1.5 cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF] hover:text-[#2453B8] dark:hover:text-blue-300 disabled:opacity-60 ml-1.5 cursor-pointer"
               >
                 {loadingDetail ? (
                   <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
@@ -473,7 +577,7 @@ function TrendsContent({
                   document.documentElement.requestFullscreen().catch(() => {});
                 }
               }}
-              className="hidden sm:flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[12.5px] font-semibold text-gray-800 hover:text-[#2F65D9] bg-[#F4F6FA] hover:bg-white px-2.5 xl:px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] hover:border-[#2F65D9]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] active:translate-y-px cursor-pointer"
+              className="hidden sm:flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[12.5px] font-semibold text-gray-800 dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] bg-[#F4F6FA] dark:bg-[#16161B] hover:bg-white dark:hover:bg-[#1E1E26] px-2.5 xl:px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] dark:border-[#27272E] hover:border-[#2F65D9]/45 dark:hover:border-[#5B8DF9]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1.5px_0_#050507] active:translate-y-px cursor-pointer"
             >
               <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -482,26 +586,19 @@ function TrendsContent({
               </svg>
               Present
             </button>
-            <div className="hidden md:block w-px h-4 bg-[#DCE2EC]"></div>
-            <select
-              aria-label="Region filter"
-              value={region}
-              onChange={(e) => {
-                setRegion(e.target.value);
+            <div className="hidden md:block w-px h-4 bg-[#DCE2EC] dark:bg-[#25252C]"></div>
+            <RegionDropdown
+              region={region}
+              variant="desktop"
+              onSelect={(r) => {
+                setRegion(r);
                 setSelectedState(null);
               }}
-              className="hidden md:block bg-[#F4F6FA] hover:bg-white border border-[#DCE2EC] text-xs font-medium rounded-xl px-2.5 py-1.5 text-gray-800 focus:border-[#2F65D9] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1.5px_0_#D8E0EE] cursor-pointer transition-all duration-200 whitespace-nowrap shrink-0"
-            >
-              {REGIONS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
+            />
             <div
               role="group"
               aria-label="Timeline window"
-              className="hidden md:flex items-center shrink-0 bg-[#EEF1F6] border border-[#DCE2EC] rounded-xl p-0.5 text-xs font-medium text-gray-600 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)]"
+              className="hidden md:flex items-center shrink-0 bg-[#EEF1F6] dark:bg-[#0B0B0E] border border-[#DCE2EC] dark:border-[#232329] rounded-xl p-0.5 text-xs font-medium text-gray-600 dark:text-zinc-400 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.45)]"
             >
               {RANGES.map((r) => {
                 const isActive = range === r.id;
@@ -512,8 +609,8 @@ function TrendsContent({
                     aria-pressed={isActive}
                     className={`px-1.5 2xl:px-2.5 py-1 rounded-[9px] whitespace-nowrap cursor-pointer active:scale-[0.96] transition-[background-color,color,box-shadow,transform] duration-150 ${
                       isActive
-                        ? "bg-white shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC] font-bold text-gray-900"
-                        : "hover:text-gray-900 hover:bg-white/60"
+                        ? "bg-white dark:bg-[#1B1B22] shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1.5px_0_#050507] font-bold text-gray-900 dark:text-zinc-100"
+                        : "hover:text-gray-900 dark:hover:text-zinc-200 hover:bg-white/60 dark:hover:bg-[#18181D]"
                     }`}
                     onClick={() => setRange(r.id)}
                   >
@@ -529,7 +626,7 @@ function TrendsContent({
       <main className="relative z-10 max-w-[1180px] mx-auto w-full px-4 sm:px-6 py-6 sm:py-12 pb-20 md:pb-12 transition-all duration-500" id="mainLayout">
         <div className="md:hidden mb-4 flex flex-col gap-2">
           <div className="flex items-center gap-2">
-            <form onSubmit={handleHeaderSearchSubmit} className="flex-1 min-w-0 flex items-center bg-white border border-[#DCE2EC] focus-within:border-[#2F65D9] rounded-xl px-3 py-1.5 shadow-2xs">
+            <form onSubmit={handleHeaderSearchSubmit} className="flex-1 min-w-0 flex items-center bg-white dark:bg-[#131317] border border-[#DCE2EC] dark:border-[#25252C] focus-within:border-[#2F65D9] dark:focus-within:border-[#5B8DF9] rounded-xl px-3 py-1.5 shadow-2xs">
               <label htmlFor="trends-mobile-search" className="sr-only">Search trend or keyword</label>
               <input
                 id="trends-mobile-search"
@@ -537,36 +634,29 @@ function TrendsContent({
                 value={headerSearch}
                 onChange={(e) => setHeaderSearch(e.target.value)}
                 placeholder="Search trends..."
-                className="bg-transparent text-xs text-gray-800 placeholder:text-gray-500 outline-none w-full min-w-0"
+                className="bg-transparent text-xs text-gray-800 dark:text-zinc-100 placeholder:text-gray-500 dark:placeholder:text-zinc-400 outline-none w-full min-w-0"
               />
               <button
                 type="submit"
                 disabled={loadingDetail}
-                className="text-[11px] font-semibold text-[#2F65D9] disabled:opacity-60 ml-1.5 shrink-0 cursor-pointer"
+                className="text-[11px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF] disabled:opacity-60 ml-1.5 shrink-0 cursor-pointer"
               >
                 {loadingDetail ? "…" : "Go"}
               </button>
             </form>
-            <select
-              aria-label="Mobile region filter"
-              value={region}
-              onChange={(e) => {
-                setRegion(e.target.value);
+            <RegionDropdown
+              region={region}
+              variant="mobile"
+              onSelect={(r) => {
+                setRegion(r);
                 setSelectedState(null);
               }}
-              className="bg-white border border-[#DCE2EC] text-xs font-medium rounded-xl px-2.5 py-1.5 text-gray-800 shrink-0"
-            >
-              {REGIONS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
+            />
           </div>
           <div
             role="group"
             aria-label="Mobile timeline window"
-            className="flex items-center justify-between bg-[#EEF1F6] border border-[#DCE2EC] rounded-xl p-0.5 text-xs font-medium text-gray-600"
+            className="flex items-center justify-between bg-[#EEF1F6] dark:bg-[#0B0B0E] border border-[#DCE2EC] dark:border-[#232329] rounded-xl p-0.5 text-xs font-medium text-gray-600 dark:text-zinc-400"
           >
             {RANGES.map((r) => {
               const isActive = range === r.id;
@@ -578,8 +668,8 @@ function TrendsContent({
                   onClick={() => setRange(r.id)}
                   className={`flex-1 py-1 rounded-[9px] whitespace-nowrap cursor-pointer transition-colors ${
                     isActive
-                      ? "bg-white shadow-2xs font-bold text-gray-900"
-                      : "hover:text-gray-900"
+                      ? "bg-white dark:bg-[#1B1B22] shadow-2xs font-bold text-gray-900 dark:text-zinc-100"
+                      : "hover:text-gray-900 dark:hover:text-zinc-200"
                   }`}
                 >
                   {r.label}
@@ -590,11 +680,11 @@ function TrendsContent({
         </div>
         {notFoundQuery ? (
           <div className="trends-paper-card-3d rounded-2xl p-8 max-w-2xl">
-            <p className="text-xs font-bold uppercase tracking-widest text-amber-700 mb-2">No exact database match</p>
-            <h1 className="text-2xl font-bold text-gray-900 mb-2">
+            <p className="text-xs font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400 mb-2">No exact database match</p>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-zinc-100 mb-2">
               No tracked trends or posts matched &ldquo;{notFoundQuery}&rdquo;
             </h1>
-            <p className="text-sm text-gray-600 mb-6">
+            <p className="text-sm text-gray-600 dark:text-zinc-400 mb-6">
               Select one of your active trends stored in PostgreSQL below:
             </p>
             <div className="flex flex-wrap gap-2">
@@ -602,7 +692,7 @@ function TrendsContent({
                 <button
                   key={t.id}
                   onClick={() => setTopicWithUrl(t.id)}
-                  className="px-3 py-1.5 rounded-full bg-[#EBF1FC] hover:bg-[#DCE7FB] border border-[#C8D8F5] text-[#2F65D9] text-xs font-semibold transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-full bg-[#EBF1FC] dark:bg-[#192236] hover:bg-[#DCE7FB] dark:hover:bg-[#1F3459] border border-[#C8D8F5] dark:border-[#2E477B] text-[#2F65D9] dark:text-[#7AA4FF] text-xs font-semibold transition-colors cursor-pointer"
                 >
                   {t.name} ({t.vol})
                 </button>
@@ -621,7 +711,7 @@ function TrendsContent({
             <div className="flex flex-wrap items-center justify-between gap-1 pb-2">
               <button
                 onClick={() => router.push("/desk")}
-                className="explore-link inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/95 hover:bg-white border border-[#D8DFEC] hover:border-[#2F65D9]/45 text-xs font-semibold text-gray-700 hover:text-[#2F65D9] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_1.5px_0_#D4DCEB] transition-all duration-200 w-fit cursor-pointer"
+                className="explore-link inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-[#141419]/95 hover:bg-white dark:hover:bg-[#1B1B22] border border-[#D8DFEC] dark:border-[#282830] hover:border-[#2F65D9]/45 dark:hover:border-[#5B8DF9]/55 text-xs font-semibold text-gray-700 dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_1.5px_0_#D4DCEB] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1.5px_0_#050507] transition-all duration-200 w-fit cursor-pointer"
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M19 12H5M12 19l-7-7 7-7" />
@@ -658,7 +748,7 @@ function TrendsContent({
 
 export function TrendsWorkspace(props: TrendsWorkspaceProps) {
   return (
-    <Suspense fallback={<div className="p-10 text-sm text-gray-500">Loading trends...</div>}>
+    <Suspense fallback={<div className="p-10 text-sm text-gray-500 dark:text-zinc-400">Loading trends...</div>}>
       <TrendsContent {...props} />
     </Suspense>
   );

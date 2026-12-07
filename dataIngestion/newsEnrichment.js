@@ -417,15 +417,55 @@ function buildDivergenceSummary({ articles = [], socialSentiment = null }) {
   };
 }
 
+const INDIA_REGIONAL_FEEDS = [
+  { hl: "hi", ceid: "IN:hi", lang: "hi" },
+  { hl: "ta", ceid: "IN:ta", lang: "ta" },
+  { hl: "te", ceid: "IN:te", lang: "te" },
+  { hl: "mr", ceid: "IN:mr", lang: "mr" },
+  { hl: "bn", ceid: "IN:bn", lang: "bn" },
+];
+
+function expandNewsQueryPhrase(raw = "") {
+  const clean = String(raw || "")
+    .replace(/^#/, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/([A-Za-z])(\d+(?:st|nd|rd|th)(?=[A-Z]|$))/g, "$1 $2")
+    .replace(/(\d(?:st|nd|rd|th))([A-Z])/g, "$1 $2")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([a-z])([0-9])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+  const toks = clean.split(" ").filter(Boolean);
+  while (toks.length >= 3 && /^(live|updates?|today|official|news|breaking|trending?)$/i.test(toks[toks.length - 1])) {
+    toks.pop();
+  }
+  return toks.length >= 2 ? toks.join(" ") : clean;
+}
+
+function detectScriptFeedSpecs(text = "") {
+  if (/[\u0B80-\u0BFF]/.test(text)) return [{ hl: "ta", ceid: "IN:ta", lang: "ta" }];
+  if (/[\u0C00-\u0C7F]/.test(text)) return [{ hl: "te", ceid: "IN:te", lang: "te" }];
+  if (/[\u0980-\u09FF]/.test(text)) return [{ hl: "bn", ceid: "IN:bn", lang: "bn" }];
+  if (/[\u0D00-\u0D7F]/.test(text)) return [{ hl: "ml", ceid: "IN:ml", lang: "ml" }];
+  if (/[\u0900-\u097F]/.test(text)) {
+    return [
+      { hl: "hi", ceid: "IN:hi", lang: "hi" },
+      { hl: "mr", ceid: "IN:mr", lang: "mr" },
+    ];
+  }
+  return [];
+}
+
 async function fetchGoogleNewsIndia(
   trendLabel,
   { bilingualAliases = [], socialSentiment = null, redis = null } = {},
 ) {
-  const cleanPrimary = String(trendLabel || "").replace(/^#/, "").replace(/_/g, " ").trim();
+  const cleanPrimary = expandNewsQueryPhrase(trendLabel);
   if (!cleanPrimary) return null;
 
   const aliases = Array.isArray(bilingualAliases)
-    ? bilingualAliases.map((a) => String(a || "").trim()).filter(Boolean)
+    ? bilingualAliases.map((a) => expandNewsQueryPhrase(String(a || ""))).filter(Boolean)
     : [];
 
   const nonAsciiCandidate = [cleanPrimary, ...aliases].find((q) => /[^\x00-\x7F]/.test(q)) || null;
@@ -433,7 +473,7 @@ async function fetchGoogleNewsIndia(
     [cleanPrimary, ...aliases].find((q) => /^[\x00-\x7F]+$/.test(q)) ||
     (/[^\x00-\x7F]/.test(cleanPrimary) ? null : cleanPrimary);
 
-  const cacheKey = `news:google_in:v1:${cleanPrimary.toLowerCase()}`;
+  const cacheKey = `news:google_in:v2:${cleanPrimary.toLowerCase()}`;
   const now = Date.now();
   let cachedArticles = null;
 
@@ -457,19 +497,27 @@ async function fetchGoogleNewsIndia(
     const tasks = [];
     if (asciiCandidate) {
       tasks.push(fetchRssQuery(asciiCandidate, { hl: "en-IN", ceid: "IN:en", lang: "en" }));
+      for (const feed of INDIA_REGIONAL_FEEDS) {
+        tasks.push(fetchRssQuery(asciiCandidate, feed));
+      }
     }
     if (nonAsciiCandidate) {
-      tasks.push(fetchRssQuery(nonAsciiCandidate, { hl: "hi", ceid: "IN:hi", lang: "hi" }));
+      const scriptFeeds = detectScriptFeedSpecs(nonAsciiCandidate);
+      const feedsToUse = scriptFeeds.length > 0 ? scriptFeeds : [{ hl: "hi", ceid: "IN:hi", lang: "hi" }];
+      for (const feed of feedsToUse) {
+        tasks.push(fetchRssQuery(nonAsciiCandidate, feed));
+      }
     }
     if (tasks.length === 0) {
       tasks.push(fetchRssQuery(cleanPrimary, { hl: "en-IN", ceid: "IN:en", lang: "en" }));
     }
 
-    const fetched = await Promise.all(tasks);
+    const fetched = await Promise.allSettled(tasks);
     const merged = [];
     const seenTitles = new Set();
-    for (const batch of fetched) {
-      for (const art of batch) {
+    for (const item of fetched) {
+      if (item.status !== "fulfilled" || !Array.isArray(item.value)) continue;
+      for (const art of item.value) {
         const key = `${art.publisher.toLowerCase()}::${art.title.toLowerCase().slice(0, 80)}`;
         if (seenTitles.has(key)) continue;
         seenTitles.add(key);
@@ -483,7 +531,7 @@ async function fetchGoogleNewsIndia(
       return tb - ta;
     });
 
-    articles = merged.slice(0, 12);
+    articles = merged.slice(0, 16);
 
     if (MEM_NEWS_CACHE.size >= MEM_NEWS_MAX) {
       const firstKey = MEM_NEWS_CACHE.keys().next().value;
@@ -505,11 +553,14 @@ async function fetchGoogleNewsIndia(
   const divergence = buildDivergenceSummary({ articles, socialSentiment });
   const topPublishers = [];
   const pubMap = new Map();
+  const languageMix = {};
   for (const art of articles) {
     const p = art.publisher || "Indian Press";
     pubMap.set(p, (pubMap.get(p) || 0) + 1);
+    const l = art.lang || "en";
+    languageMix[l] = (languageMix[l] || 0) + 1;
   }
-  for (const [name, count] of Array.from(pubMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6)) {
+  for (const [name, count] of Array.from(pubMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8)) {
     topPublishers.push({ name, count });
   }
 
@@ -517,7 +568,8 @@ async function fetchGoogleNewsIndia(
     queries: [asciiCandidate, nonAsciiCandidate].filter(Boolean),
     ...divergence,
     topPublishers,
-    articles: articles.slice(0, 8),
+    languageMix,
+    articles: articles.slice(0, 12),
     fetchedAt: new Date().toISOString(),
   };
 }

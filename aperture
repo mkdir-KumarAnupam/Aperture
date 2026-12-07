@@ -444,7 +444,7 @@ async function stopAll({ needScraper = true, needNode = true, needWeb = true, qu
       try { process.kill(pid, "SIGKILL"); } catch {}
     }
     fs.rmSync(path.join(INGEST_DIR, ".web.pid"), { force: true });
-    fs.rmSync(path.join(WEB_DIR, ".next", "dev", "lock"), { force: true });
+    fs.rmSync(path.join(WEB_DIR, ".next", "dev"), { recursive: true, force: true });
   }
 
   if (!quiet) logLine("aperture", `${C.green}All requested services stopped.${C.reset}`);

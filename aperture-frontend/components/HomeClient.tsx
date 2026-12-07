@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { InteractiveDotGrid } from "@/components/InteractiveDotGrid";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { fetchLiveTrends, seedLiveTrendsCache } from "@/lib/api";
 import { fmt, formatGrowthLabel, seamlessWavePath } from "@/lib/core-data";
 import { isModifiedClick, markHomeIntroPlayed, navigateSmooth, shouldSkipHomeDrop } from "@/lib/route-transition";
@@ -316,46 +317,49 @@ export function HomeClient({
   const arcOffset = Number((arcCircumference * (1 - freshness.ratio)).toFixed(2));
   const arcColor =
     freshness.status === "live"
-      ? "#2F65D9"
+      ? "var(--ap-brand)"
       : freshness.status === "aged"
-        ? "#D97706"
+        ? "#F59E0B"
         : "#94A3B8";
 
   return (
-    <div className="relative min-h-dvh flex flex-col justify-between bg-[#F8F9FB] text-[#111827] overflow-x-clip">
-      {/* Cursor-Reactive Dotted Backdrop (flat #F8F9FB, no gradients) */}
+    <div className="relative min-h-dvh flex flex-col justify-between bg-[#F8F9FB] dark:bg-[#09090B] text-[#111827] dark:text-zinc-100 overflow-x-clip">
+      {/* Cursor-Reactive Dotted Backdrop (flat canvas, no gradients) */}
       <InteractiveDotGrid />
 
-      {/* Minimal Header: Aperture + Research Desk → */}
+      {/* Minimal Header: Aperture + ThemeToggle + Research Desk → */}
       <header className="relative z-10 w-full max-w-[1200px] mx-auto px-6 sm:px-10 py-6 flex items-center justify-between">
         <Link
           href="/"
-          className="font-bold text-[19px] tracking-tight text-[#111827] hover:text-[#2F65D9] transition-colors"
+          className="font-bold text-[19px] tracking-tight text-[#111827] dark:text-zinc-100 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] transition-colors"
         >
           Aperture
         </Link>
-        <Link
-          href="/desk"
-          onClick={(e) => {
-            if (isModifiedClick(e)) return;
-            e.preventDefault();
-            navigateSmooth(router, "/desk", "forward");
-          }}
-          className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#DCE2EC] hover:border-[#2F65D9]/55 text-[13.5px] font-semibold text-[#374151] hover:text-[#2F65D9] shadow-[inset_0_1px_0_#fff,0_2.5px_0_#E3E8F1,0_8px_16px_-10px_rgba(15,23,42,0.14)] hover:-translate-y-px active:translate-y-px active:shadow-[0_1px_0_#E3E8F1] transition-all duration-150"
-        >
-          <span>Research Desk</span>
-          <span aria-hidden="true" className="inline-block transition-transform duration-150 group-hover:translate-x-0.5">→</span>
-        </Link>
+        <div className="flex items-center gap-2">
+          <ThemeToggle variant="pill" />
+          <Link
+            href="/desk"
+            onClick={(e) => {
+              if (isModifiedClick(e)) return;
+              e.preventDefault();
+              navigateSmooth(router, "/desk", "forward");
+            }}
+            className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#15151A] border border-[#DCE2EC] dark:border-[#27272E] hover:border-[#2F65D9]/55 dark:hover:border-white/25 text-[13.5px] font-semibold text-[#374151] dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-white shadow-[inset_0_1px_0_#fff,0_2.5px_0_#E3E8F1,0_8px_16px_-10px_rgba(15,23,42,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_1px_0_#050507,0_8px_18px_-10px_rgba(0,0,0,0.65)] hover:-translate-y-px active:translate-y-px active:shadow-[0_1px_0_#E3E8F1] dark:active:shadow-[0_1px_0_#050507] transition-all duration-150"
+          >
+            <span>Research Desk</span>
+            <span aria-hidden="true" className="inline-block transition-transform duration-150 group-hover:translate-x-0.5">→</span>
+          </Link>
+        </div>
       </header>
 
       {/* Center Stage: One Screen, One Job */}
       <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-5 pb-10">
         <div className="w-full max-w-[820px] flex flex-col items-center text-center">
           <div className={skipEntryDrop ? "flex flex-col items-center" : "sky-hero-descend flex flex-col items-center"}>
-            <h1 className="text-[34px] sm:text-[56px] font-extrabold leading-[1.12] tracking-[-0.03em] text-[#111827]">
+            <h1 className="text-[34px] sm:text-[56px] font-extrabold leading-[1.12] tracking-[-0.03em] text-[#111827] dark:text-zinc-50">
               Listen to what{" "}
               <span
-                className="india-text-clip relative inline-block font-black tracking-[-0.02em] drop-shadow-[0_5px_14px_rgba(47,101,217,0.22)]"
+                className="india-text-clip relative inline-block font-black tracking-[-0.02em] drop-shadow-[0_5px_14px_rgba(47,101,217,0.22)] dark:drop-shadow-[0_6px_18px_rgba(91,141,249,0.22)]"
                 style={{
                   backgroundImage:
                     'linear-gradient(180deg, rgba(47, 101, 217, 0.58), rgba(29, 78, 216, 0.68)), url("/india-landmarks.jpg")',
@@ -366,7 +370,7 @@ export function HomeClient({
               is posting
             </h1>
 
-            <p className="mt-4 text-[18px] leading-[1.5] text-[#5B6472] max-w-[560px]">
+            <p className="mt-4 text-[18px] leading-[1.5] text-[#5B6472] dark:text-zinc-400 max-w-[560px]">
               See what&apos;s trending, how people feel, and the posts behind it.
             </p>
           </div>
@@ -397,13 +401,13 @@ export function HomeClient({
 
             <form
               onSubmit={handleSubmit}
-              className={`${skipEntryDrop ? "" : "sky-search-drop "}relative flex items-center w-full h-[60px] rounded-full bg-white border border-[#DCE2EC] focus-within:border-[#2F65D9] pl-5 pr-2 shadow-[inset_0_1.5px_0_#fff,0_4px_0_#E2E7F1,0_20px_38px_-16px_rgba(15,23,42,0.16)] focus-within:shadow-[inset_0_1.5px_0_#fff,0_4px_0_rgba(47,101,217,0.18),0_22px_42px_-16px_rgba(47,101,217,0.22)] transition-colors duration-200`}
+              className={`${skipEntryDrop ? "" : "sky-search-drop "}relative flex items-center w-full h-[60px] rounded-full bg-white dark:bg-[#131317] border border-[#DCE2EC] dark:border-[#27272E] focus-within:border-[#2F65D9] dark:focus-within:border-[#5B8DF9]/75 pl-5 pr-2 shadow-[inset_0_1.5px_0_#fff,0_4px_0_#E2E7F1,0_20px_38px_-16px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_1px_0_#050507,0_24px_48px_-16px_rgba(0,0,0,0.85)] focus-within:shadow-[inset_0_1.5px_0_#fff,0_4px_0_rgba(47,101,217,0.18),0_22px_42px_-16px_rgba(47,101,217,0.22)] dark:focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_0_#050507,0_24px_48px_-14px_rgba(91,141,249,0.2)] transition-colors duration-200`}
             >
               <label htmlFor="home-trend-search" className="sr-only">
                 Search a topic or hashtag
               </label>
               <svg
-                className="w-5 h-5 text-[#5B6472] mr-3 shrink-0"
+                className="w-5 h-5 text-[#5B6472] dark:text-zinc-400 mr-3 shrink-0"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -434,7 +438,7 @@ export function HomeClient({
                   setSearchTerm(e.target.value);
                 }}
                 onKeyDown={handleKeyDown}
-                className="flex-1 min-w-0 bg-transparent outline-none! text-[16px] text-[#111827] placeholder:text-[#5B6472]/75"
+                className="flex-1 min-w-0 bg-transparent outline-none! text-[16px] text-[#111827] dark:text-zinc-100 placeholder:text-[#5B6472]/75 dark:placeholder:text-zinc-400/75"
               />
 
               {searchTerm ? (
@@ -445,14 +449,14 @@ export function HomeClient({
                     setSearchTerm("");
                     inputRef.current?.focus();
                   }}
-                  className="text-[#5B6472] hover:text-[#111827] px-2.5 text-[18px] cursor-pointer"
+                  className="text-[#5B6472] dark:text-zinc-400 hover:text-[#111827] dark:hover:text-white px-2.5 text-[18px] cursor-pointer"
                 >
                   ×
                 </button>
               ) : (
                 <kbd
                   aria-hidden="true"
-                  className="hidden md:inline-flex items-center justify-center w-7 h-7 mr-2 text-[12px] font-mono text-[#5B6472] bg-gradient-to-b from-[#F8FAFC] to-[#EEF2F7] border border-[#DCE2EC] shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC] rounded-lg shrink-0"
+                  className="hidden md:inline-flex items-center justify-center w-7 h-7 mr-2 text-[12px] font-mono text-[#5B6472] dark:text-zinc-400 bg-gradient-to-b from-[#F8FAFC] to-[#EEF2F7] dark:from-[#1C1C23] dark:to-[#131317] border border-[#DCE2EC] dark:border-[#2A2A32] shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1.5px_0_#050507] rounded-lg shrink-0"
                 >
                   /
                 </kbd>
@@ -476,9 +480,9 @@ export function HomeClient({
               role="listbox"
               data-open={dropdownOpen ? "true" : "false"}
               aria-hidden={!dropdownOpen}
-              className="home-dropdown-pane absolute top-full left-4 right-4 z-30 mt-2.5 bg-white border border-[#DCE2EC] rounded-2xl overflow-hidden text-left shadow-[inset_0_1px_0_#fff,0_4px_0_#E3E8F1,0_24px_48px_-16px_rgba(15,23,42,0.18)]"
+              className="home-dropdown-pane absolute top-full left-4 right-4 z-30 mt-2.5 bg-white dark:bg-[#131317] border border-[#DCE2EC] dark:border-[#27272E] rounded-2xl overflow-hidden text-left shadow-[inset_0_1px_0_#fff,0_4px_0_#E3E8F1,0_24px_48px_-16px_rgba(15,23,42,0.18)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_0_#050507,0_28px_56px_-16px_rgba(0,0,0,0.72)]"
             >
-              <div className="px-4 py-2 bg-[#F8F9FB] border-b border-[#E4E7EC] flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5B6472]">
+              <div className="px-4 py-2 bg-[#F8F9FB] dark:bg-[#0E0E12] border-b border-[#E4E7EC] dark:border-[#212127] flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5B6472] dark:text-zinc-400">
                 <span>
                   {searchingRemote
                     ? "Searching..."
@@ -491,7 +495,7 @@ export function HomeClient({
                 </span>
               </div>
 
-              <div className="max-h-64 overflow-y-auto overscroll-contain divide-y divide-[#F0F2F5]">
+              <div className="max-h-64 overflow-y-auto overscroll-contain divide-y divide-[#F0F2F5] dark:divide-[#202027]">
                 {suggestions.length > 0 ? (
                   suggestions.map((item, idx) => {
                     const active = idx === activeIdx;
@@ -506,14 +510,16 @@ export function HomeClient({
                         onMouseEnter={() => setActiveIdx(idx)}
                         onClick={() => goToTopic(item.id)}
                         className={`w-full px-4 py-2.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
-                          active ? "bg-[#F3F6FC]" : "hover:bg-[#F8F9FB]"
+                          active
+                            ? "bg-[#F3F6FC] dark:bg-[#1C1C24]"
+                            : "hover:bg-[#F8F9FB] dark:hover:bg-[#18181D]"
                         }`}
                       >
                         <div className="min-w-0 pr-3">
-                          <p className={`text-[14px] font-semibold truncate ${active ? "text-[#2F65D9]" : "text-[#111827]"}`}>
+                          <p className={`text-[14px] font-semibold truncate ${active ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-[#111827] dark:text-zinc-100"}`}>
                             {item.name}
                           </p>
-                          <p className="text-[12px] text-[#5B6472] truncate">
+                          <p className="text-[12px] text-[#5B6472] dark:text-zinc-400 truncate">
                             {item.cat} · {fmt(item.sampleSize ?? item.vol)} posts
                           </p>
                         </div>
@@ -522,8 +528,8 @@ export function HomeClient({
                             title={`Overall recent momentum: ${formatGrowthLabel(item.growth)} (open report to switch 1H–30D windows)`}
                             className={`text-[11.5px] font-semibold tnum shrink-0 px-2 py-0.5 rounded-md ${
                               item.growth >= 0
-                                ? "bg-[#ECFDF5] text-[#15803D]"
-                                : "bg-[#FEF2F2] text-[#B91C1C]"
+                                ? "bg-[#ECFDF5] dark:bg-emerald-950/70 text-[#15803D] dark:text-emerald-300"
+                                : "bg-[#FEF2F2] dark:bg-rose-950/70 text-[#B91C1C] dark:text-rose-300"
                             }`}
                           >
                             {item.growth >= 0 ? `↑ ${formatGrowthLabel(item.growth)} pace` : `↓ ${formatGrowthLabel(item.growth)} pace`}
@@ -535,7 +541,7 @@ export function HomeClient({
                 ) : (
                   <div className="p-4 space-y-3">
                     <div className="flex items-center justify-between gap-3">
-                      <p className="text-[14px] text-[#111827]">
+                      <p className="text-[14px] text-[#111827] dark:text-zinc-100">
                         No matching trends for &ldquo;{searchTerm.trim()}&rdquo;
                       </p>
                       {searchTerm.trim() && (
@@ -543,7 +549,7 @@ export function HomeClient({
                           type="button"
                           tabIndex={dropdownOpen ? 0 : -1}
                           onClick={() => goToTopic(searchTerm)}
-                          className="text-[13px] font-semibold text-[#2F65D9] hover:underline shrink-0 cursor-pointer"
+                          className="text-[13px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF] hover:underline shrink-0 cursor-pointer"
                         >
                           Search posts →
                         </button>
@@ -552,7 +558,7 @@ export function HomeClient({
 
                     {relatedSuggestions.length > 0 && (
                       <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5B6472] mb-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5B6472] dark:text-zinc-400 mb-2">
                           Try related topics
                         </p>
                         <div className="flex flex-wrap gap-2">
@@ -562,7 +568,7 @@ export function HomeClient({
                               type="button"
                               tabIndex={dropdownOpen ? 0 : -1}
                               onClick={() => goToTopic(rel.id)}
-                              className="px-3 py-1 rounded-full border border-[#E4E7EC] hover:border-[#2F65D9] bg-[#F8F9FB] text-[13px] text-[#111827] hover:text-[#2F65D9] transition-colors cursor-pointer"
+                              className="px-3 py-1 rounded-full border border-[#E4E7EC] dark:border-[#282830] hover:border-[#2F65D9] dark:hover:border-[#5B8DF9] bg-[#F8F9FB] dark:bg-[#1A1A20] text-[13px] text-[#111827] dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] transition-colors cursor-pointer"
                             >
                               {rel.label}
                             </button>
@@ -581,7 +587,7 @@ export function HomeClient({
             <section aria-label="Popular today" className="mt-7 w-full max-w-[780px]">
               <p
                 style={skipEntryDrop ? undefined : { animationDelay: "720ms" }}
-                className={`${skipEntryDrop ? "" : "sky-follow-rise "}text-[13px] font-medium text-[#5B6472] mb-4`}
+                className={`${skipEntryDrop ? "" : "sky-follow-rise "}text-[13px] font-medium text-[#5B6472] dark:text-zinc-400 mb-4`}
               >
                 Popular today
               </p>
@@ -592,7 +598,7 @@ export function HomeClient({
                     <div
                       key={i}
                       aria-hidden="true"
-                      className="h-[44px] sm:w-36 rounded-2xl border border-[#DCE2EC] bg-white/80 skeleton-shimmer shadow-[inset_0_1px_0_#fff,0_2px_0_#E3E8F1]"
+                      className="h-[44px] sm:w-36 rounded-2xl border border-[#DCE2EC] dark:border-[#24242B] bg-white/80 dark:bg-[#131317]/80 skeleton-shimmer shadow-[inset_0_1px_0_#fff,0_2px_0_#E3E8F1] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_2px_0_#050507]"
                     />
                   ))}
                 </div>
@@ -613,7 +619,7 @@ export function HomeClient({
                         <Link
                           href={`/trends?topic=${encodeURIComponent(chip.id)}`}
                           style={{ animationDelay: `${-(idx * 1.35)}s` }}
-                          className={`${floatClass} w-full sm:w-auto inline-flex items-center justify-between sm:justify-center gap-2 px-4 py-2.5 rounded-2xl bg-white border border-[#DCE2EC] hover:border-[#2F65D9]/65 text-[14px] font-semibold text-[#111827] hover:text-[#2F65D9] shadow-[inset_0_1.5px_0_#fff,0_3.5px_0_#DFE5F0,0_14px_24px_-12px_rgba(15,23,42,0.16)] hover:shadow-[inset_0_1.5px_0_#fff,0_5px_0_#D2DCF0,0_18px_28px_-12px_rgba(47,101,217,0.22)] min-w-0`}
+                          className={`${floatClass} w-full sm:w-auto inline-flex items-center justify-between sm:justify-center gap-2 px-4 py-2.5 rounded-2xl bg-white dark:bg-[#141419] border border-[#DCE2EC] dark:border-[#26262D] hover:border-[#2F65D9]/65 dark:hover:border-white/25 text-[14px] font-semibold text-[#111827] dark:text-zinc-100 hover:text-[#2F65D9] dark:hover:text-white shadow-[inset_0_1.5px_0_#fff,0_3.5px_0_#DFE5F0,0_14px_24px_-12px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_1px_0_#050507,0_14px_28px_-12px_rgba(0,0,0,0.75)] hover:shadow-[inset_0_1.5px_0_#fff,0_5px_0_#D2DCF0,0_18px_28px_-12px_rgba(47,101,217,0.22)] dark:hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_2px_0_#040406,0_18px_32px_-12px_rgba(0,0,0,0.85)] min-w-0`}
                         >
                           <span className="truncate">{chip.label}</span>
                           {hasGrowth && (
@@ -621,8 +627,8 @@ export function HomeClient({
                               title={`Post activity change: ${chip.growth >= 0 ? `+${Math.round(chip.growth)}%` : `${Math.round(chip.growth)}%`} vs earlier today`}
                               className={`shrink-0 text-[11.5px] font-semibold tnum px-1.5 py-0.5 rounded-md ${
                                 chip.growth >= 0
-                                  ? "text-[#18794E] bg-[#ECFDF5]"
-                                  : "text-[#C0362C] bg-[#FEF2F2]"
+                                  ? "text-[#18794E] dark:text-emerald-300 bg-[#ECFDF5] dark:bg-emerald-950/75"
+                                  : "text-[#C0362C] dark:text-rose-300 bg-[#FEF2F2] dark:bg-rose-950/75"
                               }`}
                             >
                               {chip.growth >= 0 ? `↑ ${formatGrowthLabel(chip.growth)}` : `↓ ${formatGrowthLabel(chip.growth)}`}
@@ -648,7 +654,7 @@ export function HomeClient({
                   ? `Last captured at ${freshness.exactTime} — click to refresh`
                   : "Click to check latest snapshot"
               }
-              className="group inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#DCE2EC] hover:border-[#2F65D9]/55 shadow-[inset_0_1px_0_#fff,0_2.5px_0_#E3E8F1,0_10px_22px_-12px_rgba(15,23,42,0.14)] hover:-translate-y-px active:translate-y-px text-[12.5px] font-medium text-[#374151] transition-all duration-150 cursor-pointer tnum"
+              className="group inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#141419] border border-[#DCE2EC] dark:border-[#26262D] hover:border-[#2F65D9]/55 dark:hover:border-white/25 shadow-[inset_0_1px_0_#fff,0_2.5px_0_#E3E8F1,0_10px_22px_-12px_rgba(15,23,42,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_1px_0_#050507,0_10px_24px_-12px_rgba(0,0,0,0.75)] hover:-translate-y-px active:translate-y-px text-[12.5px] font-medium text-[#374151] dark:text-zinc-300 transition-all duration-150 cursor-pointer tnum"
             >
               <svg
                 className={`w-4 h-4 shrink-0 ${refreshing ? "animate-spin" : ""}`}
@@ -656,7 +662,7 @@ export function HomeClient({
                 aria-hidden="true"
               >
                 <g className="-rotate-90 origin-center">
-                  <circle cx="8" cy="8" r="6" fill="none" stroke="#E5E9F2" strokeWidth="2" />
+                  <circle cx="8" cy="8" r="6" fill="none" stroke="var(--ap-border)" strokeWidth="2" />
                   <circle
                     cx="8"
                     cy="8"
@@ -699,7 +705,7 @@ export function HomeClient({
             preserveAspectRatio="none"
             className="w-full h-full"
           >
-            <path d={bottomWaveAltD} fill="none" stroke="#2F65D9" strokeWidth="1.25" strokeOpacity="0.12" strokeDasharray="6 6" />
+            <path d={bottomWaveAltD} fill="none" stroke="var(--ap-brand)" strokeWidth="1.25" strokeOpacity="0.16" strokeDasharray="6 6" />
           </svg>
         </div>
 
@@ -709,14 +715,14 @@ export function HomeClient({
             preserveAspectRatio="none"
             className="w-full h-full"
           >
-            <path d={`${bottomWaveD} L2000,400 L0,400 Z`} fill="#2F65D9" fillOpacity="0.035" />
-            <path d={bottomWaveD} fill="none" stroke="#2F65D9" strokeWidth="1.6" strokeOpacity="0.2" />
+            <path d={`${bottomWaveD} L2000,400 L0,400 Z`} fill="var(--ap-brand)" fillOpacity="0.055" />
+            <path d={bottomWaveD} fill="none" stroke="var(--ap-brand)" strokeWidth="1.6" strokeOpacity="0.24" />
             <path
               d={bottomWaveD}
               fill="none"
-              stroke="#2F65D9"
+              stroke="var(--ap-brand)"
               strokeWidth="2.2"
-              strokeOpacity="0.42"
+              strokeOpacity="0.48"
               strokeLinecap="round"
               className="wave-tracer"
             />
@@ -725,11 +731,11 @@ export function HomeClient({
       </div>
 
       {/* Minimal Footer */}
-      <footer className="relative z-10 w-full max-w-[1200px] mx-auto px-6 sm:px-10 pt-5 pb-14 sm:pb-6 flex items-center justify-center gap-3 text-[13px] text-[#5B6472]">
+      <footer className="relative z-10 w-full max-w-[1200px] mx-auto px-6 sm:px-10 pt-5 pb-14 sm:pb-6 flex items-center justify-center gap-3 text-[13px] text-[#5B6472] dark:text-zinc-400">
         <button
           type="button"
           onClick={() => setInfoModal("methodology")}
-          className="hover:text-[#111827] transition-colors cursor-pointer"
+          className="hover:text-[#111827] dark:hover:text-zinc-100 transition-colors cursor-pointer"
         >
           Methodology
         </button>
@@ -737,7 +743,7 @@ export function HomeClient({
         <button
           type="button"
           onClick={() => setInfoModal("about")}
-          className="hover:text-[#111827] transition-colors cursor-pointer"
+          className="hover:text-[#111827] dark:hover:text-zinc-100 transition-colors cursor-pointer"
         >
           About
         </button>
@@ -749,7 +755,7 @@ export function HomeClient({
             e.preventDefault();
             navigateSmooth(router, "/health", "forward");
           }}
-          className="hover:text-[#2F65D9] font-medium transition-colors"
+          className="hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] font-medium transition-colors"
         >
           Health Report
         </Link>
@@ -762,26 +768,26 @@ export function HomeClient({
           aria-modal="true"
           aria-label={infoModal === "methodology" ? "Methodology" : "About Aperture"}
           onClick={() => setInfoModal(null)}
-          className="fixed inset-0 z-50 bg-[#111827]/25 backdrop-blur-xs flex items-center justify-center p-5"
+          className="fixed inset-0 z-50 bg-[#111827]/25 dark:bg-black/65 backdrop-blur-xs flex items-center justify-center p-5"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-white border border-[#E4E7EC] p-6 text-left shadow-lg"
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-[#131317] border border-[#E4E7EC] dark:border-[#27272E] p-6 text-left shadow-lg dark:shadow-2xl"
           >
             <div className="flex items-center justify-between gap-3 mb-3">
-              <h2 className="text-[18px] font-bold text-[#111827]">
+              <h2 className="text-[18px] font-bold text-[#111827] dark:text-zinc-100">
                 {infoModal === "methodology" ? "Methodology & limits" : "About Aperture"}
               </h2>
               <button
                 type="button"
                 aria-label="Close"
                 onClick={() => setInfoModal(null)}
-                className="text-[#5B6472] hover:text-[#111827] text-lg leading-none px-1 cursor-pointer"
+                className="text-[#5B6472] dark:text-zinc-400 hover:text-[#111827] dark:hover:text-white text-lg leading-none px-1 cursor-pointer"
               >
                 ×
               </button>
             </div>
-            <p className="text-[14px] text-[#5B6472] leading-relaxed">
+            <p className="text-[14px] text-[#5B6472] dark:text-zinc-300 leading-relaxed">
               {infoModal === "methodology"
                 ? "Aperture monitors public posts matching tracked India trends across X, Reddit, Telegram, and YouTube. Summaries, emotion breakdowns, and demographic signals are inferred from sampled posts and do not represent all of India."
                 : "Aperture helps analysts go straight from a rising topic or keyword to the underlying public posts, sentiment velocity, and cross-platform narratives in one report."}
@@ -795,7 +801,7 @@ export function HomeClient({
                   setInfoModal(null);
                   navigateSmooth(router, "/desk", "forward");
                 }}
-                className="text-[13px] font-semibold text-[#2F65D9] hover:underline"
+                className="text-[13px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF] hover:underline"
               >
                 Open Research Desk →
               </Link>

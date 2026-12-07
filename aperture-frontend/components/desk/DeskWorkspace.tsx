@@ -90,6 +90,7 @@ export function DeskWorkspace({
   const [manualHoldUntil, setManualHoldUntil] = useState<number>(0);
   const [briefTilt, setBriefTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
   const [spotlightTilt, setSpotlightTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
+  const [descExpanded, setDescExpanded] = useState(false);
 
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -131,6 +132,10 @@ export function DeskWorkspace({
     if (substantialTopics.length === 0) return null;
     return substantialTopics.find((t) => t.id === selectedTopicId) || substantialTopics[0];
   }, [substantialTopics, selectedTopicId]);
+
+  useEffect(() => {
+    setDescExpanded(false);
+  }, [topic?.id]);
 
   const quickTopicShortcuts = useMemo(() => substantialTopics.slice(0, 4), [substantialTopics]);
 
@@ -413,14 +418,14 @@ export function DeskWorkspace({
   );
 
   return (
-    <div className="min-h-dvh flex flex-col bg-gradient-to-b from-[#F8FAFE] via-[#F2F5FA] to-[#EBEEF5] text-[#111827] overflow-x-clip">
+    <div className="min-h-dvh flex flex-col bg-gradient-to-b from-[#F8FAFE] via-[#F2F5FA] to-[#EBEEF5] dark:from-[#09090C] dark:via-[#0D0D10] dark:to-[#070709] text-[#111827] dark:text-zinc-100 overflow-x-clip">
       <NavBar
         activeTab="Overview"
         variant="research"
         rightSlot={
           <Link
             href="/trends"
-            className="inline-flex items-center gap-1.5 bg-gradient-to-b from-white to-[#F7F9FD] hover:from-white hover:to-[#F0F4FB] border border-[#E4E7EC] hover:border-[#2F65D9]/55 px-3 py-1.5 rounded-lg text-[#2F65D9] text-[12px] font-semibold transition-all duration-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_3px_0_#E3E8F1,0_8px_16px_-8px_rgba(15,23,42,0.16)] hover:-translate-y-px active:translate-y-px active:shadow-[inset_0_1px_0_#fff,0_1px_0_#E3E8F1]"
+            className="inline-flex items-center gap-1.5 bg-gradient-to-b from-white to-[#F7F9FD] dark:from-[#19191F] dark:to-[#121216] hover:from-white hover:to-[#F0F4FB] dark:hover:from-[#1D283E] dark:hover:to-[#151F31] border border-[#E4E7EC] dark:border-[#282830] hover:border-[#2F65D9]/55 dark:hover:border-[#5B8DF9]/60 px-3 py-1.5 rounded-lg text-[#2F65D9] dark:text-[#7AA4FF] text-[12px] font-semibold transition-all duration-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_3px_0_#E3E8F1,0_8px_16px_-8px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_0_#050507,0_8px_16px_-8px_rgba(0,0,0,0.5)] hover:-translate-y-px active:translate-y-px active:shadow-[inset_0_1px_0_#fff,0_1px_0_#E3E8F1] dark:active:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_1px_0_#050507]"
           >
             <span>Explore Reports</span>
             <span aria-hidden="true">→</span>
@@ -435,7 +440,7 @@ export function DeskWorkspace({
           className="pointer-events-none select-none absolute inset-x-0 top-0 h-[420px] z-0 opacity-75"
           style={{
             background:
-              "radial-gradient(68% 58% at 22% 10%, rgba(47,101,217,0.065), transparent 70%), radial-gradient(52% 48% at 84% 6%, rgba(99,145,244,0.075), transparent 72%)",
+              "radial-gradient(68% 58% at 22% 10%, rgba(47,101,217,0.08), transparent 70%), radial-gradient(52% 48% at 84% 6%, rgba(99,145,244,0.09), transparent 72%)",
           }}
         />
         {/* Seamless Animated Signal Wave in Background */}
@@ -451,17 +456,17 @@ export function DeskWorkspace({
             >
               <defs>
                 <linearGradient id="deskWaveHarmonicFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#2F65D9" stopOpacity="0.035" />
-                  <stop offset="100%" stopColor="#2F65D9" stopOpacity="0" />
+                  <stop offset="0%" stopColor="var(--ap-brand)" stopOpacity="0.05" />
+                  <stop offset="100%" stopColor="var(--ap-brand)" stopOpacity="0" />
                 </linearGradient>
               </defs>
               <path d={`${dWaveHarmonicPath} L2000,400 L0,400 Z`} fill="url(#deskWaveHarmonicFill)" />
               <path
                 d={dWaveHarmonicPath}
                 fill="none"
-                stroke="#2F65D9"
+                stroke="var(--ap-brand)"
                 strokeWidth="1.25"
-                strokeOpacity="0.16"
+                strokeOpacity="0.2"
                 strokeDasharray="6 6"
               />
             </svg>
@@ -476,19 +481,19 @@ export function DeskWorkspace({
             >
               <defs>
                 <linearGradient id="deskWaveFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#2F65D9" stopOpacity="0.075" />
-                  <stop offset="68%" stopColor="#2F65D9" stopOpacity="0.025" />
-                  <stop offset="100%" stopColor="#2F65D9" stopOpacity="0" />
+                  <stop offset="0%" stopColor="var(--ap-brand)" stopOpacity="0.09" />
+                  <stop offset="68%" stopColor="var(--ap-brand)" stopOpacity="0.03" />
+                  <stop offset="100%" stopColor="var(--ap-brand)" stopOpacity="0" />
                 </linearGradient>
               </defs>
               <path d={`${dWavePath} L2000,400 L0,400 Z`} fill="url(#deskWaveFill)" />
-              <path d={dWavePath} fill="none" stroke="#2F65D9" strokeWidth="1.75" strokeOpacity="0.22" />
+              <path d={dWavePath} fill="none" stroke="var(--ap-brand)" strokeWidth="1.75" strokeOpacity="0.24" />
               <path
                 d={dWavePath}
                 fill="none"
-                stroke="#2F65D9"
+                stroke="var(--ap-brand)"
                 strokeWidth="2.2"
-                strokeOpacity="0.45"
+                strokeOpacity="0.48"
                 strokeLinecap="round"
                 className="wave-tracer"
               />
@@ -496,24 +501,24 @@ export function DeskWorkspace({
           </div>
         </div>
 
-        <div className="relative z-10 mx-auto w-full max-w-[1300px] px-5 sm:px-8 pt-8 pb-12">
+        <div className="relative z-10 mx-auto w-full max-w-[1300px] px-5 sm:px-8 pt-5 sm:pt-6 pb-10">
           {/* ── Compact Research Desk Header + Search ────────────── */}
-          <section className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6 pb-3">
+          <section className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5 pb-1">
           <div className="max-w-[680px]">
-            <h1 className="font-bold text-[32px] text-[#111827] leading-[1.22] tracking-[-0.025em]">
+            <h1 className="font-bold text-[30px] sm:text-[32px] text-[#111827] dark:text-zinc-50 leading-[1.2] tracking-[-0.025em]">
               Listen to what{" "}
               <button
                 type="button"
                 id="heroCountry"
                 onClick={cycleToNextTrend}
                 title="Cycle featured topic"
-                className="inline-block bg-gradient-to-b from-white to-[#F4F8FF] border border-[#2F65D9]/35 hover:border-[#2F65D9] text-[#2F65D9] px-2.5 py-0.5 rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_3px_0_#D1DFFA,0_10px_20px_-8px_rgba(47,101,217,0.32)] transition-all duration-150 hover:-translate-y-0.5 active:translate-y-px active:shadow-[0_1px_0_#D1DFFA] cursor-pointer"
+                className="inline-block bg-gradient-to-b from-white to-[#F4F8FF] dark:from-[#1A2133] dark:to-[#141418] border border-[#2F65D9]/35 dark:border-[#5B8DF9]/45 hover:border-[#2F65D9] dark:hover:border-[#5B8DF9] text-[#2F65D9] dark:text-[#7AA4FF] px-2.5 py-0.5 rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_3px_0_#D1DFFA,0_10px_20px_-8px_rgba(47,101,217,0.32)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_0_#0A152C,0_10px_22px_-8px_rgba(59,130,246,0.36)] transition-all duration-150 hover:-translate-y-0.5 active:translate-y-px active:shadow-[0_1px_0_#D1DFFA] cursor-pointer"
               >
                 India
               </button>{" "}
               is posting right now
             </h1>
-            <p className="mt-2.5 text-[14px] text-[#5B6472] leading-relaxed">
+            <p className="mt-1.5 text-[14px] text-[#5B6472] dark:text-zinc-400 leading-relaxed">
               Cross-platform monitoring across X, Reddit, Telegram, and YouTube with cited source posts and sample metadata.
             </p>
           </div>
@@ -521,13 +526,13 @@ export function DeskWorkspace({
           <div ref={searchContainerRef} className="relative w-full lg:w-[440px] shrink-0">
             <form
               onSubmit={handleFormSubmit}
-              className="flex items-center bg-gradient-to-b from-white to-[#FAFBFD] border border-[#DCE2EC] focus-within:border-[#2F65D9] rounded-xl px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_3px_0_#E3E8F1,0_14px_28px_-14px_rgba(15,23,42,0.16)] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_4px_0_rgba(47,101,217,0.12),0_18px_34px_-14px_rgba(47,101,217,0.2)] transition-all duration-200"
+              className="flex items-center bg-gradient-to-b from-white to-[#FAFBFD] dark:from-[#15151A] dark:to-[#111115] border border-[#DCE2EC] dark:border-[#26262D] focus-within:border-[#2F65D9] dark:focus-within:border-[#5B8DF9] rounded-xl px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_3px_0_#E3E8F1,0_14px_28px_-14px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_0_#050507,0_14px_28px_-14px_rgba(0,0,0,0.58)] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_4px_0_rgba(47,101,217,0.12),0_18px_34px_-14px_rgba(47,101,217,0.2)] transition-all duration-200"
             >
               <label htmlFor="q" className="sr-only">
                 Search live trend or keyword
               </label>
               <svg
-                className="w-4 h-4 text-[#5B6472] mr-2.5 shrink-0"
+                className="w-4 h-4 text-[#5B6472] dark:text-zinc-400 mr-2.5 shrink-0"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -550,7 +555,7 @@ export function DeskWorkspace({
                 aria-autocomplete="list"
                 autoComplete="off"
                 placeholder={topic ? `Search topics` : "Search topics, hashtags, or posts..."}
-                className="flex-grow bg-transparent outline-none! min-w-0 text-[14px] text-[#111827] placeholder:text-[#5B6472]/70"
+                className="flex-grow bg-transparent outline-none! min-w-0 text-[14px] text-[#111827] dark:text-zinc-100 placeholder:text-[#5B6472]/70 dark:placeholder:text-zinc-400/70"
                 value={searchTerm}
                 onFocus={() => setIsSearchFocused(true)}
                 onChange={(e) => {
@@ -567,7 +572,7 @@ export function DeskWorkspace({
                     setSearchTerm("");
                     searchInputRef.current?.focus();
                   }}
-                  className="text-[#5B6472] hover:text-[#111827] px-2 text-[14px] cursor-pointer"
+                  className="text-[#5B6472] dark:text-zinc-400 hover:text-[#111827] dark:hover:text-white px-2 text-[14px] cursor-pointer"
                 >
                   ×
                 </button>
@@ -575,7 +580,7 @@ export function DeskWorkspace({
                 !isSearchFocused && (
                   <kbd
                     aria-hidden="true"
-                    className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 mr-2 text-[12px] font-mono text-[#5B6472] bg-[#F4F5F7] border border-[#E4E7EC] rounded"
+                    className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 mr-2 text-[12px] font-mono text-[#5B6472] dark:text-zinc-400 bg-[#F4F5F7] dark:bg-[#1C1C23] border border-[#E4E7EC] dark:border-[#2A2A32] rounded"
                   >
                     /
                   </kbd>
@@ -604,12 +609,12 @@ export function DeskWorkspace({
               <div
                 id="home-search-listbox"
                 role="listbox"
-                className="top-full right-0 left-0 z-50 absolute bg-white shadow-lg mt-1.5 border border-[#E4E7EC] rounded-lg w-full overflow-hidden"
+                className="top-full right-0 left-0 z-50 absolute bg-white dark:bg-[#131317] shadow-lg dark:shadow-2xl mt-1.5 border border-[#E4E7EC] dark:border-[#26262D] rounded-lg w-full overflow-hidden"
               >
-                <div className="flex justify-between items-center bg-[#F4F5F7] px-3.5 py-2 border-[#E4E7EC] border-b font-semibold text-[12px] text-[#5B6472] uppercase tracking-[0.05em]">
+                <div className="flex justify-between items-center bg-[#F4F5F7] dark:bg-[#0D0D10] px-3.5 py-2 border-[#E4E7EC] dark:border-[#212127] border-b font-semibold text-[12px] text-[#5B6472] dark:text-zinc-400 uppercase tracking-[0.05em]">
                   <span className="inline-flex items-center gap-1.5">
                     {searchingRemote && (
-                      <svg className="w-3 h-3 text-[#2F65D9] animate-spin" viewBox="0 0 24 24" fill="none">
+                      <svg className="w-3 h-3 text-[#2F65D9] dark:text-[#5B8DF9] animate-spin" viewBox="0 0 24 24" fill="none">
                         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
                         <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
                       </svg>
@@ -618,7 +623,7 @@ export function DeskWorkspace({
                   </span>
                   <span className="tnum">{searchingRemote ? "..." : `${filteredDropdownTopics.length} results`}</span>
                 </div>
-                <div className="max-h-72 overflow-y-auto overscroll-contain divide-y divide-[#E4E7EC]">
+                <div className="max-h-72 overflow-y-auto overscroll-contain divide-y divide-[#E4E7EC] dark:divide-[#1F2A3E]">
                   {searchingRemote && filteredDropdownTopics.length === 0 ? (
                     <div className="p-3.5 space-y-2.5">
                       {[0, 1, 2].map((i) => (
@@ -642,14 +647,14 @@ export function DeskWorkspace({
                             router.push(`/trends?topic=${encodeURIComponent(item.id)}`);
                           }}
                           className={`flex justify-between items-center px-3.5 py-2.5 w-full text-left transition-colors cursor-pointer ${
-                            highlighted ? "bg-[#F4F5F7]" : "hover:bg-[#F9FAFB]"
+                            highlighted ? "bg-[#F4F5F7] dark:bg-[#1C1C24]" : "hover:bg-[#F9FAFB] dark:hover:bg-[#18181D]"
                           }`}
                         >
                           <div className="min-w-0 pr-3">
-                            <p className={`font-semibold text-[14px] truncate ${highlighted ? "text-[#2F65D9]" : "text-[#111827]"}`}>
+                            <p className={`font-semibold text-[14px] truncate ${highlighted ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-[#111827] dark:text-zinc-100"}`}>
                               {item.name}
                             </p>
-                            <p className="text-[12px] text-[#5B6472] truncate">
+                            <p className="text-[12px] text-[#5B6472] dark:text-zinc-400 truncate">
                               {item.cat} · {fmt(item.sampleSize ?? item.vol)} posts
                             </p>
                           </div>
@@ -657,10 +662,10 @@ export function DeskWorkspace({
                             <span
                               className={`font-semibold ${
                                 item.growthAvailable === false
-                                  ? "text-[#5B6472]"
+                                  ? "text-[#5B6472] dark:text-zinc-400"
                                   : item.growth >= 0
-                                    ? "text-[#18794E]"
-                                    : "text-[#C0362C]"
+                                    ? "text-[#18794E] dark:text-emerald-400"
+                                    : "text-[#C0362C] dark:text-rose-400"
                               }`}
                             >
                               {item.growthAvailable === false
@@ -675,13 +680,13 @@ export function DeskWorkspace({
                     <button
                       type="button"
                       onClick={() => navigateToSearch(searchTerm)}
-                      className="flex justify-between items-center hover:bg-[#F4F5F7] px-3.5 py-3 w-full text-left transition-colors cursor-pointer"
+                      className="flex justify-between items-center hover:bg-[#F4F5F7] dark:hover:bg-[#18181D] px-3.5 py-3 w-full text-left transition-colors cursor-pointer"
                     >
                       <div>
-                        <p className="font-semibold text-[#111827] text-[14px]">Search posts for &ldquo;{searchTerm}&rdquo;</p>
-                        <p className="text-[12px] text-[#5B6472]">Query collected X, Reddit, Telegram &amp; YouTube posts</p>
+                        <p className="font-semibold text-[#111827] dark:text-zinc-100 text-[14px]">Search posts for &ldquo;{searchTerm}&rdquo;</p>
+                        <p className="text-[12px] text-[#5B6472] dark:text-zinc-400">Query collected X, Reddit, Telegram &amp; YouTube posts</p>
                       </div>
-                      <span className="font-semibold text-[#2F65D9] text-[12px]">Search →</span>
+                      <span className="font-semibold text-[#2F65D9] dark:text-[#7AA4FF] text-[12px]">Search →</span>
                     </button>
                   )}
                 </div>
@@ -690,7 +695,7 @@ export function DeskWorkspace({
 
             {/* Floating 3D trend tabs */}
             {quickTopicShortcuts.length > 0 && (
-              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 {quickTopicShortcuts.map((item, idx) => {
                   const active = topic?.id === item.id;
                   const driftClass =
@@ -706,7 +711,7 @@ export function DeskWorkspace({
                       className={`${driftClass} px-3 py-1.5 rounded-xl border text-[12px] font-semibold cursor-pointer ${
                         active
                           ? "bg-gradient-to-b from-[#3B73EC] to-[#2756C5] border-[#2654C2] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_3px_0_#1A409A,0_14px_24px_-8px_rgba(47,101,217,0.48)]"
-                          : "bg-gradient-to-b from-white to-[#F6F8FC] border-[#DDE3EE] hover:border-[#2F65D9]/65 text-[#111827] hover:text-[#2F65D9] shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_3px_0_#DCE2EC,0_12px_20px_-10px_rgba(15,23,42,0.2)]"
+                          : "bg-gradient-to-b from-white to-[#F6F8FC] dark:from-[#16161B] dark:to-[#111115] border-[#DDE3EE] dark:border-[#26262D] hover:border-[#2F65D9]/65 dark:hover:border-[#5B8DF9]/65 text-[#111827] dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_3px_0_#DCE2EC,0_12px_20px_-10px_rgba(15,23,42,0.2)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_0_#050507,0_12px_20px_-10px_rgba(0,0,0,0.55)]"
                       }`}
                     >
                       {item.label}
@@ -722,15 +727,15 @@ export function DeskWorkspace({
         {loadError && (
           <div
             role="status"
-            className="mt-4 bg-white border border-[#E4E7EC] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[14px]"
+            className="mt-4 bg-white dark:bg-[#131317] border border-[#E4E7EC] dark:border-[#26262D] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[14px]"
           >
-            <p className="text-[#5B6472]">
+            <p className="text-[#5B6472] dark:text-zinc-300">
               Live database snapshot could not be reached. Displaying fallback sample topics.
             </p>
             <button
               type="button"
               onClick={loadTrends}
-              className="px-3 py-1 rounded-lg border border-[#E4E7EC] hover:border-[#2F65D9] text-[#2F65D9] text-[12px] font-semibold cursor-pointer transition-colors"
+              className="px-3 py-1 rounded-lg border border-[#E4E7EC] dark:border-[#2B2B33] hover:border-[#2F65D9] dark:hover:border-[#5B8DF9] text-[#2F65D9] dark:text-[#7AA4FF] text-[12px] font-semibold cursor-pointer transition-colors"
             >
               Retry
             </button>
@@ -741,7 +746,7 @@ export function DeskWorkspace({
         <div
           onMouseEnter={() => setDeskHovered(true)}
           onMouseLeave={() => setDeskHovered(false)}
-          className="mt-9 grid grid-cols-1 lg:grid-cols-[1.72fr_1fr] gap-8 items-stretch"
+          className="mt-5 grid grid-cols-1 lg:grid-cols-[1.72fr_1fr] gap-7 items-stretch"
           style={{ perspective: "1500px" }}
         >
           {/* LEFT COLUMN: FEATURED BRIEF */}
@@ -750,7 +755,7 @@ export function DeskWorkspace({
             onPointerMove={(e) => updateTilt(briefRef.current, e, setBriefTilt)}
             onPointerLeave={() => setBriefTilt({ rx: 0, ry: 0 })}
             aria-label="Featured brief"
-            className="desk-slab-3d bg-white rounded-2xl border border-[#DFE4EE] overflow-hidden transition-transform duration-300 ease-out will-change-transform flex flex-col lg:h-full"
+            className="desk-slab-3d bg-white dark:bg-[#121216] rounded-2xl border border-[#DFE4EE] dark:border-[#24242B] overflow-hidden transition-transform duration-300 ease-out will-change-transform flex flex-col lg:h-full"
             style={{
               transform: `rotateX(${briefTilt.rx}deg) rotateY(${briefTilt.ry}deg)`,
               transformStyle: "preserve-3d",
@@ -762,7 +767,7 @@ export function DeskWorkspace({
               style={{ transform: "translateZ(10px)" }}
             >
               <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280] mb-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280] dark:text-zinc-400 mb-2.5">
                   Featured Brief
                 </p>
                 {loadingInitial && !topic ? (
@@ -773,7 +778,7 @@ export function DeskWorkspace({
                   </div>
                 ) : topic ? (
                   <>
-                    <h2 className="font-bold text-[22px] sm:text-[24px] text-[#111827] leading-[1.3] tracking-[-0.02em] flex flex-wrap items-center gap-2">
+                    <h2 className="font-bold text-[22px] sm:text-[24px] text-[#111827] dark:text-zinc-100 leading-[1.3] tracking-[-0.02em] flex flex-wrap items-center gap-2">
                       <span>Why is</span>
                       <span
                         className="inline-block bg-gradient-to-b from-[#3B73EC] to-[#2655C2] text-white px-3 py-0.5 text-[21px] sm:text-[22px] font-semibold shadow-[0_6px_14px_-6px_rgba(47,101,217,0.45)]"
@@ -783,9 +788,25 @@ export function DeskWorkspace({
                       </span>
                       <span>trending?</span>
                     </h2>
-                    <p className="mt-4 text-[15px] sm:text-[15.5px] text-[#1F2937] leading-[1.68] max-w-[66ch] line-clamp-4">
-                      {topic.desc}
-                    </p>
+                    <div className="mt-4 max-w-[66ch]">
+                      <p
+                        className={`text-[15px] sm:text-[15.5px] text-[#1F2937] dark:text-zinc-300 leading-[1.68] ${
+                          descExpanded ? "" : "line-clamp-3"
+                        }`}
+                      >
+                        {topic.desc}
+                      </p>
+                      {(topic.desc || "").trim().length > 180 && (
+                        <button
+                          type="button"
+                          onClick={() => setDescExpanded((prev) => !prev)}
+                          aria-expanded={descExpanded}
+                          className="mt-1.5 inline-flex items-center gap-1 text-[12px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF] hover:text-[#1E4BB8] dark:hover:text-blue-300 transition-colors cursor-pointer"
+                        >
+                          {descExpanded ? "Show less" : "Show more"}
+                        </button>
+                      )}
+                    </div>
                     {topic.coordination && (
                       <div className="mt-3 flex flex-wrap items-center gap-3">
                         <CoordinationInlineBadge coordination={topic.coordination} showType />
@@ -793,14 +814,14 @@ export function DeskWorkspace({
                     )}
                   </>
                 ) : (
-                  <p className="text-[14px] text-[#6B7280]">No tracked topics available yet.</p>
+                  <p className="text-[14px] text-[#6B7280] dark:text-zinc-400">No tracked topics available yet.</p>
                 )}
               </div>
 
               {topic && (
                 <Link
                   href={`/trends?topic=${encodeURIComponent(topic.id)}&snapshot=${snapshotIsoDate}`}
-                  className="group shrink-0 inline-flex items-center gap-1.5 bg-gradient-to-b from-white to-[#F7F9FD] hover:from-white hover:to-[#F0F4FB] border border-[#DCE2EC] hover:border-[#2F65D9] px-3.5 py-2 rounded-lg font-semibold text-[#2F65D9] text-[13.5px] ui-chip-interactive shadow-[inset_0_1px_0_#fff,0_3px_0_#E3E8F1,0_10px_18px_-10px_rgba(15,23,42,0.16)] hover:-translate-y-px active:translate-y-px active:shadow-[0_1px_0_#E3E8F1]"
+                  className="group shrink-0 inline-flex items-center gap-1.5 bg-gradient-to-b from-white to-[#F7F9FD] dark:from-[#1B1B22] dark:to-[#131317] hover:from-white hover:to-[#F0F4FB] dark:hover:from-[#202D45] dark:hover:to-[#18181D] border border-[#DCE2EC] dark:border-[#2A2A32] hover:border-[#2F65D9] dark:hover:border-[#5B8DF9] px-3.5 py-2 rounded-lg font-semibold text-[#2F65D9] dark:text-[#7AA4FF] text-[13.5px] ui-chip-interactive shadow-[inset_0_1px_0_#fff,0_3px_0_#E3E8F1,0_10px_18px_-10px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_3px_0_#050507,0_10px_18px_-10px_rgba(0,0,0,0.55)] hover:-translate-y-px active:translate-y-px active:shadow-[0_1px_0_#E3E8F1] dark:active:shadow-[0_1px_0_#050507]"
                 >
                   <span>Open Full Report</span>
                   <span aria-hidden="true" className="inline-block transition-transform duration-150 group-hover:translate-x-0.5">→</span>
@@ -809,98 +830,146 @@ export function DeskWorkspace({
             </div>
 
             {/* Quiet Source Mix & Geographic Coverage */}
-            {topic && (
-              <div className="px-7 sm:px-8 py-3.5 bg-[#FAFBFD] border-y border-[#EEF0F4] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="min-w-0 flex-1 text-[11.5px]">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="font-semibold uppercase tracking-[0.07em] text-[#6B7280] shrink-0">
-                      Source mix
-                    </span>
-                    {hasLowVolume ? (
-                      <span className="text-[#6B7280] font-medium">Low sample (n = {sampleSizeCount})</span>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#374151] tnum">
-                        {(
-                          [
-                            ["X", platformMix.X, "#111827"],
-                            ["Reddit", platformMix.Reddit, "#FF4500"],
-                            ["Telegram", platformMix.Telegram, "#0088CC"],
-                            ["YouTube", platformMix.YouTube, "#FF0000"],
-                          ] as const
-                        ).map(([plat, pct, color]) => (
-                          <span key={plat} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                            <span className="w-1.5 h-1.5 rounded-xs shrink-0" style={{ backgroundColor: color }} />
-                            <span className="text-[#6B7280]">{plat}</span>
-                            <span className="font-semibold text-[#111827]">{pct}%</span>
-                          </span>
+            {topic && (() => {
+              const sourceEntries = [
+                {
+                  id: "x",
+                  label: "X",
+                  pct: platformMix.X,
+                  barStyle: "var(--chart-x-stroke)",
+                },
+                {
+                  id: "reddit",
+                  label: "Reddit",
+                  pct: platformMix.Reddit,
+                  barStyle: "light-dark(#D97742, #E0824E)",
+                },
+                {
+                  id: "telegram",
+                  label: "Telegram",
+                  pct: platformMix.Telegram,
+                  barStyle: "var(--ap-brand)",
+                },
+                {
+                  id: "youtube",
+                  label: "YouTube",
+                  pct: platformMix.YouTube,
+                  barStyle: "light-dark(#C94A4A, #DC6868)",
+                },
+              ] as const;
+
+              const sampleContextNote = hasLowVolume
+                ? null
+                : platformMix.YouTube >= 60
+                  ? "YouTube share reflects multiple comments & captions collected per matched video."
+                  : platformMix.Reddit >= 60
+                    ? "Conversation is primarily concentrated across Reddit community threads."
+                    : platformMix.Telegram >= 60
+                      ? "Driven primarily by public Telegram channel dispatches in this window."
+                      : platformMix.X === 0
+                        ? "Reflects open Reddit, Telegram & YouTube feeds (public X lookup capped)."
+                        : null;
+
+              return (
+                <div className="px-7 sm:px-8 py-4 bg-[#FAFBFD] dark:bg-[#0D0D11] border-y border-[#EEF0F4] dark:border-[#202026]">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 mb-2.5">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280] dark:text-zinc-400">
+                        Source mix
+                      </span>
+                      <span className="text-[#CBD5E1] dark:text-zinc-700" aria-hidden="true">·</span>
+                      {hasLowVolume ? (
+                        <span className="text-[11.5px] text-[#6B7280] dark:text-zinc-400 font-medium tnum">
+                          Low sample (n = {sampleSizeCount})
+                        </span>
+                      ) : (
+                        <span className="text-[11.5px] text-[#838C9B] dark:text-zinc-400 tnum">
+                          {fmt(sampleSizeCount)} collected items
+                        </span>
+                      )}
+                    </div>
+
+                    {Array.isArray(topic.hubs) && topic.hubs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#838C9B] dark:text-zinc-500 mr-0.5">
+                          Regions
+                        </span>
+                        {topic.hubs.slice(0, 2).map((hub) => (
+                          <Link
+                            key={hub}
+                            href={`/trends?topic=${encodeURIComponent(topic.id)}&region=${encodeURIComponent(hub)}`}
+                            className="bg-white dark:bg-[#16161B] border border-[#E4E7EC] dark:border-[#282830] hover:border-[#2F65D9] dark:hover:border-[#5B8DF9] text-[#374151] dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] rounded-md px-2 py-0.5 font-medium transition-colors"
+                          >
+                            {hub}
+                          </Link>
                         ))}
                       </div>
                     )}
                   </div>
+
                   {!hasLowVolume && (
-                    <div
-                      className="mt-2 w-full max-w-[340px] h-1.5 rounded-full bg-[#E4E7EC] overflow-hidden flex"
-                      aria-hidden="true"
-                    >
-                      {platformMix.X > 0 && (
-                        <div
-                          className="h-full bg-[#111827] transition-[width] duration-300"
-                          style={{ width: `${platformMix.X}%` }}
-                          title={`X: ${platformMix.X}%`}
-                        />
+                    <>
+                      {/* Quiet Full-Width Proportion Bar */}
+                      <div
+                        className="w-full h-[5px] rounded-full bg-[#E6EAF2] dark:bg-[#191920] overflow-hidden flex gap-[2px]"
+                        aria-hidden="true"
+                      >
+                        {sourceEntries.map((src) =>
+                          src.pct > 0 ? (
+                            <div
+                              key={src.id}
+                              className="h-full first:rounded-l-full last:rounded-r-full transition-[width] duration-300"
+                              style={{ width: `${src.pct}%`, backgroundColor: src.barStyle }}
+                              title={`${src.label}: ${src.pct}%`}
+                            />
+                          ) : null
+                        )}
+                      </div>
+
+                      {/* Quiet Inline Editorial Ledger (Zero Card Clutter) */}
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-[12px] tnum">
+                        {sourceEntries.map((src) => {
+                          const active = src.pct > 0;
+                          return (
+                            <span
+                              key={src.id}
+                              className={`inline-flex items-center gap-1.5 ${
+                                active ? "text-[#374151] dark:text-zinc-300" : "text-[#9CA3AF] dark:text-zinc-500"
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${active ? "" : "opacity-30"}`}
+                                style={{ backgroundColor: src.barStyle }}
+                                aria-hidden="true"
+                              />
+                              <span className="font-medium">{src.label}</span>
+                              <span className={active ? "font-semibold text-[#111827] dark:text-zinc-100" : "font-normal"}>
+                                {src.pct}%
+                              </span>
+                            </span>
+                          );
+                        })}
+                      </div>
+
+                      {sampleContextNote && (
+                        <p className="mt-2 text-[11px] text-[#6B7280] dark:text-zinc-400 leading-snug">
+                          {sampleContextNote}
+                        </p>
                       )}
-                      {platformMix.Reddit > 0 && (
-                        <div
-                          className="h-full bg-[#FF4500] transition-[width] duration-300"
-                          style={{ width: `${platformMix.Reddit}%` }}
-                          title={`Reddit: ${platformMix.Reddit}%`}
-                        />
-                      )}
-                      {platformMix.Telegram > 0 && (
-                        <div
-                          className="h-full bg-[#0088CC] transition-[width] duration-300"
-                          style={{ width: `${platformMix.Telegram}%` }}
-                          title={`Telegram: ${platformMix.Telegram}%`}
-                        />
-                      )}
-                      {platformMix.YouTube > 0 && (
-                        <div
-                          className="h-full bg-[#FF0000] transition-[width] duration-300"
-                          style={{ width: `${platformMix.YouTube}%` }}
-                          title={`YouTube: ${platformMix.YouTube}%`}
-                        />
-                      )}
-                    </div>
+                    </>
                   )}
                 </div>
-
-                {Array.isArray(topic.hubs) && topic.hubs.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] shrink-0">
-                    <span className="font-semibold uppercase tracking-[0.07em] text-[#6B7280] mr-0.5">
-                      Regions
-                    </span>
-                    {topic.hubs.slice(0, 2).map((hub) => (
-                      <Link
-                        key={hub}
-                        href={`/trends?topic=${encodeURIComponent(topic.id)}&region=${encodeURIComponent(hub)}`}
-                        className="bg-white border border-[#E4E7EC] hover:border-[#2F65D9] text-[#374151] hover:text-[#2F65D9] rounded-md px-2 py-0.5 font-medium transition-colors"
-                      >
-                        {hub}
-                      </Link>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+              );
+            })()}
 
             {/* Quoted Evidence Posts — Lifted 3D Floating Cards */}
             <div className="p-7 sm:p-8 flex-1" style={{ transform: "translateZ(14px)" }}>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280] dark:text-zinc-400">
                   Quoted evidence posts
                 </p>
                 {topic && (
-                  <span className="text-[11.5px] text-[#838C9B] tnum">
+                  <span className="text-[11.5px] text-[#838C9B] dark:text-zinc-400 tnum">
                     {fmt(sampleSizeCount)} posts · {timeWindowText}
                   </span>
                 )}
@@ -918,27 +987,27 @@ export function DeskWorkspace({
                     <article
                       key={`${topic.id}-post-${i}`}
                       style={{ animationDelay: `${-(i * 1.7)}s` }}
-                      className="desk-float-card rounded-xl border border-[#E2E7F0] hover:border-[#2F65D9]/55 bg-gradient-to-b from-white to-[#FAFBFD] hover:to-white p-5 flex flex-col justify-between shadow-[inset_0_1px_0_#fff,0_3px_0_#E5EAF3,0_14px_26px_-14px_rgba(15,23,42,0.16)] hover:shadow-[inset_0_1px_0_#fff,0_5px_0_#DCE3EF,0_20px_34px_-14px_rgba(47,101,217,0.18)]"
+                      className="desk-float-card rounded-xl border border-[#E2E7F0] dark:border-[#26262D] hover:border-[#2F65D9]/55 dark:hover:border-[#5B8DF9]/60 bg-gradient-to-b from-white to-[#FAFBFD] dark:from-[#18181D] dark:to-[#121216] hover:to-white dark:hover:to-[#16161B] p-5 flex flex-col justify-between shadow-[inset_0_1px_0_#fff,0_3px_0_#E5EAF3,0_14px_26px_-14px_rgba(15,23,42,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_0_#050507,0_16px_28px_-14px_rgba(0,0,0,0.65)] hover:shadow-[inset_0_1px_0_#fff,0_5px_0_#DCE3EF,0_20px_34px_-14px_rgba(47,101,217,0.18)] dark:hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_5px_0_#040406,0_20px_34px_-14px_rgba(59,130,246,0.24)]"
                     >
-                      <p className="text-[14px] sm:text-[14.5px] text-[#111827] font-medium leading-[1.6] line-clamp-4">
+                      <p className="text-[14px] sm:text-[14.5px] text-[#111827] dark:text-zinc-100 font-medium leading-[1.6] line-clamp-4">
                         &ldquo;{String(p.t || "").replace(/^["“]+|["”]+$/g, "")}&rdquo;
                       </p>
 
-                      <div className="mt-4 pt-3 border-t border-[#F0F2F5] flex items-center justify-between gap-2 text-[11.5px] text-[#6B7280]">
+                      <div className="mt-4 pt-3 border-t border-[#F0F2F5] dark:border-[#212127] flex items-center justify-between gap-2 text-[11.5px] text-[#6B7280] dark:text-zinc-400">
                         <div className="inline-flex items-center gap-1.5 min-w-0">
                           <PlatformIcon platform={p.tag || p.src} size="xs" shape="rounded" customBg={p.c} />
-                          <span className="truncate font-medium text-[#4B5563]">
+                          <span className="truncate font-medium text-[#4B5563] dark:text-zinc-300">
                             {p.author || p.src}
                           </span>
-                          <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
-                          <span className="shrink-0 text-[#838C9B]">{p.ago}</span>
+                          <span aria-hidden="true" className="text-[#CBD5E1] dark:text-zinc-600">·</span>
+                          <span className="shrink-0 text-[#838C9B] dark:text-zinc-400">{p.ago}</span>
                         </div>
                         {p.url && (
                           <a
                             href={p.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="font-medium text-[#2F65D9] hover:underline shrink-0"
+                            className="font-medium text-[#2F65D9] dark:text-[#7AA4FF] hover:underline shrink-0"
                           >
                             Source ↗
                           </a>
@@ -948,35 +1017,35 @@ export function DeskWorkspace({
                   ))}
                 </div>
               ) : (
-                <div className="rounded-xl border border-[#EAECEF] bg-[#FAFBFD] p-6 text-[14px] text-[#6B7280]">
+                <div className="rounded-xl border border-[#EAECEF] dark:border-[#24242B] bg-[#FAFBFD] dark:bg-[#0E0E12] p-6 text-[14px] text-[#6B7280] dark:text-zinc-400">
                   Not enough data — no collected evidence posts yet for this topic.
                 </div>
               )}
             </div>
 
             {/* Headline Figures — Sculpted 3D Metric Tiles */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 p-5 sm:p-6 border-t border-[#EEF0F4] bg-[#F4F6FB]/85">
-              <div className="desk-tile-3d rounded-xl border border-[#E3E8F1] bg-gradient-to-b from-white to-[#FAFBFD] px-5 py-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280]">Mentions</p>
-                <p className="mt-2 text-[22px] font-bold text-[#111827] tnum tracking-tight">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 p-5 sm:p-6 border-t border-[#EEF0F4] dark:border-[#202026] bg-[#F4F6FB]/85 dark:bg-[#0B0B0E]/90">
+              <div className="desk-tile-3d rounded-xl border border-[#E3E8F1] dark:border-[#24242B] bg-gradient-to-b from-white to-[#FAFBFD] dark:from-[#16161B] dark:to-[#111115] px-5 py-4">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280] dark:text-zinc-400">Mentions</p>
+                <p className="mt-2 text-[22px] font-bold text-[#111827] dark:text-zinc-100 tnum tracking-tight">
                   {loadingInitial && !topic ? "—" : fmt(topic?.vol || 0)}
                 </p>
                 <p
                   title={topic ? `${fmt(sampleSizeCount)} posts sampled · ${timeWindowText}` : ""}
-                  className="mt-1.5 text-[11.5px] text-[#838C9B] tnum truncate"
+                  className="mt-1.5 text-[11.5px] text-[#838C9B] dark:text-zinc-400 tnum truncate"
                 >
                   {topic ? `${fmt(sampleSizeCount)} posts · ${timeWindowText}` : "—"}
                 </p>
               </div>
 
-              <div className="desk-tile-3d rounded-xl border border-[#E3E8F1] bg-gradient-to-b from-white to-[#FAFBFD] px-5 py-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280]">Reach</p>
-                <p className="mt-2 text-[22px] font-bold text-[#111827] tnum tracking-tight">
+              <div className="desk-tile-3d rounded-xl border border-[#E3E8F1] dark:border-[#24242B] bg-gradient-to-b from-white to-[#FAFBFD] dark:from-[#16161B] dark:to-[#111115] px-5 py-4">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280] dark:text-zinc-400">Reach</p>
+                <p className="mt-2 text-[22px] font-bold text-[#111827] dark:text-zinc-100 tnum tracking-tight">
                   {loadingInitial && !topic ? "—" : hasLowVolume ? "—" : fmt(topic?.reach || 0)}
                 </p>
                 <p
                   title={topic ? (topic.uniqueAuthors ? `${fmt(topic.uniqueAuthors)} authors · ${timeWindowText}` : `Estimated · ${timeWindowText}`) : ""}
-                  className="mt-1.5 text-[11.5px] text-[#838C9B] tnum truncate"
+                  className="mt-1.5 text-[11.5px] text-[#838C9B] dark:text-zinc-400 tnum truncate"
                 >
                   {topic
                     ? topic.uniqueAuthors
@@ -986,17 +1055,17 @@ export function DeskWorkspace({
                 </p>
               </div>
 
-              <div className="desk-tile-3d rounded-xl border border-[#E3E8F1] bg-gradient-to-b from-white to-[#FAFBFD] px-5 py-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280]">Growth</p>
+              <div className="desk-tile-3d rounded-xl border border-[#E3E8F1] dark:border-[#24242B] bg-gradient-to-b from-white to-[#FAFBFD] dark:from-[#16161B] dark:to-[#111115] px-5 py-4">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280] dark:text-zinc-400">Growth</p>
                 <p
                   className={`mt-2 text-[22px] font-bold tnum tracking-tight ${
                     loadingInitial && !topic
-                      ? "text-[#111827]"
+                      ? "text-[#111827] dark:text-zinc-100"
                       : !showGrowthMetric
-                        ? "text-[14px] font-medium text-[#6B7280] py-1.5"
+                        ? "text-[14px] font-medium text-[#6B7280] dark:text-zinc-400 py-1.5"
                         : topic!.growth >= 0
-                          ? "text-[#18794E]"
-                          : "text-[#C0362C]"
+                          ? "text-[#18794E] dark:text-emerald-400"
+                          : "text-[#C0362C] dark:text-rose-400"
                   }`}
                 >
                   {loadingInitial && !topic
@@ -1007,25 +1076,25 @@ export function DeskWorkspace({
                 </p>
                 <p
                   title={topic ? `${topic.snapshotCount ?? 1} check-ins · ${timeWindowText}` : ""}
-                  className="mt-1.5 text-[11.5px] text-[#838C9B] tnum truncate"
+                  className="mt-1.5 text-[11.5px] text-[#838C9B] dark:text-zinc-400 tnum truncate"
                 >
                   {topic ? `${topic.snapshotCount ?? 1} updates · ${timeWindowText}` : "—"}
                 </p>
               </div>
 
-              <div className="desk-tile-3d rounded-xl border border-[#E3E8F1] bg-gradient-to-b from-white to-[#FAFBFD] px-5 py-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280]">Main Mood</p>
+              <div className="desk-tile-3d rounded-xl border border-[#E3E8F1] dark:border-[#24242B] bg-gradient-to-b from-white to-[#FAFBFD] dark:from-[#16161B] dark:to-[#111115] px-5 py-4">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#6B7280] dark:text-zinc-400">Main Mood</p>
                 <p
                   className={`mt-2 tnum tracking-tight ${
                     leadingEmotion === "Not enough data"
-                      ? "text-[14px] font-medium text-[#6B7280] py-1.5"
-                      : "text-[22px] font-bold text-[#111827]"
+                      ? "text-[14px] font-medium text-[#6B7280] dark:text-zinc-400 py-1.5"
+                      : "text-[22px] font-bold text-[#111827] dark:text-zinc-100"
                   }`}
                 >
                   {loadingInitial && !topic ? "—" : leadingEmotion}
                 </p>
                 {emotionBreakdown.length > 0 && leadingEmotion !== "Not enough data" ? (
-                  <div className="mt-2.5 flex h-1.5 w-full rounded bg-[#E4E7EC] overflow-hidden" aria-label="Inferred emotion distribution">
+                  <div className="mt-2.5 flex h-1.5 w-full rounded bg-[#E4E7EC] dark:bg-[#202027] overflow-hidden" aria-label="Inferred emotion distribution">
                     {emotionBreakdown.map((seg) => (
                       <span
                         key={seg.key}
@@ -1036,14 +1105,14 @@ export function DeskWorkspace({
                     ))}
                   </div>
                 ) : (
-                  <p className="mt-1.5 text-[11.5px] text-[#838C9B]">{sampleSizeCount} posts sampled</p>
+                  <p className="mt-1.5 text-[11.5px] text-[#838C9B] dark:text-zinc-400">{sampleSizeCount} posts sampled</p>
                 )}
               </div>
             </div>
 
             {/* Quiet Methodology Note */}
-            <div className="px-7 sm:px-8 py-3.5 border-t border-[#EEF0F4] bg-[#FAFBFD]">
-              <p className="text-[11.5px] text-[#6B7280] leading-relaxed">
+            <div className="px-7 sm:px-8 py-3.5 border-t border-[#EEF0F4] dark:border-[#202026] bg-[#FAFBFD] dark:bg-[#0E0E12]">
+              <p className="text-[11.5px] text-[#6B7280] dark:text-zinc-400 leading-relaxed">
                 Based on public X, Reddit, Telegram, and YouTube posts matching each topic. Mood and audience insights are estimated from post context.
               </p>
             </div>
@@ -1055,23 +1124,23 @@ export function DeskWorkspace({
             onPointerMove={(e) => updateTilt(spotlightRef.current, e, setSpotlightTilt)}
             onPointerLeave={() => setSpotlightTilt({ rx: 0, ry: 0 })}
             aria-label="Today's spotlight breaking topics"
-            className="desk-slab-3d bg-white rounded-2xl border border-[#DFE4EE] overflow-hidden transition-transform duration-300 ease-out will-change-transform flex flex-col lg:h-full"
+            className="desk-slab-3d bg-white dark:bg-[#121216] rounded-2xl border border-[#DFE4EE] dark:border-[#24242B] overflow-hidden transition-transform duration-300 ease-out will-change-transform flex flex-col lg:h-full"
             style={{
               transform: `rotateX(${spotlightTilt.rx}deg) rotateY(${spotlightTilt.ry}deg)`,
               transformStyle: "preserve-3d",
             }}
           >
-            <div className="px-6 py-5 border-b border-[#EEF0F4] flex items-center justify-between gap-3">
+            <div className="px-6 py-5 border-b border-[#EEF0F4] dark:border-[#202026] flex items-center justify-between gap-3">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280] dark:text-zinc-400">
                   Today&apos;s Spotlight
                 </p>
-                <h2 className="text-[15.5px] font-bold text-[#111827] mt-1">
+                <h2 className="text-[15.5px] font-bold text-[#111827] dark:text-zinc-100 mt-1">
                   Tracked topics ({visibleSpotlightTopics.length})
                 </h2>
               </div>
 
-              <div className="inline-flex bg-[#EEF1F6] border border-[#DCE2EC] rounded-lg p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
+              <div className="inline-flex bg-[#EEF1F6] dark:bg-[#0B0B0E] border border-[#DCE2EC] dark:border-[#232329] rounded-lg p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]">
                 {(
                   [
                     { key: "today", label: "Today" },
@@ -1086,8 +1155,8 @@ export function DeskWorkspace({
                     onClick={() => setSpotlightFilter(opt.key)}
                     className={`px-2 py-1 rounded-md font-medium cursor-pointer transition-all ${
                       spotlightFilter === opt.key
-                        ? "bg-white text-[#111827] shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC,0_3px_8px_-3px_rgba(15,23,42,0.12)]"
-                        : "text-[#6B7280] hover:text-[#111827]"
+                        ? "bg-white dark:bg-[#1B1B22] text-[#111827] dark:text-zinc-100 shadow-[inset_0_1px_0_#fff,0_1.5px_0_#DCE2EC,0_3px_8px_-3px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1.5px_0_#050507]"
+                        : "text-[#6B7280] dark:text-zinc-400 hover:text-[#111827] dark:hover:text-zinc-200"
                     }`}
                   >
                     {opt.label}
@@ -1103,12 +1172,17 @@ export function DeskWorkspace({
                 ))}
               </div>
             ) : visibleSpotlightTopics.length === 0 ? (
-              <div className="p-7 text-[14px] text-[#6B7280] flex-1">
+              <div className="p-7 text-[14px] text-[#6B7280] dark:text-zinc-400 flex-1">
                 No breaking topics recorded for today yet. Switch to &ldquo;All&rdquo; to inspect recent archived briefings.
               </div>
             ) : (
-              <div className="relative flex-1 min-h-[360px]">
-                <div className="max-h-[560px] lg:max-h-none lg:absolute lg:inset-0 overflow-y-auto overscroll-contain divide-y divide-[#F0F2F5]">
+              <>
+                <div className="px-6 py-1.5 bg-[#FAFBFD] dark:bg-[#0E0E12] border-b border-[#EEF0F4] dark:border-[#202026] flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.07em] text-[#8E96A4] dark:text-zinc-500">
+                  <span>Topic</span>
+                  <span>Post growth</span>
+                </div>
+                <div className="relative flex-1 min-h-[360px]">
+                  <div className="max-h-[560px] lg:max-h-none lg:absolute lg:inset-0 overflow-y-auto overscroll-contain divide-y divide-[#F0F2F5] dark:divide-[#1D273B]">
                 {visibleSpotlightTopics.map((item, idx) => {
                   const isSelected = topic?.id === item.id;
                   const leadPost = item.posts?.[0];
@@ -1128,24 +1202,24 @@ export function DeskWorkspace({
                           selectTopicManually(item.id);
                         }
                       }}
-                      className={`group relative px-6 py-4 transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2F65D9]/45 ${
+                      className={`group relative px-6 py-[18px] transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2F65D9]/45 ${
                         isSelected
-                          ? "bg-[#F5F8FF]/75"
-                          : "hover:bg-[#FAFBFD]"
+                          ? "bg-[#F5F8FF]/75 dark:bg-[#191F2E]"
+                          : "hover:bg-[#FAFBFD] dark:hover:bg-[#16161B]"
                       }`}
                     >
                       {isSelected && (
-                        <span aria-hidden="true" className="absolute inset-y-3 left-0 w-[3px] rounded-r bg-[#2F65D9]" />
+                        <span aria-hidden="true" className="absolute inset-y-3.5 left-0 w-[3px] rounded-r bg-[#2F65D9] dark:bg-[#5B8DF9]" />
                       )}
 
                       <div className="flex items-baseline justify-between gap-3">
                         <div className="flex items-baseline gap-2.5 min-w-0">
-                          <span className="text-[11.5px] font-medium text-[#838C9B] tnum w-5 shrink-0">
+                          <span className="text-[11px] font-medium text-[#9CA3AF] dark:text-zinc-500 tnum w-4 shrink-0">
                             {idx + 1}
                           </span>
                           <span
                             className={`font-semibold text-[14.5px] truncate transition-colors ${
-                              isSelected ? "text-[#2F65D9]" : "text-[#111827] group-hover:text-[#2F65D9]"
+                              isSelected ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-[#111827] dark:text-zinc-100 group-hover:text-[#2F65D9] dark:group-hover:text-[#7AA4FF]"
                             }`}
                           >
                             {item.label}
@@ -1155,36 +1229,30 @@ export function DeskWorkspace({
                         <span
                           title={
                             hasItemGrowth
-                              ? `Post activity change vs earlier: ${formatGrowthLabel(item.growth)}`
-                              : "Too early to calculate pace"
+                              ? `Post volume growth vs earlier window: ${formatGrowthLabel(item.growth)}`
+                              : "Too early to calculate growth"
                           }
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold tnum shrink-0 ${
+                          className={`inline-flex items-center text-[11.5px] font-semibold tnum shrink-0 ${
                             !hasItemGrowth
-                              ? "text-[#9CA3AF] font-normal"
+                              ? "text-[#9CA3AF] dark:text-zinc-500 font-normal"
                               : item.growth >= 0
-                                ? "bg-[#ECFDF5] text-[#15803D]"
-                                : "bg-[#FEF2F2] text-[#B91C1C]"
+                                ? "text-[#15803D] dark:text-emerald-400/90"
+                                : "text-[#B91C1C]/85 dark:text-rose-400/85"
                           }`}
                         >
-                          {!hasItemGrowth
-                            ? "—"
-                            : item.growth >= 100
-                              ? `↑ ${formatGrowthLabel(item.growth)} surge`
-                              : item.growth >= 0
-                                ? `↑ ${formatGrowthLabel(item.growth)} pace`
-                                : `↓ ${formatGrowthLabel(item.growth)} slower`}
+                          {!hasItemGrowth ? "—" : formatGrowthLabel(item.growth)}
                         </span>
                       </div>
 
-                      {leadPost && (
-                        <p className="mt-1.5 pl-7 text-[13px] text-[#5B6472] leading-snug line-clamp-1">
-                          {leadPost.t}
+                      {(item.desc || leadPost?.t) && (
+                        <p className="mt-1 pl-[26px] text-[12.5px] text-[#6B7280] dark:text-zinc-400 leading-snug line-clamp-1">
+                          {item.desc || leadPost?.t}
                         </p>
                       )}
 
-                      <div className="mt-2 pl-7 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#838C9B] tnum">
-                        <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <span>
+                      <div className="mt-2 pl-[26px] flex items-center justify-between gap-2 text-[11px] text-[#8E96A4] dark:text-zinc-500 tnum">
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                          <span className="whitespace-nowrap">
                             {fmt(itemSample)} posts · {item.timeWindowLabel || "Active"}
                           </span>
                           {item.coordination && item.coordination.label !== "Organic" && (
@@ -1194,10 +1262,10 @@ export function DeskWorkspace({
                         <Link
                           href={`/trends?topic=${encodeURIComponent(item.id)}&snapshot=${formatSnapshotIsoDate(item.lastSeenAt)}`}
                           onClick={(e) => e.stopPropagation()}
-                          className={`font-medium transition-opacity duration-150 ${
+                          className={`shrink-0 font-medium transition-opacity duration-150 ${
                             isSelected
-                              ? "text-[#2F65D9] opacity-100"
-                              : "text-[#4B5563] hover:text-[#2F65D9] opacity-0 group-hover:opacity-100 focus:opacity-100"
+                              ? "text-[#2F65D9] dark:text-[#7AA4FF] opacity-100"
+                              : "text-[#4B5563] dark:text-zinc-400 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] opacity-0 group-hover:opacity-100 focus:opacity-100"
                           }`}
                         >
                           Report →
@@ -1207,13 +1275,14 @@ export function DeskWorkspace({
                   );
                 })}
                 </div>
-              </div>
+                </div>
+              </>
             )}
           </aside>
         </div>
 
         <footer className="flex justify-center mt-8">
-          <div className="bg-white border border-[#E4E7EC] rounded-lg px-4 py-1.5 font-medium text-[#475569] text-[12px] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_0_rgba(203,213,225,0.55),0_8px_18px_-8px_rgba(15,23,42,0.12)]">
+          <div className="bg-white dark:bg-[#131317] border border-[#E4E7EC] dark:border-[#25252C] rounded-lg px-4 py-1.5 font-medium text-[#475569] dark:text-zinc-400 text-[12px] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_2px_0_rgba(203,213,225,0.55),0_8px_18px_-8px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_2px_0_#050507,0_8px_18px_-8px_rgba(0,0,0,0.55)]">
             Aperture · India Social Telemetry
           </div>
         </footer>

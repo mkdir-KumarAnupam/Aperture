@@ -44,7 +44,7 @@ export function NarrativeSkeleton({
                 {[68, 42, 30, 52].map((h, i) => (
                   <div key={i} className="flex flex-col items-center gap-2 h-full justify-end">
                     <div className="h-3 w-7 rounded skeleton-shimmer" />
-                    <div className="w-full h-[96px] rounded-xl bg-[#EEF2F8]/95 border border-[#DCE3EF] p-1 flex items-end">
+                    <div className="w-full h-[96px] rounded-xl bg-[#EEF2F8]/95 dark:bg-[#0D0D11] border border-[#DCE3EF] dark:border-[#232329] p-1 flex items-end">
                       <div className="w-full rounded-lg skeleton-shimmer" style={{ height: `${h}%` }} />
                     </div>
                   </div>
@@ -54,11 +54,11 @@ export function NarrativeSkeleton({
 
             {/* Top Stories Sidebar (interactive if list already arrived, shimmer otherwise) */}
             <div className="trends-paper-card-3d rounded-2xl p-5 w-full">
-              <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#E6EAF2]">
-                <span className="text-[11px] font-bold text-[#5B6472] uppercase tracking-[0.12em]">
+              <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#E6EAF2] dark:border-[#212127]">
+                <span className="text-[11px] font-bold text-[#5B6472] dark:text-zinc-400 uppercase tracking-[0.12em]">
                   Top Stories
                 </span>
-                <span className="text-[10px] font-medium text-gray-500">
+                <span className="text-[10px] font-medium text-gray-500 dark:text-zinc-400">
                   {hasRealSidebar ? `${Math.min(8, clusters.length)} shown` : "Loading"}
                 </span>
               </div>
@@ -69,17 +69,17 @@ export function NarrativeSkeleton({
                       key={c.id}
                       type="button"
                       onClick={() => onSelectCluster?.(c.id)}
-                      className="w-full flex items-center justify-between py-2 px-2.5 rounded-lg hover:bg-[#F4F6FA] text-left transition-colors cursor-pointer"
+                      className="w-full flex items-center justify-between py-2 px-2.5 rounded-lg hover:bg-[#F4F6FA] dark:hover:bg-[#18181D] text-left transition-colors cursor-pointer"
                     >
-                      <span className="text-[12px] font-semibold text-gray-700 truncate pr-2">{c.label}</span>
-                      <span className="text-[10px] font-bold text-gray-400 tnum shrink-0">{fmt(c.totalEvents)}</span>
+                      <span className="text-[12px] font-semibold text-gray-700 dark:text-zinc-200 truncate pr-2">{c.label}</span>
+                      <span className="text-[10px] font-bold text-gray-400 dark:text-zinc-400 tnum shrink-0">{fmt(c.totalEvents)}</span>
                     </button>
                   ))}
                   {onBrowseAll && (
                     <button
                       type="button"
                       onClick={onBrowseAll}
-                      className="w-full pt-2 text-[11px] font-semibold text-[#2F65D9] text-center cursor-pointer"
+                      className="w-full pt-2 text-[11px] font-semibold text-[#2F65D9] dark:text-[#7AA4FF] text-center cursor-pointer"
                     >
                       Browse full narrative index →
                     </button>
@@ -108,9 +108,9 @@ export function NarrativeSkeleton({
           <div aria-hidden="true" className="research-paper-underlay-1 no-print" />
           <div className="relative z-10 w-full timeline research-paper-sheet space-y-10">
             {/* Masthead Skeleton */}
-            <header className="pb-8 border-b border-[#E3E8F1]">
-              <div className="flex items-center gap-2 mb-4 text-xs font-medium text-[#5B6472]">
-                <svg className="w-3.5 h-3.5 animate-spin text-[#2F65D9]" viewBox="0 0 24 24" fill="none">
+            <header className="pb-8 border-b border-[#E3E8F1] dark:border-[#212127]">
+              <div className="flex items-center gap-2 mb-4 text-xs font-medium text-[#5B6472] dark:text-zinc-400">
+                <svg className="w-3.5 h-3.5 animate-spin text-[#2F65D9] dark:text-[#5B8DF9]" viewBox="0 0 24 24" fill="none">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
                   <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
                 </svg>
@@ -127,7 +127,7 @@ export function NarrativeSkeleton({
                 {[0, 1, 2, 3].map((i) => (
                   <div
                     key={i}
-                    className="rounded-2xl border border-[#DCE3EF] bg-gradient-to-b from-white to-[#F7F9FD] px-4 py-3.5 space-y-2"
+                    className="rounded-2xl border border-[#DCE3EF] dark:border-[#25252C] bg-gradient-to-b from-white to-[#F7F9FD] dark:from-[#16161B] dark:to-[#111115] px-4 py-3.5 space-y-2"
                   >
                     <div className="h-2.5 w-16 rounded skeleton-shimmer" />
                     <div className="h-7 w-14 rounded skeleton-shimmer" />
@@ -147,16 +147,16 @@ export function NarrativeSkeleton({
                   <div className="h-4 w-32 rounded skeleton-shimmer" />
                   <div className="h-6 w-20 rounded-lg skeleton-shimmer" />
                 </div>
-                <div className="relative h-[190px] rounded-xl bg-[#F4F6FA]/70 border border-[#DCE2EC]/80 overflow-hidden flex items-end px-4 pb-5">
+                <div className="relative h-[190px] rounded-xl bg-[#F4F6FA]/70 dark:bg-[#0E0E12] border border-[#DCE2EC]/80 dark:border-[#232329] overflow-hidden flex items-end px-4 pb-5">
                   <svg viewBox="0 0 800 180" preserveAspectRatio="none" className="w-full h-36 opacity-55">
                     <path
                       d="M0,150 C120,125 220,55 340,85 C460,115 540,35 670,60 C730,72 770,48 800,35 L800,180 L0,180 Z"
-                      fill="rgba(47,101,217,0.09)"
+                      fill="rgba(79,134,247,0.12)"
                     />
                     <path
                       d="M0,150 C120,125 220,55 340,85 C460,115 540,35 670,60 C730,72 770,48 800,35"
                       fill="none"
-                      stroke="#A5BFF2"
+                      stroke="var(--ap-brand)"
                       strokeWidth="3"
                       strokeDasharray="6 6"
                     />
@@ -166,14 +166,14 @@ export function NarrativeSkeleton({
             </section>
 
             {/* §2 Waffle Matrix Skeleton */}
-            <section className="border-t border-[#DCE2EE] pt-8">
+            <section className="border-t border-[#DCE2EE] dark:border-[#212127] pt-8">
               <div className="flex items-center gap-2.5 mb-4">
                 <span className="marker">§2</span>
                 <div className="h-5 w-44 rounded-md skeleton-shimmer" />
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[0, 1, 2, 3].map((col) => (
-                  <div key={col} className="p-3.5 rounded-xl border border-[#E2E7F0] bg-[#F4F6FA]/70 space-y-2.5">
+                  <div key={col} className="p-3.5 rounded-xl border border-[#E2E7F0] dark:border-[#232329] bg-[#F4F6FA]/70 dark:bg-[#121216] space-y-2.5">
                     <div className="grid grid-cols-5 gap-1.5">
                       {Array.from({ length: 20 }).map((_, sq) => (
                         <span key={sq} className="w-full aspect-square rounded-[3px] skeleton-shimmer" />

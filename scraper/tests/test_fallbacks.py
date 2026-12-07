@@ -21,7 +21,9 @@ from app.clients.trends_discovery import (
     discover_trends,
     parse_getdaytrends_html,
     parse_google_trends_rss,
+    parse_trends24_html,
 )
+from app.processing.text import expand_trend_search_queries
 
 
 def test_normalize_query_expands_camelcase_and_strips_punctuation():
@@ -296,6 +298,7 @@ def test_extract_concise_topics_and_discover_trends_blending(monkeypatch):
     monkeypatch.setattr("app.clients.trends_discovery.get_x_pool_status", lambda: {"total": 1, "healthy": 0, "cooling": 0, "suspended": 1})
     monkeypatch.setattr("app.clients.trends_discovery.fetch_x_trends", fake_x_trends)
     monkeypatch.setattr("app.clients.trends_discovery.fetch_getdaytrends_india", fake_gdt)
+    monkeypatch.setattr("app.clients.trends_discovery.fetch_trends24_india", lambda limit=40: asyncio.sleep(0, result=[]))
     monkeypatch.setattr("app.clients.trends_discovery.fetch_google_trends_india", fake_gtr)
     monkeypatch.setattr("app.clients.trends_discovery.fetch_reddit_trending_topics", fake_rd)
     monkeypatch.setattr("app.clients.trends_discovery.fetch_telegram_trending_topics", fake_tg)
@@ -315,6 +318,106 @@ def test_extract_concise_topics_and_discover_trends_blending(monkeypatch):
     cf_res = asyncio.run(discover_trends(mode="cookie_free", limit=5))
     assert cf_res["mode"] == "cookie_free"
     assert len(cf_res["trends"]) == 5
+
+
+def test_parse_trends24_timeline_and_failover(monkeypatch):
+    sample_t24 = """
+    <div id="timeline-container">
+      <div class=list-container>
+        <h3 class=title data-timestamp=1796638457.0>Latest</h3>
+        <ol class=trend-card__list>
+          <li><span class=trend-name><a href="https://twitter.com/search?q=%23TelanganaGlobalSummitLive" class=trend-link>#TelanganaGlobalSummitLive</a><span class=tweet-count data-count=""></span></span></li>
+          <li><span class=trend-name><a href="https://twitter.com/search?q=%23WilliamEstConcertD3" class=trend-link>#WilliamEstConcertD3</a><span class=tweet-count data-count=194125>194K</span></span></li>
+        </ol>
+      </div>
+      <div class=list-container>
+        <h3 class=title data-timestamp=1796634857.0>1h ago</h3>
+        <ol class=trend-card__list>
+          <li><span class=trend-name><a href="https://twitter.com/search?q=%23BudgetSession" class=trend-link>#BudgetSession</a><span class=tweet-count data-count=55000>55K</span></span></li>
+          <li><span class=trend-name><a href="https://twitter.com/search?q=%23TelanganaGlobalSummitLive" class=trend-link>#TelanganaGlobalSummitLive</a><span class=tweet-count data-count=22000>22K</span></span></li>
+        </ol>
+      </div>
+      <div class=list-container>
+        <h3 class=title data-timestamp=1796631257.0>2h ago</h3>
+        <ol class=trend-card__list>
+          <li><span class=trend-name><a href="https://twitter.com/search?q=%23BudgetSession" class=trend-link>#BudgetSession</a><span class=tweet-count data-count=""></span></span></li>
+        </ol>
+      </div>
+    </div>
+    """
+    parsed = parse_trends24_html(sample_t24, limit=10, hours_window=6)
+    by_label = {item["label"]: item for item in parsed}
+    assert by_label["#TelanganaGlobalSummitLive"]["hoursSeen"] == 2
+    assert by_label["#TelanganaGlobalSummitLive"]["volume"] == 22000
+    assert by_label["#WilliamEstConcertD3"]["volume"] == 194125
+    # Persistent earlier-today trend is preserved even when absent from latest card
+    assert by_label["#BudgetSession"]["hoursSeen"] == 2
+    assert by_label["#BudgetSession"]["volumeSource"] == "trends24"
+
+    async def fail_gdt(limit=25):
+        raise RuntimeError("429 Too Many Requests")
+
+    async def ok_t24(limit=40):
+        return parsed
+
+    async def empty_async(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr("app.clients.trends_discovery.get_x_pool_status", lambda: {"total": 1, "healthy": 0, "cooling": 0, "suspended": 1})
+    monkeypatch.setattr("app.clients.trends_discovery.fetch_getdaytrends_india", fail_gdt)
+    monkeypatch.setattr("app.clients.trends_discovery.fetch_trends24_india", ok_t24)
+    monkeypatch.setattr("app.clients.trends_discovery.fetch_google_trends_india", empty_async)
+    monkeypatch.setattr("app.clients.trends_discovery.fetch_reddit_trending_topics", empty_async)
+    monkeypatch.setattr("app.clients.trends_discovery.fetch_telegram_trending_topics", empty_async)
+
+    res = asyncio.run(discover_trends(mode="cookie_free", limit=5))
+    assert res["status"] == "success"
+    assert res["sources"] == ["trends24"]
+    assert "#TelanganaGlobalSummitLive" in [t["label"] for t in res["trends"]]
+    assert any("getdaytrends_failed" in w for w in res["warnings"])
+
+
+def test_expand_trend_search_queries_and_fallback_merge():
+    import daemon
+
+    q1 = expand_trend_search_queries("#TelanganaGlobalSummitLive")
+    assert q1["primaryPhrase"] == "Telangana Global Summit"
+    assert q1["isCompoundHashtag"] is True
+    assert "Telangana Global Summit Live" in q1["fallbacks"]
+
+    q2 = expand_trend_search_queries("#AP1stStateToRatifyWomensBill")
+    assert q2["primaryPhrase"] == "AP 1st State To Ratify Womens Bill"
+    assert "Womens Bill" in q2["fallbacks"]
+
+    q3 = expand_trend_search_queries("#NariSamman_BiharKiPahchan")
+    assert q3["primaryPhrase"] == "Nari Samman Bihar Ki Pahchan"
+    assert q3["fallbacks"]
+
+    q4 = expand_trend_search_queries("#vivoX500Series")
+    assert q4["primaryPhrase"] == "vivo X500 Series"
+
+    assert daemon.reddit_query("#TelanganaGlobalSummitLive") == "Telangana Global Summit"
+
+    merged_ev, merged_prof, blk = daemon._merge_platform_fallback_runs(
+        [{"eventId": "e1", "author": {"authorId": "a1"}}],
+        [{"authorId": "a1"}],
+        {"status": "success_empty", "pagination": {"recordsCollected": 0}},
+        [
+            (
+                [
+                    {"eventId": "e1", "author": {"authorId": "a1"}},
+                    {"eventId": "e2", "author": {"authorId": "a2"}},
+                ],
+                [{"authorId": "a1"}, {"authorId": "a2"}],
+                {"status": "success"},
+            )
+        ],
+        cap_limit=5,
+    )
+    assert [e["eventId"] for e in merged_ev] == ["e1", "e2"]
+    assert [p["authorId"] for p in merged_prof] == ["a1", "a2"]
+    assert blk["status"] == "success"
+    assert blk["pagination"]["recordsCollected"] == 2
 
 
 def test_scrape_recency_filters_drop_historical_posts():
@@ -344,3 +447,105 @@ def test_scrape_recency_filters_drop_historical_posts():
         {"eventId": "missing_ts", "time": {"publishedAt": None}},
     ])
     assert [ev["eventId"] for ev in filtered] == ["fresh"]
+
+
+def test_syndication_harvest_youtube_transcript_and_non_x_enrichment(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.clients.telegram import _parse_tme_channel_subscribers
+    from app.clients.x import extract_tweet_ids_from_events, hydrate_syndication_tweets
+    from app.clients.youtube import (
+        _build_youtube_event,
+        _extract_watch_subscriber_count,
+        _parse_compact_count,
+    )
+
+    # 1. Extract embedded X status URLs across Reddit/Telegram/YouTube payloads
+    ids = extract_tweet_ids_from_events([
+        {"urls": ["https://x.com/ANI/status/1865000000000000001?s=20"]},
+        {"content": {"text": "Watch reaction: https://twitter.com/PIB_India/status/1865000000000000002"}},
+        {"urls": ["https://x.com/ANI/status/1865000000000000001"]},
+    ])
+    assert ids == ["1865000000000000001", "1865000000000000002"]
+
+    fresh_x_date = datetime.now(timezone.utc).strftime("%a %b %d %H:%M:%S +0000 %Y")
+
+    async def fake_syn(tid):
+        return SimpleNamespace(
+            id=tid,
+            text="Telangana Global Summit keynote announced",
+            full_text="Telangana Global Summit keynote announced",
+            created_at=fresh_x_date,
+            created_at_datetime=None,
+            favorite_count=120,
+            retweet_count=35,
+            reply_count=12,
+            quote_count=None,
+            bookmark_count=None,
+            view_count=None,
+            lang="en",
+            hashtags=["TelanganaGlobalSummitLive"],
+            media=None,
+            urls=[],
+            user=SimpleNamespace(
+                id="99887766",
+                screen_name="ANI",
+                name="ANI",
+                description="News agency",
+                location="New Delhi, India",
+                followers_count=8500000,
+                following_count=100,
+                statuses_count=1000,
+                verified=True,
+                created_at=None,
+                profile_image_url=None,
+                pinned_tweet_ids=None,
+            ),
+            in_reply_to=None,
+            in_reply_to_user_id=None,
+            quote=None,
+            quoted_tweet=None,
+            retweeted_tweet=None,
+            possibly_sensitive=False,
+            _data={},
+        )
+
+    monkeypatch.setattr("app.clients.x._fetch_syndication_tweet_async", fake_syn)
+    syn_res = asyncio.run(hydrate_syndication_tweets(["1865000000000000001"], keyword="Telangana Global Summit", limit=5))
+    assert syn_res["status"] == "success"
+    assert syn_res["events"][0]["platform"] == "x"
+    assert syn_res["events"][0]["source"]["sourceLayer"] == "syndication_harvest"
+    assert syn_res["authorProfiles"][0]["followerCount"] == 8500000
+
+    # 2. Telegram channel subscriber parser
+    tg_html = '<div class="tgme_channel_info_counter"><span class="counter_value">121K</span> <span class="counter_type">subscribers</span></div>'
+    assert _parse_tme_channel_subscribers(tg_html) == 121000
+
+    # 3. YouTube subscriber + transcript event builder
+    assert _parse_compact_count("27.5 million subscribers") == 27500000
+    yt_html = '{"subscriberCountText":{"accessibility":{"accessibilityData":{"label":"27.5 million subscribers"}},"simpleText":"27.5M subscribers"}}'
+    assert _extract_watch_subscriber_count(yt_html) == 27500000
+    t_ev, t_prof = _build_youtube_event(
+        video_id="vid12345678",
+        video_title="Budget debate",
+        video_views=50000,
+        channel_title="NDTV India",
+        channel_id="UC123",
+        comment_id="transcript",
+        text="Full spoken briefing covering infrastructure growth and fiscal deficit.",
+        author_display="NDTV India",
+        author_handle="NDTV India",
+        author_channel_id="UC123",
+        author_avatar=None,
+        published_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        likes=None,
+        replies=5,
+        reply_to_comment_id=None,
+        reply_to_author_id=None,
+        keyword="Budget",
+        source_layer="youtube_transcript",
+        event_id_override="youtube:transcript:vid12345678",
+        follower_count=27500000,
+    )
+    assert t_ev["eventId"] == "youtube:transcript:vid12345678"
+    assert t_prof["followerCount"] == 27500000

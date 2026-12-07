@@ -305,19 +305,19 @@ const DETAIL_SOFT_TTL_MS = Math.max(10_000, Number(process.env.DETAIL_SOFT_TTL_M
 const SERVER_CACHE_TTL_MS = LIST_SOFT_TTL_MS;
 const DETAIL_CACHE_TTL_MS = DETAIL_SOFT_TTL_MS;
 const REDIS_HARD_TTL_SEC = 24 * 3600;
-const REDIS_CACHE_PREFIX = "aperture:cache:v4:";
+const REDIS_CACHE_PREFIX = "aperture:cache:v7:";
 const DIRTY_LIST_KEY = "aperture:dirty:list";
 const DIRTY_TREND_PREFIX = "aperture:dirty:trend:";
 const MAX_DETAIL_CACHE_ENTRIES = 40;
 const MAX_BUILT_DETAIL_ENTRIES = 60;
 
 const globalForTrendsCache = globalThis as typeof globalThis & {
-  __apertureTrendsCacheV11?: TrendsMemoryCache;
+  __apertureTrendsCacheV14?: TrendsMemoryCache;
 };
 
 function getTrendsCache(): TrendsMemoryCache {
-  if (!globalForTrendsCache.__apertureTrendsCacheV11) {
-    globalForTrendsCache.__apertureTrendsCacheV11 = {
+  if (!globalForTrendsCache.__apertureTrendsCacheV14) {
+    globalForTrendsCache.__apertureTrendsCacheV14 = {
       keys: null,
       keysInFlight: null,
       keysRefreshing: false,
@@ -331,7 +331,7 @@ function getTrendsCache(): TrendsMemoryCache {
       refreshingDetails: new Set(),
     };
   }
-  return globalForTrendsCache.__apertureTrendsCacheV11;
+  return globalForTrendsCache.__apertureTrendsCacheV14;
 }
 
 function resolveSourcePostUrl(ev: any): string | null {
@@ -400,24 +400,12 @@ function computeTimeWindowLabel(earliest?: string | Date | null, latest?: string
   const t1 = earliest ? new Date(earliest).getTime() : NaN;
   const t2 = latest ? new Date(latest).getTime() : NaN;
   if (!Number.isFinite(t1) || !Number.isFinite(t2) || t2 <= t1) {
-    if (Number.isFinite(t2)) {
-      return `Updated ${new Date(t2).toLocaleDateString("en-IN", { month: "short", day: "numeric" })}`;
-    }
-    return "Active window";
+    return Number.isFinite(t2) ? "Last 24h" : "Active window";
   }
   const diffHours = Math.max(1, Math.round((t2 - t1) / 3_600_000));
-  if (diffHours < 24) return `Last ${diffHours}h window`;
-  const diffDays = Math.round(diffHours / 24);
-  if (diffDays <= 7) return `Last ${diffDays}d`;
-  if (diffDays <= 30) return `Last ${diffDays}d`;
-  const dt1 = new Date(t1);
-  const dt2 = new Date(t2);
-  const sameYear = dt1.getFullYear() === dt2.getFullYear();
-  if (!sameYear) {
-    return `${dt1.toLocaleDateString("en-IN", { month: "short", year: "numeric" })}–${dt2.toLocaleDateString("en-IN", { month: "short", year: "numeric" })}`;
-  }
-  const fmtOpts: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
-  return `${dt1.toLocaleDateString("en-IN", fmtOpts)}–${dt2.toLocaleDateString("en-IN", fmtOpts)}`;
+  if (diffHours < 24) return `Last ${diffHours}h`;
+  const diffDays = Math.min(30, Math.max(1, Math.round(diffHours / 24)));
+  return `Last ${diffDays}d`;
 }
 
 function setBoundedDetailCache(
@@ -651,6 +639,181 @@ function isPostRelevantToTrend(ev: any, trendLabel: string): boolean {
   }
 
   return true;
+}
+
+const BOT_HANDLE_RE = /^(automoderator|bot|newsbot|alertbot)$|[_-]bot\d*$|\bbot$/i;
+const SPAM_PROMO_RE =
+  /\b(giveaway|airdrop|drop\s+(?:your\s+)?(?:upi|wallet|sol|eth|address)|rt\s*(?:&|and)\s*follow|follow\s*(?:&|and)\s*(?:rt|retweet)|join\s+(?:my|our)\s+(?:telegram|whatsapp|channel)|dm\s+for\s+(?:promo|paid|collab)|link\s+in\s+bio|100%\s+guaranteed|casino|teen\s*patti|rummy|satta|betting|escort|call\s*girl|onlyfans|win\s+an?\s+iphone)\b/i;
+const INFLAMMATORY_OVERVIEW_RE =
+  /\b(fuck\w*|shit\w*|bitch\w*|bastard\w*|asshole\w*|dickhead\w*|cunt\w*|whore\w*|slut\w*|motherfucker\w*|madarchod\w*|behenchod\w*|bhosdike\w*|chutiya\w*|gandu\w*|harami\w*|deshdrohi\w*|anti-?national\w*|jihad\w*|terrorist\s+scum|hang\s+them|shoot\s+them|kill\s+all|burn\s+them)\b/i;
+
+function stripPostScaffolding(text: string): { prose: string; hashtagCount: number } {
+  const hashtagMatches = text.match(/#[\p{L}\p{N}_]+/gu) || [];
+  const prose = text
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/@\w+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return { prose, hashtagCount: hashtagMatches.length };
+}
+
+function scoreEnglishLegibility(ev: any, prose: string): { isEnglish: boolean; englishBonus: number } {
+  const totalLetters = (prose.match(/\p{L}/gu) || []).length;
+  const latinLetters = (prose.match(/[A-Za-z]/g) || []).length;
+  const latinRatio = totalLetters > 0 ? latinLetters / totalLetters : 0;
+  const lang = String(ev?.detected_language || ev?.language || "").toLowerCase();
+
+  if (totalLetters >= 12 && latinRatio >= 0.78) {
+    return { isEnglish: true, englishBonus: 6.5 };
+  }
+  if (lang.startsWith("en") && latinRatio >= 0.6) {
+    return { isEnglish: true, englishBonus: 5.5 };
+  }
+  if (latinRatio >= 0.45 && totalLetters >= 10) {
+    return { isEnglish: false, englishBonus: 0.8 };
+  }
+  return { isEnglish: false, englishBonus: -4.0 };
+}
+
+function selectCuratedOverviewPosts(
+  rawEvents: any[],
+  trendLabel: string,
+  fallbackName: string,
+  limit: number = 3
+) {
+  if (!Array.isArray(rawEvents) || rawEvents.length === 0) return [];
+  const nowMs = Date.now();
+
+  const evaluated = rawEvents.map((ev) => {
+    const p = normalizePlatformDisplay(ev.platform);
+    const primaryRaw = (
+      p.name === "YouTube"
+        ? ev.content_text || ev.title || fallbackName
+        : ev.title || ev.content_text || fallbackName
+    )
+      .replace(/\s+/g, " ")
+      .trim();
+    const { prose, hashtagCount } = stripPostScaffolding(primaryRaw);
+    const handleRaw = String(ev.handle || ev.display_name || ev.telegram_channel || "")
+      .trim()
+      .replace(/^[@u/]+/i, "");
+
+    const isBot = BOT_HANDLE_RE.test(handleRaw);
+    const isFillerGreeting =
+      /^(good\s+(morning|evening|night)|nice(\s+video)?|super+|awesome|love\s+you|first+|congrats+|zindabad|jai\s+hind|respect|wow)[\s!.,?\p{Emoji}]*$/iu.test(
+        prose
+      );
+    const isSpam =
+      SPAM_PROMO_RE.test(primaryRaw) ||
+      prose.length < 18 ||
+      (hashtagCount >= 5 && prose.length < 70) ||
+      (/https?:\/\/|t\.me\/|bit\.ly|tinyurl/i.test(primaryRaw) && prose.length < 35);
+    const isInflammatory = INFLAMMATORY_OVERVIEW_RE.test(primaryRaw);
+    const isYoutubeComment =
+      p.name === "YouTube" && String(ev.platform_post_id || "").startsWith("youtube:comment:");
+    const titleAndText = `${ev.title || ""} ${primaryRaw}`;
+    const isOffTopicMedia =
+      p.name === "YouTube" &&
+      /\b(official\s+(?:music\s+)?video|music\s+video|full\s+episode|web\s+series|home\s+tour|house\s+tour|flat\s+tour|villa\s+tour|4k\s+drone\s+view|elvish\s+yadav|amor\s+ep)\b/i.test(
+        titleAndText
+      );
+    const isRelevant = isPostRelevantToTrend(ev, trendLabel) && !isOffTopicMedia;
+
+    const eng =
+      Math.max(0, Number(ev.likes || 0)) +
+      Math.max(0, Number(ev.reposts || 0)) * 2 +
+      Math.max(0, Number(ev.replies || 0));
+    const tractionScore =
+      Math.log1p(eng) * 1.85 + (eng >= 15 ? 3.5 : eng >= 5 ? 2.4 : eng >= 2 ? 1.2 : 0);
+
+    const ts = ev.published_at || ev.observed_at ? new Date(ev.published_at || ev.observed_at).getTime() : 0;
+    const ageHours = ts > 0 && Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 3_600_000) : 999;
+    const recencyScore =
+      ageHours <= 24 ? 4.2 : ageHours <= 72 ? 2.8 : ageHours <= 168 ? 1.4 : ageHours > 720 ? -12.0 : ageHours > 336 ? -6.5 : 0;
+    const platformPriority = isYoutubeComment ? -3.0 : 2.5;
+
+    const { isEnglish, englishBonus } = scoreEnglishLegibility(ev, prose);
+    const clarityBonus = (prose.length >= 36 && prose.length <= 260 ? 1.2 : 0) - (isFillerGreeting ? 6.0 : 0);
+
+    return {
+      ev,
+      p,
+      rawText: primaryRaw,
+      proseKey: prose.toLowerCase().slice(0, 48),
+      authorKey: `${p.name}:${(handleRaw || String(ev.author_id || "") || p.name).toLowerCase()}`,
+      isBot,
+      isSpam,
+      isInflammatory,
+      isRelevant,
+      isEnglish,
+      score: tractionScore + recencyScore + platformPriority + englishBonus + clarityBonus,
+    };
+  });
+
+  // Strict curated pool first: clean, non-bot, non-spam, non-inflammatory, on-topic
+  const strictPool = evaluated.filter((x) => !x.isBot && !x.isSpam && !x.isInflammatory && x.isRelevant);
+  const cleanFallback = evaluated.filter((x) => !x.isBot && !x.isSpam && !x.isInflammatory);
+  const safeFallback = evaluated.filter((x) => !x.isBot && !x.isInflammatory);
+
+  const orderedCandidates = (
+    strictPool.length >= limit
+      ? strictPool
+      : cleanFallback.length >= limit
+        ? cleanFallback
+        : safeFallback.length > 0
+          ? safeFallback
+          : evaluated
+  ).sort((a, b) => b.score - a.score);
+
+  const picked: typeof orderedCandidates = [];
+  const seenAuthors = new Set<string>();
+  const seenBodies = new Set<string>();
+
+  for (const item of orderedCandidates) {
+    if (picked.length >= limit) break;
+    if (item.authorKey && seenAuthors.has(item.authorKey)) continue;
+    if (item.proseKey && seenBodies.has(item.proseKey)) continue;
+    if (item.authorKey) seenAuthors.add(item.authorKey);
+    if (item.proseKey) seenBodies.add(item.proseKey);
+    picked.push(item);
+  }
+
+  // If unique-author cap left < limit and clean pool has extras, fill remaining slots deduplicating exact body
+  if (picked.length < limit) {
+    for (const item of orderedCandidates) {
+      if (picked.length >= limit) break;
+      if (picked.includes(item)) continue;
+      if (item.proseKey && seenBodies.has(item.proseKey)) continue;
+      if (item.proseKey) seenBodies.add(item.proseKey);
+      picked.push(item);
+    }
+  }
+
+  return picked.map(({ ev, p, rawText }) => {
+    const snippet = rawText.length > 130 ? rawText.slice(0, 127) + "..." : rawText;
+    const rawHandle = ev.handle ? String(ev.handle).trim() : "";
+    const author =
+      p.name === "X" && rawHandle && !rawHandle.startsWith("@")
+        ? `@${rawHandle}`
+        : p.name === "Reddit" && rawHandle && !rawHandle.startsWith("u/")
+          ? `u/${rawHandle}`
+          : rawHandle || p.name;
+    return {
+      src: p.src,
+      c: p.color,
+      t: snippet,
+      ago: formatAgeOrDate(ev.published_at || ev.observed_at),
+      tag: p.tag,
+      url: resolveSourcePostUrl(ev),
+      author,
+      publishedAt: ev.published_at
+        ? new Date(ev.published_at).toISOString()
+        : ev.observed_at
+          ? new Date(ev.observed_at).toISOString()
+          : null,
+    };
+  });
 }
 
 type EmotionKey = "excitement" | "supportive" | "anxiety" | "sarcasm" | "against" | "neutral";
@@ -1466,8 +1629,9 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
       COALESCE(ev_stats.youtube_count, 0)::int AS youtube_count,
       COALESCE(ev_stats.follower_reach, 0)::bigint AS follower_reach,
       COALESCE(ev_stats.unique_authors, 0)::int AS unique_authors,
-      ev_stats.earliest_post_at,
-      ev_stats.latest_post_at,
+      ev_stats.earliest_obs_at,
+      ev_stats.latest_obs_at,
+      snap_stats.earliest_captured_at,
       COALESCE(snap_stats.snap_count, 0)::int AS snap_count,
       COALESCE(snap_stats.total_snap_posts, 0)::int AS total_snap_posts,
       COALESCE(snap_stats.max_reach, 0)::bigint AS max_reach,
@@ -1491,8 +1655,8 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
         COUNT(*) FILTER (WHERE LOWER(e.platform) IN ('youtube', 'yt')) AS youtube_count,
         COALESCE(SUM(COALESCE(a.follower_count, 0)), 0) AS follower_reach,
         COUNT(DISTINCT e.author_id) AS unique_authors,
-        MIN(COALESCE(e.published_at, e.observed_at)) AS earliest_post_at,
-        MAX(COALESCE(e.published_at, e.observed_at)) AS latest_post_at
+        MIN(e.observed_at) AS earliest_obs_at,
+        MAX(e.observed_at) AS latest_obs_at
       FROM trend_events te
       JOIN events e ON e.id = te.event_id
       LEFT JOIN authors a ON a.id = e.author_id
@@ -1504,6 +1668,7 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
         SUM(ts.post_count) AS total_snap_posts,
         MAX(ts.reach) AS max_reach,
         (ARRAY_AGG(ts.score ORDER BY ts.captured_at DESC))[1] AS latest_score,
+        MIN(ts.captured_at) AS earliest_captured_at,
         MAX(ts.captured_at) AS latest_captured_at
       FROM trend_snapshots ts
       WHERE ts.trend_id = t.id
@@ -1596,15 +1761,32 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
           a.follower_count,
           ROW_NUMBER() OVER (
             PARTITION BY te.trend_id
-            ORDER BY (COALESCE(e.likes, 0) + COALESCE(e.reposts, 0) + COALESCE(e.replies, 0)) DESC,
-                     COALESCE(e.published_at, e.observed_at) DESC
+            ORDER BY
+              (LN(1 + GREATEST(0, COALESCE(e.likes, 0) + COALESCE(e.reposts, 0) * 2 + COALESCE(e.replies, 0))) * 1.4
+               + CASE
+                   WHEN e.platform IN ('x', 'twitter', 'reddit', 'rd', 'telegram', 'tg') THEN 2.6
+                   WHEN e.platform_post_id LIKE 'youtube:comment:%' THEN -1.8
+                   ELSE 1.2
+                 END
+               + CASE
+                   WHEN COALESCE(e.detected_language, '') ILIKE 'en%' THEN 2.0
+                   WHEN e.detected_language IS NULL AND COALESCE(e.title, e.content_text, '') ~ '[A-Za-z]{4}' THEN 1.6
+                   ELSE 0.0
+                 END
+               + CASE
+                   WHEN COALESCE(e.published_at, e.observed_at) >= NOW() - INTERVAL '48 hours' THEN 3.2
+                   WHEN COALESCE(e.published_at, e.observed_at) >= NOW() - INTERVAL '7 days' THEN 1.5
+                   WHEN COALESCE(e.published_at, e.observed_at) < NOW() - INTERVAL '30 days' THEN -6.0
+                   ELSE 0.0
+                 END) DESC,
+              COALESCE(e.published_at, e.observed_at) DESC
           ) AS rn
         FROM trend_events te
         JOIN events e ON e.id = te.event_id
         LEFT JOIN authors a ON a.id = e.author_id
         WHERE te.trend_id = ANY($1::uuid[])
       ) sub
-      WHERE rn <= 15
+      WHERE rn <= 28
       ORDER BY trend_id, (COALESCE(likes, 0) + COALESCE(reposts, 0) + COALESCE(replies, 0)) DESC,
                COALESCE(published_at, observed_at) DESC
       `,
@@ -1703,47 +1885,23 @@ async function fetchLiveTrendSummariesFromDb(pool: NonNullable<ReturnType<typeof
 
     const emo = mapSentimentDataToEmo(r.sentiment_data);
 
-    const topPosts = trendEvents.slice(0, 3).map((ev) => {
-      const p = normalizePlatformDisplay(ev.platform);
-      const rawText = (
-        p.name === "YouTube"
-          ? ev.content_text || ev.title || r.canonical_label
-          : ev.title || ev.content_text || r.canonical_label
-      )
-        .replace(/\s+/g, " ")
-        .trim();
-      const snippet = rawText.length > 130 ? rawText.slice(0, 127) + "..." : rawText;
-      const rawHandle = ev.handle ? String(ev.handle).trim() : "";
-      const author =
-        p.name === "X" && rawHandle && !rawHandle.startsWith("@")
-          ? `@${rawHandle}`
-          : p.name === "Reddit" && rawHandle && !rawHandle.startsWith("u/")
-            ? `u/${rawHandle}`
-            : rawHandle || p.name;
-      return {
-        src: p.src,
-        c: p.color,
-        t: snippet,
-        ago: formatAgeOrDate(ev.published_at || ev.observed_at),
-        tag: p.tag,
-        url: resolveSourcePostUrl(ev),
-        author,
-        publishedAt: ev.published_at
-          ? new Date(ev.published_at).toISOString()
-          : ev.observed_at
-            ? new Date(ev.observed_at).toISOString()
-            : null,
-      };
-    });
+    const topPosts = selectCuratedOverviewPosts(trendEvents, r.canonical_label, r.canonical_label, 3);
 
     const growthAvailable = Number(r.snap_count || trendSnaps.length) >= 2 && totalEvents >= 10;
     const emotionAvailable = totalEvents >= 10 && Boolean(r.sentiment_data);
-    const timeWindowLabel = computeTimeWindowLabel(r.earliest_post_at, r.latest_post_at || r.last_seen_at);
+    const windowStart = r.earliest_captured_at || r.earliest_obs_at || r.first_seen_at;
+    const windowEnd = r.latest_captured_at || r.latest_obs_at || r.last_seen_at;
+    const timeWindowLabel = computeTimeWindowLabel(windowStart, windowEnd);
 
+    const staleVideoOrTourDesc =
+      typeof r.description === "string" &&
+      /\b(Haryanvi music releases|official music video|AMOR EP|Haryanvi track|winter special release|home tour|house tour|flat tour|villa tour)\b/i.test(
+        r.description
+      );
     const rawDesc =
-      r.description ||
+      (!staleVideoOrTourDesc ? r.description : null) ||
       r.sentiment_data?.narrative?.text ||
-      `${vol} posts collected across active platforms${kw.length ? ` around #${kw.slice(0, 3).join(", #")}` : ""}.`;
+      `${vol} public posts collected across active feeds${kw.length ? ` touching on ${kw.slice(0, 3).join(", ")}` : ""}.`;
     const desc = stripMarkdownAndClean(rawDesc);
 
     const cleanLabel = formatTrendDisplayTitle(r.canonical_label);
@@ -1915,7 +2073,7 @@ function scheduleBackgroundDetailRefresh(
 }
 
 async function ensurePressAndDomainIntel(detail: LiveTrendDetail): Promise<LiveTrendDetail> {
-  if (detail.pressIntel && detail.pressIntel.articles?.length >= 0) {
+  if (detail.pressIntel && detail.pressIntel.articles?.length > 0) {
     return detail;
   }
   try {
@@ -1925,6 +2083,13 @@ async function ensurePressAndDomainIntel(detail: LiveTrendDetail): Promise<LiveT
     });
     if (livePress) {
       detail.pressIntel = livePress;
+      if (
+        (!detail.domainIntelligence || detail.domainIntelligence.totalLinks === 0) &&
+        Array.isArray(livePress.articles) &&
+        livePress.articles.length > 0
+      ) {
+        detail.domainIntelligence = analyzeDomainIntelligenceFromDbEvents([], livePress.articles);
+      }
     }
   } catch {
     // non-fatal press fetch
@@ -3160,18 +3325,7 @@ function buildTrendDetailFromEvents(params: {
     snapshots.map((s) => Number(s.post_count || 0))
   );
 
-  const top3Posts = sortedByEngagement.slice(0, 3).map((ev) => {
-    const p = normalizePlatformDisplay(ev.platform);
-    const rawText = (ev.title || ev.content_text || name).replace(/\s+/g, " ").trim();
-    return {
-      src: p.src,
-      c: p.color,
-      t: rawText.length > 130 ? rawText.slice(0, 127) + "..." : rawText,
-      ago: formatAgeOrDate(ev.published_at || ev.observed_at),
-      tag: p.tag,
-      url: resolveSourcePostUrl(ev),
-    };
-  });
+  const top3Posts = selectCuratedOverviewPosts(candidateEvents, name, name, 3);
 
   const rawDesc =
     trendDescription ||
@@ -3229,10 +3383,15 @@ function buildTrendDetailFromEvents(params: {
     geoMeta,
     forecastData,
     pressIntel: latestSnap?.analytics?.pressIntel || [...snapshots].reverse().find((s) => s.analytics?.pressIntel)?.analytics?.pressIntel || null,
-    domainIntelligence:
-      analyzeDomainIntelligenceFromDbEvents(events).totalLinks > 0
-        ? analyzeDomainIntelligenceFromDbEvents(events)
-        : latestSnap?.analytics?.domainIntelligence || null,
+    domainIntelligence: (() => {
+      const snapPress =
+        latestSnap?.analytics?.pressIntel ||
+        [...snapshots].reverse().find((s) => s.analytics?.pressIntel)?.analytics?.pressIntel ||
+        null;
+      const pressArts = Array.isArray(snapPress?.articles) ? snapPress.articles : [];
+      const fromDb = analyzeDomainIntelligenceFromDbEvents(events, pressArts);
+      return fromDb.totalLinks > 0 ? fromDb : latestSnap?.analytics?.domainIntelligence || null;
+    })(),
     coordination,
   };
 }

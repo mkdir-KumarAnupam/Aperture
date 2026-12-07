@@ -29,6 +29,7 @@ from app.clients.x import (
     fetch_x_tweets,
     fetch_x_author,
     get_x_pool_status,
+    hydrate_syndication_tweets,
 )
 
 from app.clients.reddit import (
@@ -1000,6 +1001,61 @@ async def get_x_tweets(
         trend=trend,
         platform="x",
         operation="tweets",
+        requested_limit=limit,
+    )
+
+
+@app.get("/scrape/x/syndication")
+async def get_x_syndication_tweets(
+    ids: str = Query(..., min_length=1, max_length=2000),
+    keyword: str = Query("India", min_length=1, max_length=200),
+    limit: int = Query(12, ge=1, le=30),
+):
+    started_at = utc_now()
+    tweet_ids = [part.strip() for part in ids.split(",") if part.strip()]
+    trend = {"label": keyword}
+    collection = {
+        "collectionId": f"x:syndication:{keyword}",
+        "platformsRequested": ["x"],
+        "startedAt": started_at,
+        "completedAt": None,
+    }
+    try:
+        result = await hydrate_syndication_tweets(tweet_ids, keyword=keyword, limit=limit)
+    except Exception as exc:
+        logger.exception("x_syndication_failed")
+        collection["completedAt"] = utc_now()
+        return canonical_collection(
+            collection=collection,
+            trend=trend,
+            platforms={
+                "x": {
+                    "status": "error",
+                    "pagination": {
+                        "requestedLimit": limit,
+                        "primaryResultsReturned": 0,
+                        "relationshipRecordsCollected": 0,
+                        "recordsCollected": 0,
+                        "pagesFetched": 0,
+                        "hasMore": None,
+                        "stoppedBecause": "platform_error",
+                    },
+                }
+            },
+            errors=[{
+                "platform": "x",
+                "operation": "syndication_harvest",
+                "errorType": type(exc).__name__,
+                "message": str(exc),
+            }],
+        )
+    collection["completedAt"] = utc_now()
+    return wrap_platform_result(
+        result=result,
+        collection=collection,
+        trend=trend,
+        platform="x",
+        operation="syndication_harvest",
         requested_limit=limit,
     )
 

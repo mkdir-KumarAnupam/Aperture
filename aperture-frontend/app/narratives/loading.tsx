@@ -26,7 +26,7 @@ export default function NarrativesLoading() {
                 <div className="h-3.5 w-full rounded skeleton-shimmer" />
                 <div className="h-3.5 w-2/3 rounded skeleton-shimmer" />
               </div>
-              <div className="pt-3 border-t border-[#E6EAF2] flex justify-between items-center">
+              <div className="pt-3 border-t border-[#E6EAF2] dark:border-[#212127] flex justify-between items-center">
                 <div className="h-4 w-16 rounded skeleton-shimmer" />
                 <div className="h-7 w-20 rounded-lg skeleton-shimmer" />
               </div>

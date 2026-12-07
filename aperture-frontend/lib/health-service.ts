@@ -155,6 +155,13 @@ export interface SystemHealthReport {
   generatedAt: string;
   cached: boolean;
   cacheAgeSec: number;
+  deploymentMode: "vercel" | "local";
+  monitored: {
+    postgres: boolean;
+    redis: boolean;
+    scraper: boolean;
+    workers: boolean;
+  };
   overallScore: number;
   overallStatus: HealthSeverity;
   executiveSummary: string;
@@ -297,8 +304,23 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
   const generatedAt = new Date(nowMs).toISOString();
 
   const pool = getDbPool();
-  const redis = getFrontendRedis();
-  const scraperBaseUrl = (process.env.SCRAPER_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+  const isVercelCloud = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+  const configuredRedisUrl = (
+    process.env.REDIS_CACHE_URL ||
+    process.env.LOCAL_REDIS_URL ||
+    process.env.REDIS_URL ||
+    ""
+  ).trim();
+  const isLocalHost = (url: string) => /127\.0\.0\.1|localhost|::1/i.test(url);
+  const checkRedisAndWorkers =
+    !isVercelCloud || (Boolean(configuredRedisUrl) && !isLocalHost(configuredRedisUrl));
+  const configuredScraperUrl = (process.env.SCRAPER_API_URL || "").trim();
+  const checkScraperApi =
+    !isVercelCloud || (Boolean(configuredScraperUrl) && !isLocalHost(configuredScraperUrl));
+  const deploymentMode: "vercel" | "local" = isVercelCloud ? "vercel" : "local";
+
+  const redis = checkRedisAndWorkers ? getFrontendRedis() : null;
+  const scraperBaseUrl = (configuredScraperUrl || "http://127.0.0.1:8000").replace(/\/$/, "");
 
   const logs: HealthLogEntry[] = [];
   const findings: DiagnosticFinding[] = [];
@@ -322,6 +344,22 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
   })();
 
   const redisPromise = (async () => {
+    if (!checkRedisAndWorkers) {
+      return {
+        ok: false,
+        latencyMs: null as number | null,
+        error: "Skipped on Vercel",
+        usedMemoryHuman: null as string | null,
+        connectedClients: null as number | null,
+        hitRatePct: null as number | null,
+        opsPerSec: null as number | null,
+        keyspaceHits: 0,
+        keyspaceMisses: 0,
+        evictedKeys: 0,
+        expiredKeys: 0,
+        memFragRatio: null as number | null,
+      };
+    }
     if (!redis) {
       return {
         ok: false,
@@ -387,6 +425,16 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
   })();
 
   const scraperPromise = (async () => {
+    if (!checkScraperApi) {
+      return {
+        ok: false,
+        latencyMs: null as number | null,
+        schemaVersion: null,
+        collectorVersion: null,
+        xPool: null as any,
+        error: "Skipped on Vercel",
+      };
+    }
     const t0 = performance.now();
     try {
       const res = await fetch(`${scraperBaseUrl}/health`, {
@@ -664,7 +712,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
         message: String(err?.message || err),
       });
     }
-  } else {
+  } else if (checkRedisAndWorkers) {
     for (const q of queueNames) {
       queues.push({
         name: q,
@@ -698,15 +746,17 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
   const producerLastErrMs = producerRaw.lastErrorAt ? new Date(producerRaw.lastErrorAt).getTime() : NaN;
   const producerErrorRecent =
     Number.isFinite(producerLastErrMs) && nowMs - producerLastErrMs <= 30 * 60 * 1000;
-  const producerStatus: HealthSeverity = !redisProbe.ok
-    ? "critical"
-    : producerHbAgeSec !== null && producerHbAgeSec > 180
+  const producerStatus: HealthSeverity = !checkRedisAndWorkers
+    ? "healthy"
+    : !redisProbe.ok
       ? "critical"
-      : (producerHbAgeSec !== null && producerHbAgeSec > 60) ||
-          producerErrorRecent ||
-          parseNum(producerRaw.validationFailures) > 0
-        ? "warning"
-        : "healthy";
+      : producerHbAgeSec !== null && producerHbAgeSec > 180
+        ? "critical"
+        : (producerHbAgeSec !== null && producerHbAgeSec > 60) ||
+            producerErrorRecent ||
+            parseNum(producerRaw.validationFailures) > 0
+          ? "warning"
+          : "healthy";
 
   const producerStats: ProducerStats = {
     alive: producerAlive,
@@ -761,15 +811,17 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
   const lastStalledMs = workersRaw.lastStalledAt ? new Date(workersRaw.lastStalledAt).getTime() : NaN;
   const workerStalledRecent =
     Number.isFinite(lastStalledMs) && nowMs - lastStalledMs <= 60 * 60 * 1000;
-  const workerProcessStatus: HealthSeverity = !redisProbe.ok
-    ? "critical"
-    : workerHbAgeSec !== null && workerHbAgeSec > 180
+  const workerProcessStatus: HealthSeverity = !checkRedisAndWorkers
+    ? "healthy"
+    : !redisProbe.ok
       ? "critical"
-      : (workerHbAgeSec !== null && workerHbAgeSec > 65) ||
-          workerStalledRecent ||
-          (workerSuccessRate !== null && workerSuccessRate < 90)
-        ? "warning"
-        : "healthy";
+      : workerHbAgeSec !== null && workerHbAgeSec > 180
+        ? "critical"
+        : (workerHbAgeSec !== null && workerHbAgeSec > 65) ||
+            workerStalledRecent ||
+            (workerSuccessRate !== null && workerSuccessRate < 90)
+          ? "warning"
+          : "healthy";
 
   const workerStats: WorkerStats = {
     alive: workerAlive,
@@ -1004,7 +1056,9 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
   const jevTotal = parseNum(decisionRaw.jevCalls);
   const jevErrors = parseNum(decisionRaw.jevErrors);
 
-  const llmQuotas: LlmQuotaMetric[] = [
+  const llmQuotas: LlmQuotaMetric[] = !checkRedisAndWorkers
+    ? []
+    : [
     {
       provider: "Gemini Text",
       model: geminiTextRaw.model || process.env.GEMINI_TEXT_MODEL || "gemini-4-hydrogen",
@@ -1095,8 +1149,9 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
       ? Math.max(0, Math.round((dirtyListMs - cacheListFetchedAtMs) / 1000))
       : null;
 
-  const workerStatus: HealthSeverity =
-    !redisProbe.ok || producerStats.status === "critical" || workerStats.status === "critical"
+  const workerStatus: HealthSeverity = !checkRedisAndWorkers
+    ? "healthy"
+    : !redisProbe.ok || producerStats.status === "critical" || workerStats.status === "critical"
       ? "critical"
       : totalFailedJobs > 10 ||
           totalPendingJobs > 30 ||
@@ -1123,7 +1178,9 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
         snapshots: databaseStats.snapshots,
       },
     },
-    {
+  ];
+  if (checkRedisAndWorkers) {
+    components.push({
       id: "redis",
       name: "Redis & v2 SWR Cache",
       status: !redisProbe.ok
@@ -1139,8 +1196,10 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
         clients: redisProbe.connectedClients,
         cacheLagSec,
       },
-    },
-    {
+    });
+  }
+  if (checkScraperApi) {
+    components.push({
       id: "scraper",
       name: "FastAPI Scraper (:8000)",
       status: scraperProbe.ok ? ((scraperProbe.latencyMs ?? 0) > 600 ? "warning" : "healthy") : "critical",
@@ -1158,8 +1217,10 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
             }
           : {}),
       },
-    },
-    {
+    });
+  }
+  if (checkRedisAndWorkers) {
+    components.push({
       id: "workers",
       name: "Producer & BullMQ Workers",
       status: workerStatus,
@@ -1171,22 +1232,22 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
         completedJobs: workerStats.totalCompleted,
         avgExecMs: workerStats.avgJobExecMs,
       },
+    });
+  }
+  components.push({
+    id: "web",
+    name: "Next.js Web & API",
+    status: "healthy",
+    latencyMs: 1,
+    headline: `${Math.round(mem.rss / 1024 / 1024)} MB RSS · Up ${Math.round(process.uptime() / 60)}m`,
+    details: {
+      heapMb: Math.round(mem.heapUsed / 1024 / 1024),
+      node: process.version,
     },
-    {
-      id: "web",
-      name: "Next.js Web & API",
-      status: "healthy",
-      latencyMs: 1,
-      headline: `${Math.round(mem.rss / 1024 / 1024)} MB RSS · Up ${Math.round(process.uptime() / 60)}m`,
-      details: {
-        heapMb: Math.round(mem.heapUsed / 1024 / 1024),
-        node: process.version,
-      },
-    },
-  ];
+  });
 
   // 7. Automated Diagnostic Findings
-  if (producerStats.heartbeatAgeSec !== null && producerStats.heartbeatAgeSec > 120) {
+  if (checkRedisAndWorkers && producerStats.heartbeatAgeSec !== null && producerStats.heartbeatAgeSec > 120) {
     findings.push({
       id: "producer-stale",
       severity: producerStats.heartbeatAgeSec > 240 ? "critical" : "warning",
@@ -1196,7 +1257,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
       recommendation: "Inspect dataIngestion/logs/producer.log or restart pnpm dev.",
     });
   }
-  if (workerStats.heartbeatAgeSec !== null && workerStats.heartbeatAgeSec > 120) {
+  if (checkRedisAndWorkers && workerStats.heartbeatAgeSec !== null && workerStats.heartbeatAgeSec > 120) {
     findings.push({
       id: "worker-stale",
       severity: workerStats.heartbeatAgeSec > 240 ? "critical" : "warning",
@@ -1216,7 +1277,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
       recommendation: "Verify DATABASE_URL connectivity and DNS resolution.",
     });
   }
-  if (!scraperProbe.ok) {
+  if (checkScraperApi && !scraperProbe.ok) {
     findings.push({
       id: "scraper-down",
       severity: "critical",
@@ -1253,7 +1314,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
       });
     }
   }
-  if (configuredTextKeys > 0 && geminiTextCoolingKeys >= configuredTextKeys) {
+  if (checkRedisAndWorkers && configuredTextKeys > 0 && geminiTextCoolingKeys >= configuredTextKeys) {
     findings.push({
       id: "gemini-text-cooling",
       severity: "critical",
@@ -1262,7 +1323,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
       summary: geminiTextRaw.lastError || "All configured Gemini keys hit 429; Groq fallback active.",
       recommendation: "Add keys from distinct Google Cloud projects in dataIngestion/.env (LLM_API_KEYS).",
     });
-  } else if (groqIsActiveFallback && (groqRaw.lastStatus === "429" || groq429s > 0)) {
+  } else if (checkRedisAndWorkers && groqIsActiveFallback && (groqRaw.lastStatus === "429" || groq429s > 0)) {
     findings.push({
       id: "groq-429",
       severity: groqRaw.lastStatus === "429" ? "critical" : "warning",
@@ -1272,7 +1333,7 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
       recommendation: "Add all 5 Gemini keys into LLM_API_KEYS so Groq fallback is rarely needed.",
     });
   }
-  if (totalFailedJobs > 0 || totalPendingJobs > 25) {
+  if (checkRedisAndWorkers && (totalFailedJobs > 0 || totalPendingJobs > 25)) {
     findings.push({
       id: "queue-backlog",
       severity: totalFailedJobs > 15 ? "critical" : "warning",
@@ -1287,8 +1348,14 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
       id: "all-healthy",
       severity: "healthy",
       component: "All Subsystems",
-      title: "All core services, queues, and ingestion feeds operating normally",
-      summary: `Database ping ${pgProbe.latencyMs ?? "—"}ms, Redis ${redisProbe.latencyMs ?? "—"}ms, Scraper ${scraperProbe.latencyMs ?? "—"}ms.`,
+      title:
+        deploymentMode === "vercel"
+          ? "Monitored cloud database and web subsystems operating normally"
+          : "All core services, queues, and ingestion feeds operating normally",
+      summary:
+        deploymentMode === "vercel"
+          ? `Database ping ${pgProbe.latencyMs ?? "—"}ms · Local scraper & BullMQ host checks disabled on Vercel.`
+          : `Database ping ${pgProbe.latencyMs ?? "—"}ms, Redis ${redisProbe.latencyMs ?? "—"}ms, Scraper ${scraperProbe.latencyMs ?? "—"}ms.`,
       recommendation: "No action required.",
     });
   }
@@ -1303,9 +1370,9 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
     if (p.errorRatePct >= 65) score -= 12;
     else if (p.errorRatePct >= 25) score -= 5;
   }
-  if (geminiTextCoolingKeys > 0 && configuredTextKeys > 0 && geminiTextCoolingKeys >= configuredTextKeys) {
+  if (checkRedisAndWorkers && geminiTextCoolingKeys > 0 && configuredTextKeys > 0 && geminiTextCoolingKeys >= configuredTextKeys) {
     score -= 8;
-  } else if (groqIsActiveFallback && groqRaw.lastStatus === "429") {
+  } else if (checkRedisAndWorkers && groqIsActiveFallback && groqRaw.lastStatus === "429") {
     score -= 8;
   }
   const overallScore = Math.max(10, Math.min(100, score));
@@ -1375,6 +1442,13 @@ async function computeFreshHealthReport(): Promise<SystemHealthReport> {
     generatedAt,
     cached: false,
     cacheAgeSec: 0,
+    deploymentMode,
+    monitored: {
+      postgres: true,
+      redis: checkRedisAndWorkers,
+      scraper: checkScraperApi,
+      workers: checkRedisAndWorkers,
+    },
     overallScore,
     overallStatus,
     executiveSummary,

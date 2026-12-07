@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import { TOPICS, volOf, fmt, formatGrowthLabel, rng, hash, seriesFor, RANGES } from "@/lib/data";
-import { CampaignLikelihoodStrip, CoordinationInlineBadge } from "@/components/coordination/CoordinationPanel";
+import { CampaignLikelihoodStrip } from "@/components/coordination/CoordinationPanel";
 
 const REPORT_SECTIONS = [
   { id: "sec-1", code: "§1", label: "Interest over time" },
@@ -86,30 +86,30 @@ export function TrendSidebar({
     {
       key: "x",
       name: "X",
-      color: "#0F172A",
-      pillarGradient: "linear-gradient(180deg, #334155 0%, #0F172A 100%)",
-      activeAccent: "text-[#0F172A]",
+      color: "var(--chart-x-stroke)",
+      pillarGradient: "linear-gradient(180deg, var(--chart-x-pillar-top) 0%, var(--chart-x-pillar-bot) 100%)",
+      activeAccent: "text-[#0F172A] dark:text-zinc-100",
     },
     {
       key: "telegram",
       name: "Telegram",
       color: "#0284C7",
       pillarGradient: "linear-gradient(180deg, #38BDF8 0%, #0284C7 100%)",
-      activeAccent: "text-[#0369A1]",
+      activeAccent: "text-[#0369A1] dark:text-sky-400",
     },
     {
       key: "reddit",
       name: "Reddit",
       color: "#EA580C",
       pillarGradient: "linear-gradient(180deg, #FB923C 0%, #EA580C 100%)",
-      activeAccent: "text-[#C2410C]",
+      activeAccent: "text-[#C2410C] dark:text-orange-400",
     },
     {
       key: "youtube",
       name: "YouTube",
       color: "#DC2626",
       pillarGradient: "linear-gradient(180deg, #F87171 0%, #DC2626 100%)",
-      activeAccent: "text-[#B91C1C]",
+      activeAccent: "text-[#B91C1C] dark:text-red-400",
     },
   ];
 
@@ -212,7 +212,7 @@ export function TrendSidebar({
       <div className="lg:sticky lg:top-20 space-y-5">
         {/* 1. Report Sections Jump Rail (elevated for immediate navigation) */}
         <div style={{ animationDelay: "40ms" }} className="ui-rise trends-paper-card-3d rounded-2xl p-4 w-full hidden lg:block">
-          <p className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em] mb-2.5 px-1">
+          <p className="text-[0.6875rem] font-bold text-[#5B6472] dark:text-zinc-400 uppercase tracking-[0.10em] mb-2.5 px-1">
             Report Sections
           </p>
           <nav aria-label="Jump to report section" className="space-y-0.5">
@@ -225,14 +225,14 @@ export function TrendSidebar({
                   onClick={() => scrollToSection(sec.id)}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left text-[0.75rem] transition-all duration-200 cursor-pointer ${
                     active
-                      ? "bg-[#EDF2FC] text-[#0F172A] font-semibold border border-[#C8D8F5] shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1px_0_rgba(47,101,217,0.08)]"
-                      : "text-[#475569] hover:text-[#0F172A] hover:bg-[#F4F6FA] border border-transparent font-medium"
+                      ? "bg-[#EDF2FC] dark:bg-[#1B243A] text-[#0F172A] dark:text-zinc-100 font-semibold border border-[#C8D8F5] dark:border-[#2E477B] shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1px_0_rgba(47,101,217,0.08)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1px_0_#050507]"
+                      : "text-[#475569] dark:text-zinc-300 hover:text-[#0F172A] dark:hover:text-white hover:bg-[#F4F6FA] dark:hover:bg-[#19191F] border border-transparent font-medium"
                   }`}
                 >
                   <span className="flex items-center gap-2 truncate">
                     <span
                       className={`text-[0.6875rem] font-bold tnum transition-colors ${
-                        active ? "text-[#2F65D9]" : "text-[#64748B]"
+                        active ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-[#64748B] dark:text-zinc-400"
                       }`}
                     >
                       {sec.code}
@@ -251,10 +251,10 @@ export function TrendSidebar({
         {/* 2. Platform Mix Card (Calibrated 3D Vertical Channel Pillar Spectrum) */}
         <div style={{ animationDelay: "100ms" }} className="ui-rise trends-paper-card-3d rounded-2xl p-5 w-full">
           <div className="flex items-center justify-between mb-4">
-            <p className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em]">
+            <p className="text-[0.6875rem] font-bold text-[#5B6472] dark:text-zinc-400 uppercase tracking-[0.10em]">
               Platform Mix
             </p>
-            <span className="text-[0.6875rem] font-semibold text-[#64748B]">
+            <span className="text-[0.6875rem] font-semibold text-[#64748B] dark:text-zinc-400">
               {region === "All India" ? "National" : region}
             </span>
           </div>
@@ -265,9 +265,9 @@ export function TrendSidebar({
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-[26px] h-[104px] flex flex-col justify-between"
             >
-              <div className="border-t border-dashed border-[#DCE3EF]/85" />
-              <div className="border-t border-dashed border-[#DCE3EF]/85" />
-              <div className="border-t border-[#DCE3EF]" />
+              <div className="border-t border-dashed border-[#DCE3EF]/85 dark:border-[#232329]" />
+              <div className="border-t border-dashed border-[#DCE3EF]/85 dark:border-[#232329]" />
+              <div className="border-t border-[#DCE3EF] dark:border-[#282830]" />
             </div>
 
             <div className="relative z-10 grid grid-cols-4 gap-1.5 items-end">
@@ -291,17 +291,17 @@ export function TrendSidebar({
                   >
                     <span
                       className={`text-[0.8125rem] font-bold tnum leading-none transition-colors duration-150 ${
-                        isActive ? "text-[#2F65D9]" : p.activeAccent
+                        isActive ? "text-[#2F65D9] dark:text-[#7AA4FF]" : p.activeAccent
                       }`}
                     >
                       {pct}%
                     </span>
 
                     <div
-                      className={`w-full h-[104px] rounded-xl bg-[#EEF2F8]/95 border p-1 flex items-end shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)] transition-all duration-200 ${
+                      className={`w-full h-[104px] rounded-xl bg-[#EEF2F8]/95 dark:bg-[#0D0D10] border p-1 flex items-end shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.45)] transition-all duration-200 ${
                         isActive
-                          ? "border-[#2F65D9]/55 -translate-y-0.5 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06),0_6px_14px_-6px_rgba(47,101,217,0.22)]"
-                          : "border-[#DCE3EF] group-hover:border-[#CFD8E6]"
+                          ? "border-[#2F65D9]/55 dark:border-[#5B8DF9]/60 -translate-y-0.5 shadow-[inset_0_1.5px_3px_rgba(15,23,42,0.06),0_6px_14px_-6px_rgba(47,101,217,0.22)]"
+                          : "border-[#DCE3EF] dark:border-[#232329] group-hover:border-[#CFD8E6] dark:group-hover:border-[#344664]"
                       }`}
                     >
                       <div
@@ -316,7 +316,7 @@ export function TrendSidebar({
 
                     <span
                       className={`text-[0.625rem] font-semibold leading-none whitespace-nowrap transition-colors duration-150 ${
-                        isActive ? "text-[#0F172A]" : "text-[#475569]"
+                        isActive ? "text-[#0F172A] dark:text-zinc-100" : "text-[#475569] dark:text-zinc-400"
                       }`}
                     >
                       {p.name}
@@ -330,11 +330,11 @@ export function TrendSidebar({
 
         {/* 3. Tracked Trends Card */}
         <div style={{ animationDelay: "160ms" }} className="ui-rise trends-paper-card-3d rounded-2xl p-5 w-full">
-          <div className="flex items-center justify-between pb-3 mb-2.5 border-b border-[#E6EAF2]">
-            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] uppercase tracking-[0.10em]">
+          <div className="flex items-center justify-between pb-3 mb-2.5 border-b border-[#E6EAF2] dark:border-[#212127]">
+            <h3 className="text-[0.6875rem] font-bold text-[#5B6472] dark:text-zinc-400 uppercase tracking-[0.10em]">
               Tracked Trends
             </h3>
-            <span className="text-[0.6875rem] font-semibold text-[#64748B] tnum">
+            <span className="text-[0.6875rem] font-semibold text-[#64748B] dark:text-zinc-400 tnum">
               {related.length} shown · {range} change
             </span>
           </div>
@@ -347,7 +347,7 @@ export function TrendSidebar({
               value={sidebarQuery}
               onChange={(e) => setSidebarQuery(e.target.value)}
               placeholder="Filter trends..."
-              className="w-full px-2.5 py-1.5 text-xs bg-[#F4F6FA] border border-[#DCE2EC] rounded-lg text-gray-800 placeholder:text-gray-500 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] focus:outline-none focus:border-[#2F65D9] focus:bg-white transition-colors"
+              className="w-full px-2.5 py-1.5 text-xs bg-[#F4F6FA] dark:bg-[#0D0D10] border border-[#DCE2EC] dark:border-[#25252C] rounded-lg text-gray-800 dark:text-zinc-100 placeholder:text-gray-500 dark:placeholder:text-zinc-400 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] focus:outline-none focus:border-[#2F65D9] dark:focus:border-[#5B8DF9] focus:bg-white dark:focus:bg-[#141418] transition-colors"
             />
           </div>
 
@@ -364,25 +364,20 @@ export function TrendSidebar({
                   onFocus={() => setHoveredTrendId(t.id)}
                   onBlur={() => setHoveredTrendId(null)}
                   onClick={() => onSelectTopic(t.id)}
-                  className="ui-rise w-full text-left p-2 rounded-xl hover:bg-[#F4F6FA] border border-transparent hover:border-[#DCE2EC] hover:translate-x-0.5 active:scale-[0.985] transition-[background-color,border-color,transform] duration-150 group flex items-center justify-between gap-2.5 cursor-pointer"
+                  className="ui-rise w-full text-left p-2 rounded-xl hover:bg-[#F4F6FA] dark:hover:bg-[#19191F] border border-transparent hover:border-[#DCE2EC] dark:hover:border-[#282830] hover:translate-x-0.5 active:scale-[0.985] transition-[background-color,border-color,transform] duration-150 group flex items-center justify-between gap-2.5 cursor-pointer"
                   title={`Switch to ${t.name}`}
                 >
                   <div className="flex-grow min-w-0 pr-1">
-                    <span className="block text-[12.5px] font-semibold text-gray-800 truncate leading-snug group-hover:text-[#2F65D9] transition-colors">
+                    <span className="block text-[12.5px] font-semibold text-gray-800 dark:text-zinc-200 truncate leading-snug group-hover:text-[#2F65D9] dark:group-hover:text-[#7AA4FF] transition-colors">
                       {t.name}
                     </span>
-                    <span className="block text-[10.5px] text-gray-500 mt-0.5 truncate font-medium">
+                    <span className="block text-[10.5px] text-gray-500 dark:text-zinc-400 mt-0.5 truncate font-medium">
                       {t.cat} · {fmt(volOf(t, null, "All India"))}
                     </span>
-                    {t.coordination && t.coordination.label !== "Organic" && (
-                      <div className="mt-1">
-                        <CoordinationInlineBadge coordination={t.coordination} compact />
-                      </div>
-                    )}
                   </div>
                   <div className="shrink-0 flex items-center gap-2" title={`Trend growth over ${range}: ${formatGrowthLabel(t.growth)}`}>
                     <Sparkline t={t} range={range} active={isHover} />
-                    <span className={`text-[11px] font-bold w-11 text-right tnum ${t.growth >= 0 ? "text-[#2F65D9]" : "text-gray-600"}`}>
+                    <span className={`text-[11px] font-bold w-11 text-right tnum ${t.growth >= 0 ? "text-[#2F65D9] dark:text-[#7AA4FF]" : "text-gray-600 dark:text-zinc-400"}`}>
                       {formatGrowthLabel(t.growth)}
                     </span>
                   </div>
@@ -391,7 +386,7 @@ export function TrendSidebar({
             })}
           </div>
 
-          <p className="text-[11px] text-gray-500 text-center mt-3 pt-2.5 border-t border-[#E6EAF2] font-medium">
+          <p className="text-[11px] text-gray-500 dark:text-zinc-400 text-center mt-3 pt-2.5 border-t border-[#E6EAF2] dark:border-[#212127] font-medium">
             Select trend to inspect report
           </p>
         </div>

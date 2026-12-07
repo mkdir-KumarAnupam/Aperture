@@ -629,6 +629,90 @@ def filter_recent_events(
     return kept
 
 
+_ORDINAL_PREFIX_RE = re.compile(r"(?<=[A-Za-z])(?=\d+(?:st|nd|rd|th)(?=[A-Z]|$))")
+_ORDINAL_BOUNDARY_RE = re.compile(r"(?<=\d)(?:st|nd|rd|th)(?=[A-Z])")
+_CAMEL_BOUNDARY_RE = re.compile(
+    r"(?<=[a-z0-9])(?=[A-Z])|(?<=[a-z])(?=[0-9])|(?<=[A-Z])(?=[A-Z][a-z])"
+)
+_HASHTAG_TRAILING_NOISE = frozenset({
+    "live", "update", "updates", "today", "official", "news",
+    "breaking", "trend", "trending", "alert",
+})
+_QUERY_FILLER_TOKENS = frozenset({
+    "a", "an", "the", "to", "of", "in", "on", "for", "at", "by", "from", "with",
+    "and", "or", "is", "are", "was", "were", "be", "has", "have",
+    "ki", "ka", "ke", "se", "ko", "me", "mein", "par", "hai", "aur",
+    "live", "update", "updates", "today", "official", "news", "breaking",
+    "trend", "trending", "ratify", "day", "1st", "2nd", "3rd", "4th",
+})
+
+
+def expand_trend_search_queries(label: str) -> dict:
+    """
+    Expand CamelCase/underscore India trend hashtags into natural search phrases
+    plus concise core fallback phrases for Reddit, Telegram, and YouTube.
+    """
+    raw = str(label or "").strip()
+    if not raw:
+        return {
+            "xQuery": "",
+            "spaced": "",
+            "primaryPhrase": "",
+            "fallbacks": [],
+            "isCompoundHashtag": False,
+        }
+
+    is_hashtag = raw.startswith("#")
+    body = raw.lstrip("#").replace("_", " ").replace("-", " ").strip() or raw
+    body = _ORDINAL_PREFIX_RE.sub(" ", body)
+    body = _ORDINAL_BOUNDARY_RE.sub(lambda m: m.group(0) + " ", body)
+    spaced = _CAMEL_BOUNDARY_RE.sub(" ", body)
+    spaced = re.sub(r"\s+", " ", spaced).strip() or body
+
+    tokens = spaced.split()
+    trimmed_tokens = list(tokens)
+    while len(trimmed_tokens) >= 3 and trimmed_tokens[-1].lower() in _HASHTAG_TRAILING_NOISE:
+        trimmed_tokens.pop()
+    primary_phrase = " ".join(trimmed_tokens) if len(trimmed_tokens) >= 2 else spaced
+
+    fallbacks: list[str] = []
+    seen_cf: set[str] = {primary_phrase.casefold()}
+
+    def _add_fb(candidate: str) -> None:
+        clean = re.sub(r"\s+", " ", candidate).strip()
+        if not clean:
+            return
+        cf = clean.casefold()
+        if cf in seen_cf:
+            return
+        seen_cf.add(cf)
+        fallbacks.append(clean)
+
+    if spaced.casefold() != primary_phrase.casefold():
+        _add_fb(spaced)
+
+    meaningful = [
+        tok for tok in trimmed_tokens
+        if tok.lower() not in _QUERY_FILLER_TOKENS and len(tok) >= 2
+    ]
+    if len(meaningful) >= 3:
+        _add_fb(f"{meaningful[0]} {' '.join(meaningful[-2:])}")
+        _add_fb(" ".join(meaningful[-2:]))
+        _add_fb(" ".join(meaningful[:2]))
+    elif len(meaningful) == 2:
+        cand = " ".join(meaningful)
+        if cand.casefold() != primary_phrase.casefold():
+            _add_fb(cand)
+
+    return {
+        "xQuery": raw,
+        "spaced": spaced,
+        "primaryPhrase": primary_phrase,
+        "fallbacks": fallbacks[:4],
+        "isCompoundHashtag": is_hashtag and len(tokens) >= 2,
+    }
+
+
 # ============================================================================
 # RAW DEBUGGING DUMP
 # ============================================================================

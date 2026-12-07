@@ -2087,8 +2087,54 @@ def _syndication_token(tweet_id: str) -> str:
     return (out + "".join(frac_chars)).replace("0", "") or "x"
 
 
+_STATUS_URL_RE = re.compile(
+    r"https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/[A-Za-z0-9_]{1,25}/status/(\d{10,22})",
+    re.IGNORECASE,
+)
+
+
+def extract_tweet_ids_from_events(events: list[dict] | None, max_ids: int = 12) -> list[str]:
+    """Extract unique numeric X/Twitter status IDs embedded in event URLs or text."""
+    if not events or max_ids <= 0:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _scan_str(s: object) -> None:
+        if not isinstance(s, str) or "status/" not in s:
+            return
+        for m in _STATUS_URL_RE.finditer(s):
+            tid = m.group(1)
+            if tid not in seen:
+                seen.add(tid)
+                found.append(tid)
+                if len(found) >= max_ids:
+                    return
+
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        urls = ev.get("urls") or ((ev.get("entities") or {}).get("urls") if isinstance(ev.get("entities"), dict) else [])
+        if isinstance(urls, list):
+            for u in urls:
+                if isinstance(u, str):
+                    _scan_str(u)
+                elif isinstance(u, dict):
+                    _scan_str(u.get("resolved") or u.get("url") or u.get("raw"))
+                if len(found) >= max_ids:
+                    return found
+        content = ev.get("content") if isinstance(ev.get("content"), dict) else {}
+        _scan_str(content.get("text"))
+        if len(found) >= max_ids:
+            return found
+        _scan_str(content.get("title"))
+        if len(found) >= max_ids:
+            return found
+    return found
+
+
 async def _fetch_syndication_tweet_async(tweet_id: str) -> SimpleNamespace | None:
-    """Hydrate referenced quote/reply tweets unauthenticated to avoid burning X session quota."""
+    """Hydrate referenced or embedded tweets unauthenticated to avoid burning X session quota."""
     clean_id = str(tweet_id or "").strip()
     if clean_id.startswith("x:"):
         clean_id = clean_id[2:]
@@ -2107,6 +2153,17 @@ async def _fetch_syndication_tweet_async(tweet_id: str) -> SimpleNamespace | Non
             if not isinstance(raw, dict) or not raw.get("id_str"):
                 return None
             user_raw = raw.get("user") if isinstance(raw.get("user"), dict) else {}
+            entities = raw.get("entities") if isinstance(raw.get("entities"), dict) else {}
+            url_objs = [
+                u.get("expanded_url") or u.get("url")
+                for u in (entities.get("urls") or [])
+                if isinstance(u, dict) and (u.get("expanded_url") or u.get("url"))
+            ]
+            hashtags = [
+                h.get("text")
+                for h in (entities.get("hashtags") or [])
+                if isinstance(h, dict) and h.get("text")
+            ]
             return SimpleNamespace(
                 id=raw.get("id_str"),
                 text=raw.get("text") or "",
@@ -2120,14 +2177,20 @@ async def _fetch_syndication_tweet_async(tweet_id: str) -> SimpleNamespace | Non
                 bookmark_count=None,
                 view_count=None,
                 lang=raw.get("lang"),
-                hashtags=[],
+                hashtags=hashtags,
                 media=None,
-                urls=[],
+                urls=url_objs,
                 user=_adapt_twitterapi_io_user({
                     "id": user_raw.get("id_str"),
                     "userName": user_raw.get("screen_name"),
                     "name": user_raw.get("name"),
+                    "description": user_raw.get("description"),
+                    "location": user_raw.get("location"),
+                    "followers": user_raw.get("followers_count"),
+                    "following": user_raw.get("friends_count"),
+                    "createdAt": user_raw.get("created_at"),
                     "isBlueVerified": user_raw.get("is_blue_verified"),
+                    "verified": user_raw.get("verified"),
                     "profilePicture": user_raw.get("profile_image_url_https"),
                 }) if user_raw else None,
                 in_reply_to=None,
@@ -2140,6 +2203,91 @@ async def _fetch_syndication_tweet_async(tweet_id: str) -> SimpleNamespace | Non
             )
     except Exception:
         return None
+
+
+async def hydrate_syndication_tweets(
+    tweet_ids: list[str],
+    keyword: str,
+    limit: int = 12,
+) -> dict:
+    """
+    Hydrate a list of X tweet IDs harvested from cross-platform embeds using the free
+    cookie-free cdn.syndication.twimg.com endpoint.
+    """
+    clean_ids: list[str] = []
+    seen_in: set[str] = set()
+    for raw_id in tweet_ids or []:
+        tid = str(raw_id or "").strip()
+        if tid.startswith("x:"):
+            tid = tid[2:]
+        if tid.isdigit() and tid not in seen_in:
+            seen_in.add(tid)
+            clean_ids.append(tid)
+            if len(clean_ids) >= max(1, min(int(limit or 12), 30)):
+                break
+
+    if not clean_ids:
+        return {
+            "status": "success_empty",
+            "events": [],
+            "authorProfiles": [],
+            "pagination": {
+                "requestedLimit": limit,
+                "primaryResultsReturned": 0,
+                "relationshipRecordsCollected": 0,
+                "recordsCollected": 0,
+                "pagesFetched": 0,
+                "hasMore": False,
+                "stoppedBecause": "no_more_results",
+            },
+        }
+
+    sem = asyncio.Semaphore(4)
+
+    async def _fetch_one(tid: str):
+        async with sem:
+            return await _fetch_syndication_tweet_async(tid)
+
+    tweets = await asyncio.gather(*[_fetch_one(tid) for tid in clean_ids], return_exceptions=True)
+
+    raw_events: list[dict] = []
+    profiles_by_id: dict[str, dict] = {}
+    for tweet_ns in tweets:
+        if isinstance(tweet_ns, Exception) or tweet_ns is None:
+            continue
+        ev = _normalize_tweet(tweet_ns, keyword or "India", "syndication_harvest")
+        raw_events.append(ev)
+        user_obj = getattr(tweet_ns, "user", None)
+        if user_obj is not None and getattr(user_obj, "id", None):
+            prof_payload = _build_x_author_profile_payload(user_obj)
+            prof_list = prof_payload.get("authorProfiles") if isinstance(prof_payload, dict) else None
+            prof = prof_list[0] if isinstance(prof_list, list) and prof_list else None
+            aid = prof.get("authorId") if isinstance(prof, dict) else None
+            if aid and aid not in profiles_by_id:
+                profiles_by_id[aid] = prof
+
+    events = filter_recent_events(raw_events)
+    active_author_ids = {
+        ev.get("author", {}).get("authorId")
+        for ev in events
+        if isinstance(ev.get("author"), dict) and ev["author"].get("authorId")
+    }
+    author_profiles = [p for aid, p in profiles_by_id.items() if aid in active_author_ids]
+
+    return {
+        "status": "success" if events else "success_empty",
+        "events": events,
+        "authorProfiles": author_profiles,
+        "pagination": {
+            "requestedLimit": limit,
+            "primaryResultsReturned": len(events),
+            "relationshipRecordsCollected": 0,
+            "recordsCollected": len(events),
+            "pagesFetched": len(clean_ids),
+            "hasMore": False,
+            "stoppedBecause": "no_more_results",
+        },
+    }
 
 
 async def fetch_x_tweets(

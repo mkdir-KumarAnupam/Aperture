@@ -4,9 +4,10 @@ Cookie-free multi-source trend discovery for India.
 Zero-cost, zero-login trend discovery layers used automatically when X/Twitter
 cookies are locked, cooling, or unset (or always when TREND_DISCOVERY_MODE=cookie_free):
 1. GetDayTrends India HTML mirror (https://getdaytrends.com/india/)
-2. Google Trends India RSS feed (https://trends.google.com/trending/rss?geo=IN)
-3. Reddit hot Indian subreddits (via fetch_subreddit + Arctic Shift fallback)
-4. Telegram public Indian news/tech channels (via t.me/s/ web preview fallback)
+2. Trends24 India hourly timeline mirror (https://trends24.in/india/)
+3. Google Trends India RSS feed (https://trends.google.com/trending/rss?geo=IN)
+4. Reddit hot Indian subreddits (via fetch_subreddit + Arctic Shift fallback)
+5. Telegram public Indian news/tech channels (via t.me/s/ web preview fallback)
 
 Production rules:
 - Real observed upstream topics only; never fabricate mock trends or synthetic volumes.
@@ -46,6 +47,7 @@ _HTTP_HEADERS = {
 }
 
 GETDAYTRENDS_INDIA_URL = "https://getdaytrends.com/india/"
+TRENDS24_INDIA_URL = "https://trends24.in/india/"
 GOOGLE_TRENDS_INDIA_RSS_URL = "https://trends.google.com/trending/rss?geo=IN"
 
 _GOOGLE_NS = {"ht": "https://trends.google.com/trending/rss"}
@@ -144,6 +146,134 @@ def parse_getdaytrends_html(page_html: str, limit: int = 25, observed_at: str | 
     return trends
 
 
+def parse_trends24_html(
+    page_html: str,
+    limit: int = 40,
+    hours_window: int = 8,
+    observed_at: str | None = None,
+) -> list[dict]:
+    """
+    Parse ranked hourly India X trends from Trends24 HTML (https://trends24.in/india/).
+    Aggregates recent hourly snapshots so both current rankers and persistent
+    earlier-today trends are surfaced without hitting rate limits.
+    """
+    if not page_html:
+        return []
+    now = observed_at or _utc_now()
+    cards: list[tuple[str | None, str]] = re.findall(
+        r"<div[^>]*class=[\"']?[^\"'>]*list-container[^\"'>]*[\"']?[^>]*>.*?"
+        r"(?:data-timestamp=[\"']?([0-9.]+)[\"']?[^>]*>)?.*?"
+        r"<ol[^>]*class=[\"']?[^\"'>]*trend-card__list[^\"'>]*[\"']?[^>]*>(.*?)</ol>",
+        page_html,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not cards:
+        raw_lists = re.findall(
+            r"<ol[^>]*class=[\"']?[^\"'>]*trend-card__list[^\"'>]*[\"']?[^>]*>(.*?)</ol>",
+            page_html,
+            re.IGNORECASE | re.DOTALL,
+        )
+        cards = [(None, ol_html) for ol_html in raw_lists]
+
+    if not cards:
+        return []
+
+    agg: dict[str, dict] = {}
+    for card_idx, (ts_raw, ol_html) in enumerate(cards[: max(1, hours_window)]):
+        card_observed = now
+        if ts_raw:
+            try:
+                ts_num = float(ts_raw)
+                if ts_num > 1_000_000_000:
+                    card_observed = (
+                        datetime.fromtimestamp(ts_num, tz=timezone.utc)
+                        .isoformat()
+                        .replace("+00:00", "Z")
+                    )
+            except (TypeError, ValueError, OSError):
+                pass
+
+        items = re.findall(r"<li[^>]*>(.*?)</li>", ol_html, re.IGNORECASE | re.DOTALL)
+        for item_idx, li_html in enumerate(items, start=1):
+            link_match = re.search(
+                r"<a[^>]*class=[\"']?[^\"'>]*trend-link[^\"'>]*[\"']?[^>]*>(.*?)</a>",
+                li_html,
+                re.IGNORECASE | re.DOTALL,
+            ) or re.search(r"<a[^>]*>(.*?)</a>", li_html, re.IGNORECASE | re.DOTALL)
+            if not link_match:
+                continue
+            raw_label = re.sub(r"<[^>]+>", "", link_match.group(1))
+            label = html.unescape(unquote(raw_label)).strip()
+            if not label or len(label) < 2:
+                continue
+
+            vol: int | None = None
+            count_match = re.search(
+                r"<span[^>]*class=[\"']?[^\"'>]*tweet-count[^\"'>]*[\"']?[^>]*>(.*?)</span>",
+                li_html,
+                re.IGNORECASE | re.DOTALL,
+            )
+            data_count_match = re.search(
+                r"data-count=[\"']?(\d+)[\"']?",
+                li_html,
+                re.IGNORECASE,
+            )
+            if data_count_match:
+                try:
+                    dc = int(data_count_match.group(1))
+                    if dc > 0:
+                        vol = dc
+                except ValueError:
+                    pass
+            if vol is None and count_match:
+                cnt_txt = re.sub(r"<[^>]+>", " ", html.unescape(count_match.group(1)))
+                vol = _parse_compact_volume(cnt_txt)
+
+            key = label.casefold()
+            existing = agg.get(key)
+            if existing is None:
+                agg[key] = {
+                    "label": label,
+                    "in_latest": card_idx == 0,
+                    "hours_seen": 1,
+                    "latest_rank": item_idx if card_idx == 0 else 999,
+                    "best_rank": item_idx,
+                    "volume": vol,
+                    "observed_at": card_observed,
+                }
+            else:
+                existing["hours_seen"] += 1
+                existing["best_rank"] = min(existing["best_rank"], item_idx)
+                if card_idx == 0 and not existing["in_latest"]:
+                    existing["in_latest"] = True
+                    existing["latest_rank"] = item_idx
+                    existing["observed_at"] = card_observed
+                if vol is not None and (existing["volume"] is None or vol > existing["volume"]):
+                    existing["volume"] = vol
+
+    def _rank_key(entry: dict) -> tuple:
+        in_latest = 1 if entry["in_latest"] else 0
+        sustained = 1 if entry["hours_seen"] >= 2 else 0
+        base_rank = entry["latest_rank"] if entry["in_latest"] else entry["best_rank"]
+        score = max(0, 60 - base_rank) + min(entry["hours_seen"], 8) * 7
+        return (in_latest, sustained, score, entry["volume"] or 0)
+
+    ranked = sorted(agg.values(), key=_rank_key, reverse=True)[:limit]
+    return [
+        {
+            "platform": "x",
+            "source": "trends24",
+            "label": entry["label"],
+            "volume": entry["volume"],
+            "volumeSource": "trends24" if entry["volume"] is not None else None,
+            "rank": idx,
+            "hoursSeen": entry["hours_seen"],
+            "observedAt": entry["observed_at"],
+        }
+        for idx, entry in enumerate(ranked, start=1)
+    ]
+
+
 def parse_google_trends_rss(rss_xml: str, limit: int = 25, observed_at: str | None = None) -> list[dict]:
     """Parse real-time India search trends from Google Trends RSS."""
     if not rss_xml:
@@ -175,6 +305,134 @@ def parse_google_trends_rss(rss_xml: str, limit: int = 25, observed_at: str | No
         if len(trends) >= limit:
             break
     return trends
+
+
+def parse_trends24_html(
+    page_html: str,
+    limit: int = 40,
+    hours_window: int = 8,
+    observed_at: str | None = None,
+) -> list[dict]:
+    """
+    Parse ranked hourly India X trends from Trends24 HTML (https://trends24.in/india/).
+    Aggregates recent hourly snapshots so both current rankers and persistent
+    earlier-today trends are surfaced without hitting rate limits.
+    """
+    if not page_html:
+        return []
+    now = observed_at or _utc_now()
+    cards: list[tuple[str | None, str]] = re.findall(
+        r"<div[^>]*class=[\"']?[^\"'>]*list-container[^\"'>]*[\"']?[^>]*>.*?"
+        r"(?:data-timestamp=[\"']?([0-9.]+)[\"']?[^>]*>)?.*?"
+        r"<ol[^>]*class=[\"']?[^\"'>]*trend-card__list[^\"'>]*[\"']?[^>]*>(.*?)</ol>",
+        page_html,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not cards:
+        raw_lists = re.findall(
+            r"<ol[^>]*class=[\"']?[^\"'>]*trend-card__list[^\"'>]*[\"']?[^>]*>(.*?)</ol>",
+            page_html,
+            re.IGNORECASE | re.DOTALL,
+        )
+        cards = [(None, ol_html) for ol_html in raw_lists]
+
+    if not cards:
+        return []
+
+    agg: dict[str, dict] = {}
+    for card_idx, (ts_raw, ol_html) in enumerate(cards[: max(1, hours_window)]):
+        card_observed = now
+        if ts_raw:
+            try:
+                ts_num = float(ts_raw)
+                if ts_num > 1_000_000_000:
+                    card_observed = (
+                        datetime.fromtimestamp(ts_num, tz=timezone.utc)
+                        .isoformat()
+                        .replace("+00:00", "Z")
+                    )
+            except (TypeError, ValueError, OSError):
+                pass
+
+        items = re.findall(r"<li[^>]*>(.*?)</li>", ol_html, re.IGNORECASE | re.DOTALL)
+        for item_idx, li_html in enumerate(items, start=1):
+            link_match = re.search(
+                r"<a[^>]*class=[\"']?[^\"'>]*trend-link[^\"'>]*[\"']?[^>]*>(.*?)</a>",
+                li_html,
+                re.IGNORECASE | re.DOTALL,
+            ) or re.search(r"<a[^>]*>(.*?)</a>", li_html, re.IGNORECASE | re.DOTALL)
+            if not link_match:
+                continue
+            raw_label = re.sub(r"<[^>]+>", "", link_match.group(1))
+            label = html.unescape(unquote(raw_label)).strip()
+            if not label or len(label) < 2:
+                continue
+
+            vol: int | None = None
+            count_match = re.search(
+                r"<span[^>]*class=[\"']?[^\"'>]*tweet-count[^\"'>]*[\"']?[^>]*>(.*?)</span>",
+                li_html,
+                re.IGNORECASE | re.DOTALL,
+            )
+            data_count_match = re.search(
+                r"data-count=[\"']?(\d+)[\"']?",
+                li_html,
+                re.IGNORECASE,
+            )
+            if data_count_match:
+                try:
+                    dc = int(data_count_match.group(1))
+                    if dc > 0:
+                        vol = dc
+                except ValueError:
+                    pass
+            if vol is None and count_match:
+                cnt_txt = re.sub(r"<[^>]+>", " ", html.unescape(count_match.group(1)))
+                vol = _parse_compact_volume(cnt_txt)
+
+            key = label.casefold()
+            existing = agg.get(key)
+            if existing is None:
+                agg[key] = {
+                    "label": label,
+                    "in_latest": card_idx == 0,
+                    "hours_seen": 1,
+                    "latest_rank": item_idx if card_idx == 0 else 999,
+                    "best_rank": item_idx,
+                    "volume": vol,
+                    "observed_at": card_observed,
+                }
+            else:
+                existing["hours_seen"] += 1
+                existing["best_rank"] = min(existing["best_rank"], item_idx)
+                if card_idx == 0 and not existing["in_latest"]:
+                    existing["in_latest"] = True
+                    existing["latest_rank"] = item_idx
+                    existing["observed_at"] = card_observed
+                if vol is not None and (existing["volume"] is None or vol > existing["volume"]):
+                    existing["volume"] = vol
+
+    def _rank_key(entry: dict) -> tuple:
+        in_latest = 1 if entry["in_latest"] else 0
+        sustained = 1 if entry["hours_seen"] >= 2 else 0
+        base_rank = entry["latest_rank"] if entry["in_latest"] else entry["best_rank"]
+        score = max(0, 60 - base_rank) + min(entry["hours_seen"], 8) * 7
+        return (in_latest, sustained, score, entry["volume"] or 0)
+
+    ranked = sorted(agg.values(), key=_rank_key, reverse=True)[:limit]
+    return [
+        {
+            "platform": "x",
+            "source": "trends24",
+            "label": entry["label"],
+            "volume": entry["volume"],
+            "volumeSource": "trends24" if entry["volume"] is not None else None,
+            "rank": idx,
+            "hoursSeen": entry["hours_seen"],
+            "observedAt": entry["observed_at"],
+        }
+        for idx, entry in enumerate(ranked, start=1)
+    ]
 
 
 _EDGE_STOPWORDS = frozenset({
@@ -265,6 +523,13 @@ async def fetch_getdaytrends_india(limit: int = 25) -> list[dict]:
         resp = await client.get(GETDAYTRENDS_INDIA_URL)
         resp.raise_for_status()
         return parse_getdaytrends_html(resp.text, limit=limit)
+
+
+async def fetch_trends24_india(limit: int = 40, hours_window: int = 8) -> list[dict]:
+    async with httpx.AsyncClient(headers=_HTTP_HEADERS, timeout=12.0, follow_redirects=True) as client:
+        resp = await client.get(TRENDS24_INDIA_URL)
+        resp.raise_for_status()
+        return parse_trends24_html(resp.text, limit=limit, hours_window=hours_window)
 
 
 async def fetch_google_trends_india(limit: int = 25) -> list[dict]:
@@ -416,29 +681,33 @@ async def discover_trends(mode: str = "auto", limit: int = 20) -> dict:
         else:
             warnings.append("x_pool_unavailable_or_cooling")
 
-    # 2. Free cookie-less sources (GetDayTrends India + Google Trends RSS + Reddit/Telegram Topics)
+    # 2. Free cookie-less sources (GetDayTrends India + Trends24 India Timeline + Google Trends RSS + Reddit/Telegram)
     if clean_mode != "x_only" and len(collected) < limit:
-        web_task_gdt = fetch_getdaytrends_india(limit=limit)
+        web_task_gdt = fetch_getdaytrends_india(limit=max(limit, 25))
+        web_task_t24 = fetch_trends24_india(limit=max(limit * 2, 40))
         web_task_gtr = fetch_google_trends_india(limit=limit)
         rd_task = fetch_reddit_trending_topics(limit=limit)
         tg_task = fetch_telegram_trending_topics(limit=limit)
 
-        gdt_res, gtr_res, rd_res, tg_res = await asyncio.gather(
+        gdt_res, t24_res, gtr_res, rd_res, tg_res = await asyncio.gather(
             web_task_gdt,
+            web_task_t24,
             web_task_gtr,
             rd_task,
             tg_task,
             return_exceptions=True,
         )
 
-        # Blend quotas proportionally so every healthy fallback source contributes cross-platform topics
         gdt_list = gdt_res if isinstance(gdt_res, list) else []
+        t24_list = t24_res if isinstance(t24_res, list) else []
         gtr_list = gtr_res if isinstance(gtr_res, list) else []
         rd_list = rd_res if isinstance(rd_res, list) else []
         tg_list = tg_res if isinstance(tg_res, list) else []
 
         if isinstance(gdt_res, Exception):
             warnings.append(f"getdaytrends_failed: {gdt_res}")
+        if isinstance(t24_res, Exception):
+            warnings.append(f"trends24_failed: {t24_res}")
         if isinstance(gtr_res, Exception):
             warnings.append(f"google_trends_failed: {gtr_res}")
         if isinstance(rd_res, Exception):
@@ -446,22 +715,30 @@ async def discover_trends(mode: str = "auto", limit: int = 20) -> dict:
         if isinstance(tg_res, Exception):
             warnings.append(f"telegram_topics_failed: {tg_res}")
 
+        # Prioritize India X trend mirrors (GetDayTrends + Trends24 ~70%) while preserving cross-platform floor
         remaining = limit - len(collected)
-        gdt_quota = max(1, remaining // 2)
-        gtr_quota = max(1, remaining // 4)
-        social_quota = max(1, (remaining - gdt_quota - gtr_quota + 1) // 2)
+        gtr_quota = 1 if remaining <= 7 else max(1, round(remaining * 0.15))
+        rd_quota = 1 if remaining <= 7 else max(1, round(remaining * 0.10))
+        tg_quota = 1 if remaining <= 7 else max(1, round(remaining * 0.05))
+        x_india_budget = max(1, remaining - gtr_quota - rd_quota - tg_quota)
 
-        _append_batch(gdt_list, "getdaytrends", max_take=gdt_quota)
+        gdt_cap = x_india_budget if not t24_list else max(1, round(x_india_budget * 0.65))
+        gdt_taken = _append_batch(gdt_list, "getdaytrends", max_take=gdt_cap)
+        t24_remaining = max(0, x_india_budget - gdt_taken)
+        if t24_remaining > 0 and len(collected) < limit:
+            _append_batch(t24_list, "trends24", max_take=t24_remaining)
+
         if len(collected) < limit:
             _append_batch(gtr_list, "google_trends_rss", max_take=gtr_quota)
         if len(collected) < limit:
-            _append_batch(rd_list, "reddit_hot", max_take=social_quota)
+            _append_batch(rd_list, "reddit_hot", max_take=rd_quota)
         if len(collected) < limit:
-            _append_batch(tg_list, "telegram_channels", max_take=social_quota)
+            _append_batch(tg_list, "telegram_channels", max_take=tg_quota)
 
-        # Backfill any remaining capacity if any tier fell short
+        # Backfill any remaining capacity prioritizing GetDayTrends & Trends24 India timeline
         for batch, name in (
             (gdt_list, "getdaytrends"),
+            (t24_list, "trends24"),
             (gtr_list, "google_trends_rss"),
             (rd_list, "reddit_hot"),
             (tg_list, "telegram_channels"),

@@ -136,7 +136,7 @@ export const TrendChart = memo(function TrendChart({
     svg.appendChild(defs);
 
     const platforms: Array<{ id: string; c: string; slug: string }> = [
-      { id: "X (Twitter)", c: "#0f1419", slug: "X" },
+      { id: "X (Twitter)", c: "var(--chart-x-stroke)", slug: "X" },
       { id: "Reddit", c: "#FF4500", slug: "Reddit" },
       { id: "Telegram", c: "#24A1DE", slug: "Telegram" },
       { id: "YouTube", c: "#FF0000", slug: "YouTube" },
@@ -152,8 +152,8 @@ export const TrendChart = memo(function TrendChart({
       x2: "0",
       y2: "1",
     });
-    const areaColor = activePlatformMeta ? activePlatformMeta.c : "#2F65D9";
-    areaGrad.appendChild(el("stop", { offset: "0%", "stop-color": areaColor, "stop-opacity": "0.14" }));
+    const areaColor = activePlatformMeta ? activePlatformMeta.c : "var(--ap-brand)";
+    areaGrad.appendChild(el("stop", { offset: "0%", "stop-color": areaColor, "stop-opacity": "0.18" }));
     areaGrad.appendChild(el("stop", { offset: "100%", "stop-color": areaColor, "stop-opacity": "0.0" }));
     defs.appendChild(areaGrad);
 
@@ -230,7 +230,7 @@ export const TrendChart = memo(function TrendChart({
             y: String(T),
             width: String(rw),
             height: String(H),
-            fill: "#f8fafc",
+            fill: "var(--chart-muted-band)",
             opacity: "0.9",
           })
         );
@@ -240,7 +240,7 @@ export const TrendChart = memo(function TrendChart({
             x2: String(rx + rw),
             y1: String(ZERO_Y),
             y2: String(ZERO_Y),
-            stroke: "#cbd5e1",
+            stroke: "var(--chart-axis)",
             "stroke-width": "1.5",
             "stroke-dasharray": "4 4",
           })
@@ -251,7 +251,7 @@ export const TrendChart = memo(function TrendChart({
             y: String(T + H / 2),
             "text-anchor": "middle",
             "font-size": "10.5",
-            fill: "#64748b",
+            fill: "var(--chart-axis-text)",
             "font-weight": "600",
           });
           missTxt.textContent = "No sample collected";
@@ -269,7 +269,7 @@ export const TrendChart = memo(function TrendChart({
           x2: L + W,
           y1: y(g),
           y2: y(g),
-          stroke: g === 0 ? "#e2e8f0" : "#f1f5f9",
+          stroke: g === 0 ? "var(--chart-axis)" : "var(--chart-grid)",
           "stroke-width": g === 0 ? 1.5 : 1.25,
         })
       );
@@ -278,7 +278,7 @@ export const TrendChart = memo(function TrendChart({
         y: y(g) + 4,
         "text-anchor": "end",
         "font-size": 11,
-        fill: "#64748b",
+        fill: "var(--chart-axis-text)",
         "font-weight": "500",
       });
       tx.textContent = g === 0 ? "0" : `${g} pts`;
@@ -294,7 +294,7 @@ export const TrendChart = memo(function TrendChart({
           x2: x(i),
           y1: T,
           y2: ZERO_Y,
-          stroke: "#f1f5f9",
+          stroke: "var(--chart-grid)",
           "stroke-width": 1.25,
         })
       );
@@ -303,7 +303,7 @@ export const TrendChart = memo(function TrendChart({
         y: 282,
         "text-anchor": "middle",
         "font-size": 11,
-        fill: "#64748b",
+        fill: "var(--chart-axis-text)",
         "font-weight": "500",
       });
       tx.textContent = labels[i];
@@ -317,7 +317,7 @@ export const TrendChart = memo(function TrendChart({
           y: T,
           width: L + W - x(n - 1),
           height: H,
-          fill: "#f8fafc",
+          fill: "var(--chart-muted-band)",
           rx: 4,
         })
       );
@@ -325,7 +325,7 @@ export const TrendChart = memo(function TrendChart({
         x: x(n - 1) + 10,
         y: T + 15,
         "font-size": 10,
-        fill: "#64748b",
+        fill: "var(--chart-axis-text)",
         "font-weight": "700",
         "letter-spacing": "0.08em",
       });
@@ -486,7 +486,7 @@ export const TrendChart = memo(function TrendChart({
         cy: String(lastY),
         r: "4.2",
         fill: areaColor,
-        stroke: "#ffffff",
+        stroke: "var(--chart-dot-ring)",
         "stroke-width": "1.5",
         opacity: "0",
         style: "transition: opacity 0.5s ease 1s; pointer-events: none;",
@@ -507,7 +507,7 @@ export const TrendChart = memo(function TrendChart({
       x2: "0",
       y1: String(T),
       y2: String(ZERO_Y),
-      stroke: "#cbd5e1",
+      stroke: "var(--chart-axis)",
       "stroke-width": "1.5",
       "stroke-dasharray": "4 4",
       opacity: "0",
@@ -519,7 +519,7 @@ export const TrendChart = memo(function TrendChart({
       const dot = el("circle", {
         r: "4.2",
         fill: p.c,
-        stroke: "#fff",
+        stroke: "var(--chart-dot-ring)",
         "stroke-width": "1.75",
         opacity: "0",
         style: "transition: opacity 120ms ease; pointer-events: none;",
@@ -533,7 +533,7 @@ export const TrendChart = memo(function TrendChart({
       activeIdxRef.current = clamped;
       hv.setAttribute("x1", String(x(clamped)));
       hv.setAttribute("x2", String(x(clamped)));
-      hv.setAttribute("stroke", isPinned ? "#2F65D9" : "#cbd5e1");
+      hv.setAttribute("stroke", isPinned ? "var(--ap-brand)" : "var(--chart-axis)");
       hv.setAttribute("stroke-dasharray", isPinned ? "none" : "4 4");
       hv.setAttribute("opacity", "1");
 
@@ -542,7 +542,7 @@ export const TrendChart = memo(function TrendChart({
 
       if (isBucketMissing) {
         dots.forEach((d) => d.setAttribute("opacity", "0"));
-        tooltipRows = `<p class="text-[11px] text-gray-500 mt-1">No data collected in this window</p>`;
+        tooltipRows = `<p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-1">No data collected in this window</p>`;
       } else {
         platforms.forEach((p, pIdx) => {
           const val = seriesData[pIdx][clamped];
@@ -560,12 +560,12 @@ export const TrendChart = memo(function TrendChart({
           const rawText = hasRaw ? `${rawCount} post${rawCount === 1 ? "" : "s"}` : "";
           const valueHtml =
             focusedIdx >= 0 && focusedIdx !== pIdx && hasRaw
-              ? `<span class="text-gray-500 font-medium">${rawText}</span>`
+              ? `<span class="text-gray-500 dark:text-zinc-400 font-medium">${rawText}</span>`
               : hasRaw
-                ? `<span class="text-gray-500 font-medium">${rawText} · </span>${idxStr} pts`
+                ? `<span class="text-gray-500 dark:text-zinc-400 font-medium">${rawText} · </span>${idxStr} pts`
                 : `${idxStr} pts`;
-          const rowHighlight = focusedIdx === pIdx ? "font-semibold text-gray-900" : "text-gray-600";
-          tooltipRows += `<div class="flex justify-between items-center gap-4 mt-1.5 text-[11px]"><span class="flex items-center gap-1.5 ${rowHighlight}"><span class="w-2 h-1.5 rounded-xs" style="background:${p.c}"></span> ${p.id}</span><span class="font-bold text-gray-900 tnum">${valueHtml}</span></div>`;
+          const rowHighlight = focusedIdx === pIdx ? "font-semibold text-gray-900 dark:text-zinc-100" : "text-gray-600 dark:text-zinc-300";
+          tooltipRows += `<div class="flex justify-between items-center gap-4 mt-1.5 text-[11px]"><span class="flex items-center gap-1.5 ${rowHighlight}"><span class="w-2 h-1.5 rounded-xs" style="background:${p.c}"></span> ${p.id}</span><span class="font-bold text-gray-900 dark:text-zinc-100 tnum">${valueHtml}</span></div>`;
         });
       }
 
@@ -580,9 +580,9 @@ export const TrendChart = memo(function TrendChart({
       setTip({
         x: computedX,
         y: computedY,
-        html: `<div class="flex items-center justify-between gap-3 mb-1.5 border-b border-gray-100 pb-1.5"><p class="font-bold text-gray-700">${lbl}${
-          clamped >= n ? ' <span class="text-[#2F65D9] font-medium ml-1">· Predicted</span>' : ""
-        }</p>${isPinned ? '<span class="text-[9.5px] font-bold uppercase tracking-wider text-[#2F65D9] bg-blue-50 px-1.5 py-0.5 rounded">Pinned</span>' : ""}</div>${tooltipRows}`,
+        html: `<div class="flex items-center justify-between gap-3 mb-1.5 border-b border-gray-100 dark:border-zinc-700 pb-1.5"><p class="font-bold text-gray-700 dark:text-zinc-200">${lbl}${
+          clamped >= n ? ' <span class="text-[#2F65D9] dark:text-[#7AA4FF] font-medium ml-1">· Predicted</span>' : ""
+        }</p>${isPinned ? '<span class="text-[9.5px] font-bold uppercase tracking-wider text-[#2F65D9] dark:text-blue-300 bg-blue-50 dark:bg-blue-950/70 px-1.5 py-0.5 rounded">Pinned</span>' : ""}</div>${tooltipRows}`,
       });
     };
 
@@ -618,7 +618,7 @@ export const TrendChart = memo(function TrendChart({
         setTip({
           x: ev.clientX - host.left,
           y: ev.clientY - host.top,
-          html: `<p class="font-bold text-gray-900 mb-1">${e.t}</p><p class="text-gray-600">${labels[i]} · <span class="text-[#2F65D9] font-semibold">${e.v}</span></p><p class="text-[10px] text-gray-400 mt-1">Click marker to pin breakdown</p>`,
+          html: `<p class="font-bold text-gray-900 dark:text-zinc-100 mb-1">${e.t}</p><p class="text-gray-600 dark:text-zinc-300">${labels[i]} · <span class="text-[#2F65D9] dark:text-[#7AA4FF] font-semibold">${e.v}</span></p><p class="text-[10px] text-gray-400 dark:text-zinc-500 mt-1">Click marker to pin breakdown</p>`,
         });
       });
       m.addEventListener("mouseleave", () => {
@@ -737,7 +737,7 @@ export const TrendChart = memo(function TrendChart({
   const projectedDailyMentions = topic?.forecastData?.projectedDailyMentions ?? fallbackDaily;
 
   const legendItems = [
-    { slug: "X", label: "X (Twitter)", color: "#0f1419" },
+    { slug: "X", label: "X (Twitter)", color: "var(--chart-x-stroke)" },
     { slug: "Reddit", label: "Reddit", color: "#FF4500" },
     { slug: "Telegram", label: "Telegram", color: "#24A1DE" },
     { slug: "YouTube", label: "YouTube", color: "#FF0000" },
@@ -756,29 +756,29 @@ export const TrendChart = memo(function TrendChart({
     <>
       {forecast && (
         <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 mb-4">
-          <div className="bg-[#F4F6FA] border border-[#DCE2EC] px-3 py-1.5 rounded-xl flex items-center gap-2.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]">
+          <div className="bg-[#F4F6FA] dark:bg-[#141418] border border-[#DCE2EC] dark:border-[#25252C] px-3 py-1.5 rounded-xl flex items-center gap-2.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]">
             <span className="flex items-center h-full">
               <svg width="18" height="11" className="overflow-visible">
-                <polyline points={peakSpark} fill="none" stroke="#2F65D9" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <polyline points={peakSpark} fill="none" stroke="var(--ap-brand)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </span>
-            <span className="text-[#2F65D9] font-bold text-[10.5px] uppercase tracking-[0.06em]">
+            <span className="text-[#2F65D9] dark:text-[#7AA4FF] font-bold text-[10.5px] uppercase tracking-[0.06em]">
               Projected Peak:
             </span>
-            <span className="text-gray-900 font-bold text-[12px] tnum">
+            <span className="text-gray-900 dark:text-zinc-100 font-bold text-[12px] tnum">
               {forecastPeakIndex} PTS
             </span>
           </div>
-          <div className="bg-[#F4F6FA] border border-[#DCE2EC] px-3 py-1.5 rounded-xl flex items-center gap-2.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]">
+          <div className="bg-[#F4F6FA] dark:bg-[#141418] border border-[#DCE2EC] dark:border-[#25252C] px-3 py-1.5 rounded-xl flex items-center gap-2.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]">
             <span className="flex items-center h-full">
               <svg width="18" height="11" className="overflow-visible">
-                <polyline points={volSpark} fill="none" stroke="#2F65D9" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                <polyline points={volSpark} fill="none" stroke="var(--ap-brand)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </span>
-            <span className="text-[#2F65D9] font-bold text-[10.5px] uppercase tracking-[0.06em]">
+            <span className="text-[#2F65D9] dark:text-[#7AA4FF] font-bold text-[10.5px] uppercase tracking-[0.06em]">
               Projected:
             </span>
-            <span className="text-gray-900 font-bold text-[12px] tnum">
+            <span className="text-gray-900 dark:text-zinc-100 font-bold text-[12px] tnum">
               {fmt(projectedDailyMentions)} MENTIONS/DAY
             </span>
           </div>
@@ -790,7 +790,7 @@ export const TrendChart = memo(function TrendChart({
         className="relative trends-plate-3d rounded-2xl px-2 sm:px-4 pt-3.5 pb-3 interactive-card"
       >
         {/* Interactive Platform Legend & Pin / Coverage Status */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2 mb-1 border-b border-[#E6EAF2]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2 mb-1 border-b border-[#E6EAF2] dark:border-[#212127]">
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Highlight or isolate platform curve">
             {legendItems.map((item) => {
               const active = focusedPlatform === item.slug;
@@ -810,12 +810,12 @@ export const TrendChart = memo(function TrendChart({
                   aria-pressed={active}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border active:scale-[0.97] transition-[transform,background-color,border-color,color,box-shadow] duration-150 ${
                     active
-                      ? "bg-[#F4F6FA] border-[#CFD8E6] text-gray-950 shadow-2xs"
+                      ? "bg-[#F4F6FA] dark:bg-[#1C1C24] border-[#CFD8E6] dark:border-[#33333D] text-gray-950 dark:text-zinc-100 shadow-2xs"
                       : isPreview
-                        ? "bg-[#F4F6FA]/80 border-[#DCE2EC] text-gray-950"
+                        ? "bg-[#F4F6FA]/80 dark:bg-[#19191F] border-[#DCE2EC] dark:border-[#2B2B33] text-gray-950 dark:text-zinc-100"
                         : focusedPlatform
-                          ? "border-transparent text-gray-400 hover:text-gray-700"
-                          : "border-transparent text-gray-600 hover:bg-[#F4F6FA]"
+                          ? "border-transparent text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300"
+                          : "border-transparent text-gray-600 dark:text-zinc-300 hover:bg-[#F4F6FA] dark:hover:bg-[#19191F]"
                   }`}
                 >
                   <span
@@ -838,18 +838,18 @@ export const TrendChart = memo(function TrendChart({
                   setPinnedBucket(null);
                   clearReadoutRef.current?.();
                 }}
-                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-700 bg-[#F4F6FA] hover:bg-[#E4E9F2] border border-[#DCE2EC] px-2 py-0.5 rounded-md cursor-pointer active:scale-[0.97] transition-[background-color,transform] duration-150 tnum"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-700 dark:text-zinc-200 bg-[#F4F6FA] dark:bg-[#19191F] hover:bg-[#E4E9F2] dark:hover:bg-[#22304A] border border-[#DCE2EC] dark:border-[#2B2B33] px-2 py-0.5 rounded-md cursor-pointer active:scale-[0.97] transition-[background-color,transform] duration-150 tnum"
                 title="Clear pinned interval (Esc)"
               >
                 <span>Pinned: {pinnedBucket.label}</span>
-                <span className="font-bold text-gray-500">×</span>
+                <span className="font-bold text-gray-500 dark:text-zinc-400">×</span>
               </button>
             )}
             {focusedMeta && (
               <button
                 type="button"
                 onClick={() => setFocusedPlatform(null)}
-                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2F65D9] bg-[#EDF2FC] hover:bg-[#DCE7FB] border border-[#C8D8F5] px-2 py-0.5 rounded-md cursor-pointer active:scale-[0.97] transition-[background-color,transform] duration-150 tnum"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2F65D9] dark:text-[#7AA4FF] bg-[#EDF2FC] dark:bg-[#182135] hover:bg-[#DCE7FB] dark:hover:bg-[#1F3256] border border-[#C8D8F5] dark:border-[#2D4575] px-2 py-0.5 rounded-md cursor-pointer active:scale-[0.97] transition-[background-color,transform] duration-150 tnum"
               >
                 <span>
                   {focusedRawPeak === 0
@@ -862,7 +862,7 @@ export const TrendChart = memo(function TrendChart({
               </button>
             )}
             {realSeries?.coverageStartLabel && !focusedMeta && !pinnedBucket && (
-              <span className="text-[11px] font-medium text-gray-500">
+              <span className="text-[11px] font-medium text-gray-500 dark:text-zinc-400">
                 {realSeries.coverageStartLabel}
               </span>
             )}
@@ -922,14 +922,14 @@ export const TrendChart = memo(function TrendChart({
           />
         </div>
 
-        <div className="flex items-center justify-between flex-wrap gap-2 mt-2 pt-2.5 border-t border-gray-100 px-2">
-          <p className="text-[11.5px] text-gray-500 font-medium flex items-center gap-2">
-            <span className="w-2 h-2 rotate-45 bg-[#2F65D9] inline-block shrink-0" aria-hidden="true" />
+        <div className="flex items-center justify-between flex-wrap gap-2 mt-2 pt-2.5 border-t border-gray-100 dark:border-[#212127] px-2">
+          <p className="text-[11.5px] text-gray-500 dark:text-zinc-400 font-medium flex items-center gap-2">
+            <span className="w-2 h-2 rotate-45 bg-[#2F65D9] dark:bg-[#5B8DF9] inline-block shrink-0" aria-hidden="true" />
             Click chart or peak diamonds to pin · Hover legend to spotlight · ←/→ keys to scrub.
           </p>
           {realSeries?.total?.some((v: number | null) => v === null) && (
-            <span className="text-[11px] text-gray-500 font-medium flex items-center gap-1.5">
-              <span className="w-4 border-t border-dashed border-slate-400 inline-block" aria-hidden="true" />
+            <span className="text-[11px] text-gray-500 dark:text-zinc-400 font-medium flex items-center gap-1.5">
+              <span className="w-4 border-t border-dashed border-slate-400 dark:border-zinc-500 inline-block" aria-hidden="true" />
               Shaded gaps indicate uncollected periods
             </span>
           )}
@@ -937,7 +937,7 @@ export const TrendChart = memo(function TrendChart({
 
         {tip && (
           <div
-            className="absolute z-20 pointer-events-none bg-white/95 backdrop-blur-xs border border-gray-200 shadow-lg rounded-lg px-3 py-2 text-xs min-w-[155px] transition-[left,top,opacity,transform] duration-100 ease-out"
+            className="absolute z-20 pointer-events-none bg-white/95 dark:bg-[#131317]/95 backdrop-blur-xs border border-gray-200 dark:border-[#282830] shadow-lg dark:shadow-2xl rounded-lg px-3 py-2 text-xs min-w-[155px] transition-[left,top,opacity,transform] duration-100 ease-out"
             style={{
               left: Math.max(12, Math.min(tip.x + 16, (containerRef.current?.clientWidth || 720) - 215)),
               top: Math.max(8, tip.y - 24),

@@ -30,9 +30,27 @@ export function consumeSkipDropOnce(): boolean {
   return skip;
 }
 
+const ROUTE_ORDER = ["/", "/desk", "/trends", "/narratives", "/health", "/settings"] as const;
+
 function normalizePath(href: string): string {
   const qIdx = href.indexOf("?");
   return qIdx >= 0 ? href.slice(0, qIdx) : href;
+}
+
+export function getRouteRank(path: string): number {
+  const clean = normalizePath(path);
+  if (clean === "/") return 0;
+  for (let i = 1; i < ROUTE_ORDER.length; i++) {
+    const base = ROUTE_ORDER[i];
+    if (clean === base || clean.startsWith(`${base}/`)) {
+      return i;
+    }
+  }
+  return 1;
+}
+
+export function getRouteDirection(fromPath: string, toPath: string): TransitionDirection {
+  return getRouteRank(toPath) < getRouteRank(fromPath) ? "backward" : "forward";
 }
 
 export function isModifiedClick(e: React.MouseEvent): boolean {
@@ -46,7 +64,7 @@ export function isModifiedClick(e: React.MouseEvent): boolean {
 export function navigateSmooth(
   router: AppRouterInstance,
   href: string,
-  direction: TransitionDirection = "forward"
+  direction?: TransitionDirection
 ) {
   if (typeof window === "undefined") {
     router.push(href);
@@ -57,6 +75,8 @@ export function navigateSmooth(
   if (window.location.pathname === targetPath) {
     return;
   }
+
+  const resolvedDirection = direction ?? getRouteDirection(window.location.pathname, targetPath);
 
   const reducedMotion = Boolean(
     window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
@@ -76,10 +96,6 @@ export function navigateSmooth(
     navTimerId = null;
   }
 
-  exitHandler(direction, targetPath);
-
-  navTimerId = window.setTimeout(() => {
-    navTimerId = null;
-    router.push(href);
-  }, 55);
+  exitHandler(resolvedDirection, targetPath);
+  router.push(href);
 }

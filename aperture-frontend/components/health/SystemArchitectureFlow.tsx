@@ -69,27 +69,27 @@ const STATUS_STYLE: Record<
   healthy: {
     label: "Nominal",
     symbol: "●",
-    cardBorder: "border-[#DCE3EF] hover:border-[#18794E]/55",
+    cardBorder: "border-[#DCE3EF] dark:border-[#232329] hover:border-[#18794E]/55 dark:hover:border-emerald-500/50",
     topRail: "bg-[#18794E]",
-    pill: "bg-[#ECFDF5] text-[#156943] border-[#A7F3D0]",
+    pill: "bg-[#ECFDF5] dark:bg-emerald-950/55 text-[#156943] dark:text-emerald-300 border-[#A7F3D0] dark:border-emerald-500/40",
     dot: "bg-[#18794E]",
     edgeStroke: "#18794E",
   },
   warning: {
     label: "Struggling",
     symbol: "▲",
-    cardBorder: "border-[#FCD34D] bg-[#FFFDF7] hover:border-[#D97706]",
+    cardBorder: "border-[#FCD34D] dark:border-amber-500/45 bg-[#FFFDF7] dark:bg-[#1E1A14] hover:border-[#D97706]",
     topRail: "bg-[#D97706]",
-    pill: "bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]",
+    pill: "bg-[#FEF3C7] dark:bg-amber-950/55 text-[#B45309] dark:text-amber-300 border-[#FDE68A] dark:border-amber-500/40",
     dot: "bg-[#D97706]",
     edgeStroke: "#D97706",
   },
   critical: {
     label: "Failing",
     symbol: "■",
-    cardBorder: "border-[#FCA5A5] bg-[#FFF9F9] hover:border-[#C0362C]",
+    cardBorder: "border-[#FCA5A5] dark:border-rose-500/50 bg-[#FFF9F9] dark:bg-[#221418] hover:border-[#C0362C]",
     topRail: "bg-[#C0362C]",
-    pill: "bg-[#FEE2E2] text-[#B91C1C] border-[#FECACA]",
+    pill: "bg-[#FEE2E2] dark:bg-rose-950/55 text-[#B91C1C] dark:text-rose-300 border-[#FECACA] dark:border-rose-500/45",
     dot: "bg-[#C0362C]",
     edgeStroke: "#C0362C",
   },
@@ -125,6 +125,12 @@ function buildArchitectureModel(report: SystemHealthReport): {
   const nodes: FlowNode[] = [];
   const edges: FlowEdge[] = [];
 
+  const monitored = report.monitored || {
+    postgres: true,
+    redis: true,
+    scraper: true,
+    workers: true,
+  };
   const pgComp = report.components.find((c) => c.id === "postgres");
   const redisComp = report.components.find((c) => c.id === "redis");
   const scraperComp = report.components.find((c) => c.id === "scraper");
@@ -165,170 +171,183 @@ function buildArchitectureModel(report: SystemHealthReport): {
       ],
       matchKeywords: [plat.platform.toLowerCase(), `plat-${plat.platform.toLowerCase()}`],
     });
-    edges.push({ id: `${id}->scraper`, from: id, to: "scraper", kind: "primary" });
+    const sourceTarget = monitored.scraper
+      ? "scraper"
+      : monitored.workers
+        ? "upstash-stream"
+        : "postgres";
+    edges.push({ id: `${id}->${sourceTarget}`, from: id, to: sourceTarget, kind: "primary" });
   }
 
   // 2. Daemon & Stream Bus
-  const scraperStatus: HealthSeverity = scraperComp?.status || "warning";
-  const xPoolSummary =
-    scraperComp?.details?.xPoolHealthy != null
-      ? `X pool ${scraperComp.details.xPoolHealthy}`
-      : "Port 8000";
-  nodes.push({
-    id: "scraper",
-    title: "FastAPI Scraper",
-    subtitle: "daemon.py + :8000",
-    layer: "ingestion",
-    status: scraperStatus,
-    primaryMetric: fmtMs(scraperComp?.latencyMs),
-    secondaryMetric: xPoolSummary,
-    statusReason:
-      scraperStatus === "healthy"
-        ? `Scraper API responding in ${fmtMs(scraperComp?.latencyMs)} · avg scrape ${fmtMs(report.pipelineStats.avgScrapeMs)}.`
-        : scraperComp?.headline || "Scraper latency elevated or unreachable.",
-    metrics: [
-      { label: "API Latency", value: fmtMs(scraperComp?.latencyMs) },
-      { label: "Avg / p95 Scrape", value: `${fmtMs(report.pipelineStats.avgScrapeMs)} / ${fmtMs(report.pipelineStats.p95ScrapeMs)}` },
-      { label: "Usable Feed Ratio", value: `${report.pipelineStats.overallFeedUsablePct}%` },
-      { label: "Empty Runs", value: `${report.pipelineStats.emptyRunPct}%` },
-      { label: "X Pool", value: String(scraperComp?.details?.xPoolHealthy || "—") },
-    ],
-    matchKeywords: ["scraper", "daemon", "twikit", "telethon"],
-  });
+  if (monitored.scraper) {
+    const scraperStatus: HealthSeverity = scraperComp?.status || "warning";
+    const xPoolSummary =
+      scraperComp?.details?.xPoolHealthy != null
+        ? `X pool ${scraperComp.details.xPoolHealthy}`
+        : "Port 8000";
+    nodes.push({
+      id: "scraper",
+      title: "FastAPI Scraper",
+      subtitle: "daemon.py + :8000",
+      layer: "ingestion",
+      status: scraperStatus,
+      primaryMetric: fmtMs(scraperComp?.latencyMs),
+      secondaryMetric: xPoolSummary,
+      statusReason:
+        scraperStatus === "healthy"
+          ? `Scraper API responding in ${fmtMs(scraperComp?.latencyMs)} · avg scrape ${fmtMs(report.pipelineStats.avgScrapeMs)}.`
+          : scraperComp?.headline || "Scraper latency elevated or unreachable.",
+      metrics: [
+        { label: "API Latency", value: fmtMs(scraperComp?.latencyMs) },
+        { label: "Avg / p95 Scrape", value: `${fmtMs(report.pipelineStats.avgScrapeMs)} / ${fmtMs(report.pipelineStats.p95ScrapeMs)}` },
+        { label: "Usable Feed Ratio", value: `${report.pipelineStats.overallFeedUsablePct}%` },
+        { label: "Empty Runs", value: `${report.pipelineStats.emptyRunPct}%` },
+        { label: "X Pool", value: String(scraperComp?.details?.xPoolHealthy || "—") },
+      ],
+      matchKeywords: ["scraper", "daemon", "twikit", "telethon"],
+    });
+  }
 
-  const streamLag = report.producerStats.lastStreamLagMs;
-  const streamErrMs = report.producerStats.lastErrorAt
-    ? new Date(report.producerStats.lastErrorAt).getTime()
-    : NaN;
-  const streamErrorRecent =
-    Number.isFinite(streamErrMs) && Date.now() - streamErrMs <= 30 * 60 * 1000;
-  const streamStatus: HealthSeverity =
-    !report.producerStats.alive
-      ? "critical"
-      : (streamLag ?? 0) > 15_000 || streamErrorRecent
-        ? "warning"
-        : "healthy";
-  nodes.push({
-    id: "upstash-stream",
-    title: "Upstash Stream",
-    subtitle: "scrape:events",
-    layer: "ingestion",
-    status: streamStatus,
-    primaryMetric: streamLag != null ? `${fmtMs(streamLag)} lag` : `${report.producerStats.totalPolls} polls`,
-    secondaryMetric: `${report.producerStats.reclaimedPending} reclaimed`,
-    statusReason:
-      streamStatus === "healthy"
-        ? `Stream delivery healthy (${report.producerStats.totalEventsDispatched.toLocaleString()} events dispatched).`
-        : report.producerStats.lastError ||
-          `Stream lag ${fmtMs(streamLag)}, ${report.producerStats.failedPolls} poll failures, ${report.producerStats.reclaimedPending} reclaimed.`,
-    metrics: [
-      { label: "Stream Lag", value: fmtMs(streamLag) },
-      { label: "Polls Dispatched", value: `${report.producerStats.dispatchedPolls} / ${report.producerStats.totalPolls}` },
-      { label: "Failed Polls", value: String(report.producerStats.failedPolls) },
-      { label: "Reclaimed Pending", value: String(report.producerStats.reclaimedPending) },
-    ],
-    matchKeywords: ["upstash", "stream", "scrape:events"],
-  });
-
-  const prod = report.producerStats;
-  nodes.push({
-    id: "producer",
-    title: "Stream Producer",
-    subtitle: "producer.js -> BullMQ",
-    layer: "ingestion",
-    status: prod.status,
-    primaryMetric: prod.alive ? `HB ${fmtAge(prod.heartbeatAgeSec)}` : "Offline",
-    secondaryMetric: `${prod.totalFlowsDispatched.toLocaleString()} flows`,
-    statusReason:
-      prod.status === "healthy"
-        ? `Producer heartbeat active (${fmtAge(prod.heartbeatAgeSec)}), ${prod.validationFailures} schema rejections.`
-        : prod.lastError ||
-          (!prod.alive
-            ? "Producer heartbeat stale or offline."
-            : `${prod.failedPolls} failed polls · ${prod.validationFailures} schema validation failures.`),
-    metrics: [
-      { label: "Heartbeat", value: fmtAge(prod.heartbeatAgeSec) },
-      { label: "Avg Poll Time", value: fmtMs(prod.avgPollMs) },
-      { label: "Flows Dispatched", value: prod.totalFlowsDispatched.toLocaleString() },
-      { label: "Schema Rejects", value: String(prod.validationFailures) },
-      { label: "Memory RSS", value: prod.rssMb != null ? `${prod.rssMb} MB` : "—" },
-    ],
-    matchKeywords: ["producer", "bullmq", "schema"],
-  });
-
-  edges.push({ id: "scraper->stream", from: "scraper", to: "upstash-stream", kind: "primary" });
-  edges.push({ id: "stream->producer", from: "upstash-stream", to: "producer", kind: "primary" });
-
-  // 3. Workers & BullMQ Queues
-  const w = report.workerStats;
-  const anyQueueWarning = report.queues.some((q) => q.failed > 0 || q.totalPending > 25);
-  const workerNodeStatus: HealthSeverity = !w.alive
-    ? "critical"
-    : w.status === "critical"
-      ? "critical"
-      : w.status === "warning" || anyQueueWarning
-        ? "warning"
-        : "healthy";
-
-  nodes.push({
-    id: "workers",
-    title: "Worker Pool",
-    subtitle: "worker.js · BullMQ",
-    layer: "queues",
-    status: workerNodeStatus,
-    primaryMetric: w.alive ? `${w.successRatePct ?? 100}% ok` : "Offline",
-    secondaryMetric: `HB ${fmtAge(w.heartbeatAgeSec)}`,
-    statusReason:
-      workerNodeStatus === "healthy"
-        ? `${w.totalCompleted.toLocaleString()} jobs completed · avg exec ${fmtMs(w.avgJobExecMs)}.`
-        : w.lastFailedError ||
-          (anyQueueWarning
-            ? "One or more BullMQ queues show failed or backed-up jobs."
-            : `Worker status ${w.status} (${w.totalFailed} failed, ${w.totalStalled} stalled).`),
-    metrics: [
-      { label: "Heartbeat", value: fmtAge(w.heartbeatAgeSec) },
-      { label: "Completed / Failed", value: `${w.totalCompleted.toLocaleString()} / ${w.totalFailed}` },
-      { label: "Stalled Jobs", value: String(w.totalStalled) },
-      { label: "Avg Job Exec", value: fmtMs(w.avgJobExecMs) },
-      { label: "Avg Queue Wait", value: fmtMs(w.avgQueueWaitMs) },
-    ],
-    matchKeywords: ["worker", "workers", "queue", "stalled"],
-  });
-  edges.push({ id: "producer->workers", from: "producer", to: "workers", kind: "primary" });
-
-  for (const q of report.queues) {
-    const qStatus: HealthSeverity =
-      !w.alive || q.failed >= 5
+  if (monitored.workers) {
+    const streamLag = report.producerStats.lastStreamLagMs;
+    const streamErrMs = report.producerStats.lastErrorAt
+      ? new Date(report.producerStats.lastErrorAt).getTime()
+      : NaN;
+    const streamErrorRecent =
+      Number.isFinite(streamErrMs) && Date.now() - streamErrMs <= 30 * 60 * 1000;
+    const streamStatus: HealthSeverity =
+      !report.producerStats.alive
         ? "critical"
-        : q.failed > 0 || q.totalPending > 25 || (q.avgWaitMs ?? 0) > 60_000
+        : (streamLag ?? 0) > 15_000 || streamErrorRecent
           ? "warning"
           : "healthy";
-    const id = `queue-${q.name}`;
-    const queueLabel = q.name.replace(/Queue$/, "");
     nodes.push({
-      id,
-      title: `${queueLabel} Queue`,
-      subtitle: q.name,
-      layer: "queues",
-      status: qStatus,
-      primaryMetric: `${q.active} act · ${q.totalPending} q`,
-      secondaryMetric: q.failed > 0 ? `${q.failed} fail · ${fmtMs(q.avgExecMs)}` : `avg ${fmtMs(q.avgExecMs)}`,
+      id: "upstash-stream",
+      title: "Upstash Stream",
+      subtitle: "scrape:events",
+      layer: "ingestion",
+      status: streamStatus,
+      primaryMetric: streamLag != null ? `${fmtMs(streamLag)} lag` : `${report.producerStats.totalPolls} polls`,
+      secondaryMetric: `${report.producerStats.reclaimedPending} reclaimed`,
       statusReason:
-        qStatus === "healthy"
-          ? `${q.completedCount.toLocaleString()} completed · 0 failed jobs in buffer.`
-          : !w.alive
-            ? "Worker engine offline; queue processing halted."
-            : `${q.failed} active failed · ${q.failedTotalCount} total failed · ${q.stalledCount} stalls · ${q.totalPending} pending.`,
+        streamStatus === "healthy"
+          ? `Stream delivery healthy (${report.producerStats.totalEventsDispatched.toLocaleString()} events dispatched).`
+          : report.producerStats.lastError ||
+            `Stream lag ${fmtMs(streamLag)}, ${report.producerStats.failedPolls} poll failures, ${report.producerStats.reclaimedPending} reclaimed.`,
       metrics: [
-        { label: "Active / Wait", value: `${q.active} / ${q.wait}` },
-        { label: "Failed / Stalled", value: `${q.failed} (${q.failedTotalCount} total) / ${q.stalledCount}` },
-        { label: "Completed", value: q.completedCount.toLocaleString() },
-        { label: "Avg / Max Exec", value: `${fmtMs(q.avgExecMs)} / ${fmtMs(q.maxExecMs)}` },
-        { label: "Avg Wait", value: fmtMs(q.avgWaitMs) },
+        { label: "Stream Lag", value: fmtMs(streamLag) },
+        { label: "Polls Dispatched", value: `${report.producerStats.dispatchedPolls} / ${report.producerStats.totalPolls}` },
+        { label: "Failed Polls", value: String(report.producerStats.failedPolls) },
+        { label: "Reclaimed Pending", value: String(report.producerStats.reclaimedPending) },
       ],
-      matchKeywords: [q.name.toLowerCase(), queueLabel.toLowerCase()],
+      matchKeywords: ["upstash", "stream", "scrape:events"],
     });
-    edges.push({ id: `workers->${id}`, from: "workers", to: id, kind: "primary" });
+
+    const prod = report.producerStats;
+    nodes.push({
+      id: "producer",
+      title: "Stream Producer",
+      subtitle: "producer.js -> BullMQ",
+      layer: "ingestion",
+      status: prod.status,
+      primaryMetric: prod.alive ? `HB ${fmtAge(prod.heartbeatAgeSec)}` : "Offline",
+      secondaryMetric: `${prod.totalFlowsDispatched.toLocaleString()} flows`,
+      statusReason:
+        prod.status === "healthy"
+          ? `Producer heartbeat active (${fmtAge(prod.heartbeatAgeSec)}), ${prod.validationFailures} schema rejections.`
+          : prod.lastError ||
+            (!prod.alive
+              ? "Producer heartbeat stale or offline."
+              : `${prod.failedPolls} failed polls · ${prod.validationFailures} schema validation failures.`),
+      metrics: [
+        { label: "Heartbeat", value: fmtAge(prod.heartbeatAgeSec) },
+        { label: "Avg Poll Time", value: fmtMs(prod.avgPollMs) },
+        { label: "Flows Dispatched", value: prod.totalFlowsDispatched.toLocaleString() },
+        { label: "Schema Rejects", value: String(prod.validationFailures) },
+        { label: "Memory RSS", value: prod.rssMb != null ? `${prod.rssMb} MB` : "—" },
+      ],
+      matchKeywords: ["producer", "bullmq", "schema"],
+    });
+
+    if (monitored.scraper) {
+      edges.push({ id: "scraper->stream", from: "scraper", to: "upstash-stream", kind: "primary" });
+    }
+    edges.push({ id: "stream->producer", from: "upstash-stream", to: "producer", kind: "primary" });
+
+    // 3. Workers & BullMQ Queues
+    const w = report.workerStats;
+    const anyQueueWarning = report.queues.some((q) => q.failed > 0 || q.totalPending > 25);
+    const workerNodeStatus: HealthSeverity = !w.alive
+      ? "critical"
+      : w.status === "critical"
+        ? "critical"
+        : w.status === "warning" || anyQueueWarning
+          ? "warning"
+          : "healthy";
+
+    nodes.push({
+      id: "workers",
+      title: "Worker Pool",
+      subtitle: "worker.js · BullMQ",
+      layer: "queues",
+      status: workerNodeStatus,
+      primaryMetric: w.alive ? `${w.successRatePct ?? 100}% ok` : "Offline",
+      secondaryMetric: `HB ${fmtAge(w.heartbeatAgeSec)}`,
+      statusReason:
+        workerNodeStatus === "healthy"
+          ? `${w.totalCompleted.toLocaleString()} jobs completed · avg exec ${fmtMs(w.avgJobExecMs)}.`
+          : w.lastFailedError ||
+            (anyQueueWarning
+              ? "One or more BullMQ queues show failed or backed-up jobs."
+              : `Worker status ${w.status} (${w.totalFailed} failed, ${w.totalStalled} stalled).`),
+      metrics: [
+        { label: "Heartbeat", value: fmtAge(w.heartbeatAgeSec) },
+        { label: "Completed / Failed", value: `${w.totalCompleted.toLocaleString()} / ${w.totalFailed}` },
+        { label: "Stalled Jobs", value: String(w.totalStalled) },
+        { label: "Avg Job Exec", value: fmtMs(w.avgJobExecMs) },
+        { label: "Avg Queue Wait", value: fmtMs(w.avgQueueWaitMs) },
+      ],
+      matchKeywords: ["worker", "workers", "queue", "stalled"],
+    });
+    edges.push({ id: "producer->workers", from: "producer", to: "workers", kind: "primary" });
+
+    for (const q of report.queues) {
+      const qStatus: HealthSeverity =
+        !w.alive || q.failed >= 5
+          ? "critical"
+          : q.failed > 0 || q.totalPending > 25 || (q.avgWaitMs ?? 0) > 60_000
+            ? "warning"
+            : "healthy";
+      const id = `queue-${q.name}`;
+      const queueLabel = q.name.replace(/Queue$/, "");
+      nodes.push({
+        id,
+        title: `${queueLabel} Queue`,
+        subtitle: q.name,
+        layer: "queues",
+        status: qStatus,
+        primaryMetric: `${q.active} act · ${q.totalPending} q`,
+        secondaryMetric: q.failed > 0 ? `${q.failed} fail · ${fmtMs(q.avgExecMs)}` : `avg ${fmtMs(q.avgExecMs)}`,
+        statusReason:
+          qStatus === "healthy"
+            ? `${q.completedCount.toLocaleString()} completed · 0 failed jobs in buffer.`
+            : !w.alive
+              ? "Worker engine offline; queue processing halted."
+              : `${q.failed} active failed · ${q.failedTotalCount} total failed · ${q.stalledCount} stalls · ${q.totalPending} pending.`,
+        metrics: [
+          { label: "Active / Wait", value: `${q.active} / ${q.wait}` },
+          { label: "Failed / Stalled", value: `${q.failed} (${q.failedTotalCount} total) / ${q.stalledCount}` },
+          { label: "Completed", value: q.completedCount.toLocaleString() },
+          { label: "Avg / Max Exec", value: `${fmtMs(q.avgExecMs)} / ${fmtMs(q.maxExecMs)}` },
+          { label: "Avg Wait", value: fmtMs(q.avgWaitMs) },
+        ],
+        matchKeywords: [q.name.toLowerCase(), queueLabel.toLowerCase()],
+      });
+      edges.push({ id: `workers->${id}`, from: "workers", to: id, kind: "primary" });
+    }
+  } else if (monitored.scraper) {
+    edges.push({ id: "scraper->postgres", from: "scraper", to: "postgres", kind: "primary" });
   }
 
   // 4. AI Providers & Fallback Chains
@@ -428,28 +447,30 @@ function buildArchitectureModel(report: SystemHealthReport): {
     matchKeywords: ["postgres", "neon", "pg", "database", "snapshot"],
   });
 
-  const redisStatus: HealthSeverity = redisComp?.status || "critical";
-  nodes.push({
-    id: "redis",
-    title: "Local Redis & SWR",
-    subtitle: "BullMQ + Trend Cache",
-    layer: "serving",
-    status: redisStatus,
-    primaryMetric: fmtMs(redisComp?.latencyMs),
-    secondaryMetric: `${report.cacheStats.v2Keys} keys · ${report.cacheStats.hitRatePct ?? "—"}% hit`,
-    statusReason:
-      redisStatus === "healthy"
-        ? `${report.cacheStats.hitRatePct ?? "—"}% cache hit rate · ${report.cacheStats.evictedKeys} evictions · lag ${report.cacheStats.cacheLagSec ?? 0}s.`
-        : redisComp?.headline || `SWR cache lag ${report.cacheStats.cacheLagSec ?? "—"}s or connection issue.`,
-    metrics: [
-      { label: "Ping RTT", value: fmtMs(redisComp?.latencyMs) },
-      { label: "Cached Keys", value: String(report.cacheStats.v2Keys) },
-      { label: "Hit Rate", value: report.cacheStats.hitRatePct != null ? `${report.cacheStats.hitRatePct}%` : "—" },
-      { label: "Cache Lag / Evict", value: `${report.cacheStats.cacheLagSec ?? 0}s / ${report.cacheStats.evictedKeys}` },
-      { label: "Memory", value: report.cacheStats.usedMemoryHuman || "—" },
-    ],
-    matchKeywords: ["redis", "swr", "cache"],
-  });
+  if (monitored.redis) {
+    const redisStatus: HealthSeverity = redisComp?.status || "critical";
+    nodes.push({
+      id: "redis",
+      title: "Local Redis & SWR",
+      subtitle: "BullMQ + Trend Cache",
+      layer: "serving",
+      status: redisStatus,
+      primaryMetric: fmtMs(redisComp?.latencyMs),
+      secondaryMetric: `${report.cacheStats.v2Keys} keys · ${report.cacheStats.hitRatePct ?? "—"}% hit`,
+      statusReason:
+        redisStatus === "healthy"
+          ? `${report.cacheStats.hitRatePct ?? "—"}% cache hit rate · ${report.cacheStats.evictedKeys} evictions · lag ${report.cacheStats.cacheLagSec ?? 0}s.`
+          : redisComp?.headline || `SWR cache lag ${report.cacheStats.cacheLagSec ?? "—"}s or connection issue.`,
+      metrics: [
+        { label: "Ping RTT", value: fmtMs(redisComp?.latencyMs) },
+        { label: "Cached Keys", value: String(report.cacheStats.v2Keys) },
+        { label: "Hit Rate", value: report.cacheStats.hitRatePct != null ? `${report.cacheStats.hitRatePct}%` : "—" },
+        { label: "Cache Lag / Evict", value: `${report.cacheStats.cacheLagSec ?? 0}s / ${report.cacheStats.evictedKeys}` },
+        { label: "Memory", value: report.cacheStats.usedMemoryHuman || "—" },
+      ],
+      matchKeywords: ["redis", "swr", "cache"],
+    });
+  }
 
   const webStatus: HealthSeverity = webComp?.status || "healthy";
   nodes.push({
@@ -475,12 +496,16 @@ function buildArchitectureModel(report: SystemHealthReport): {
 
   if (nodes.some((n) => n.id === databaseQueueId)) {
     edges.push({ id: "dbqueue->postgres", from: databaseQueueId, to: "postgres", kind: "primary" });
-  } else {
+  } else if (monitored.workers) {
     edges.push({ id: "workers->postgres", from: "workers", to: "postgres", kind: "primary" });
   }
-  edges.push({ id: "postgres->redis", from: "postgres", to: "redis", kind: "primary" });
-  edges.push({ id: "redis->web", from: "redis", to: "web", kind: "primary" });
-  edges.push({ id: "postgres->web", from: "postgres", to: "web", kind: "fallback", label: "SQL query" });
+  if (monitored.redis) {
+    edges.push({ id: "postgres->redis", from: "postgres", to: "redis", kind: "primary" });
+    edges.push({ id: "redis->web", from: "redis", to: "web", kind: "primary" });
+    edges.push({ id: "postgres->web", from: "postgres", to: "web", kind: "fallback", label: "SQL query" });
+  } else {
+    edges.push({ id: "postgres->web", from: "postgres", to: "web", kind: "primary", label: "SQL query" });
+  }
 
   return { nodes, edges };
 }
@@ -490,7 +515,7 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
   const [statusFilter, setStatusFilter] = useState<"all" | HealthSeverity>("all");
   const [selectedNodeId, setSelectedNodeId] = useState<string>(() => {
     const firstIssue = nodes.find((n) => n.status === "critical") || nodes.find((n) => n.status === "warning");
-    return firstIssue?.id || "workers";
+    return firstIssue?.id || (nodes.some((n) => n.id === "workers") ? "workers" : nodes[0]?.id || "postgres");
   });
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [edgePaths, setEdgePaths] = useState<EdgeGeometry[]>([]);
@@ -658,17 +683,17 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
   return (
     <div className="space-y-6">
       {/* Main Interactive Architecture Flowchart Card */}
-      <section className="bg-white rounded-2xl border border-[#DFE4EE] shadow-[inset_0_1.5px_0_#FFFFFF,0_3px_0_#E3E8F1,0_16px_30px_-18px_rgba(15,23,42,0.12)] overflow-hidden">
+              <section className="bg-white dark:bg-[#121216] rounded-2xl border border-[#DFE4EE] dark:border-[#232329] shadow-[inset_0_1.5px_0_#FFFFFF,0_3px_0_#E3E8F1,0_16px_30px_-18px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_0_#050507,0_16px_30px_-18px_rgba(0,0,0,0.6)] overflow-hidden">
         {/* Header + Semantic Status Legend & Filter */}
-        <div className="px-6 py-5 border-b border-[#EEF0F4] flex flex-wrap items-center justify-between gap-4 bg-gradient-to-b from-white to-[#FAFBFD]">
+        <div className="px-6 py-5 border-b border-[#EEF0F4] dark:border-[#212127] flex flex-wrap items-center justify-between gap-4 bg-gradient-to-b from-white to-[#FAFBFD] dark:from-[#16161B] dark:to-[#111115]">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280]">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6B7280] dark:text-zinc-400">
               End-to-End Pipeline Topology
             </p>
-            <h2 className="text-[18px] font-bold text-[#111827] mt-0.5">
+            <h2 className="text-[18px] font-bold text-[#111827] dark:text-zinc-100 mt-0.5">
               Live System Architecture Flowchart
             </h2>
-            <p className="text-[12px] text-[#5B6472] mt-0.5">
+            <p className="text-[12px] text-[#5B6472] dark:text-zinc-400 mt-0.5">
               Click any node to inspect telemetry, active findings, and failure chains. Hover highlights connected paths.
             </p>
           </div>
@@ -679,8 +704,8 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
               onClick={() => setStatusFilter("all")}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11.5px] font-semibold cursor-pointer transition-all ${
                 statusFilter === "all"
-                  ? "bg-[#111827] text-white border-[#111827]"
-                  : "bg-white text-[#475569] border-[#DCE2EC] hover:border-[#94A3B8]"
+                  ? "bg-[#111827] dark:bg-[#2F65D9] text-white border-[#111827] dark:border-[#4F86F7]"
+                  : "bg-white dark:bg-[#16161B] text-[#475569] dark:text-zinc-300 border-[#DCE2EC] dark:border-[#27272E] hover:border-[#94A3B8] dark:hover:border-[#4B6184]"
               }`}
             >
               All ({counts.total})
@@ -695,7 +720,7 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                   type="button"
                   onClick={() => setStatusFilter((prev) => (prev === sev ? "all" : sev))}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11.5px] font-semibold cursor-pointer transition-all ${
-                    active ? `${st.pill} ring-2 ring-offset-1 ring-current/25` : "bg-white text-[#334155] border-[#DCE2EC] hover:bg-[#FAFBFD]"
+                    active ? `${st.pill} ring-2 ring-offset-1 ring-current/25 dark:ring-offset-[#121216]` : "bg-white dark:bg-[#16161B] text-[#334155] dark:text-zinc-200 border-[#DCE2EC] dark:border-[#27272E] hover:bg-[#FAFBFD] dark:hover:bg-[#1C283E]"
                   }`}
                 >
                   <span
@@ -716,7 +741,7 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
         </div>
 
         {/* Scrollable 5-Stage Flowchart Canvas */}
-        <div className="overflow-x-auto bg-[#F8FAFD]">
+        <div className="overflow-x-auto bg-[#F8FAFD] dark:bg-[#0D0D10]">
           <div
             ref={canvasRef}
             className="relative min-w-[1260px] p-6 sm:p-7 pr-12 sm:pr-14"
@@ -787,8 +812,8 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                           width="48"
                           height="15"
                           rx="7"
-                          fill="#FFFFFF"
-                          stroke="#DCE3EF"
+                          fill="var(--ap-paper)"
+                          stroke="var(--ap-border)"
                           strokeWidth="1"
                         />
                         <text
@@ -796,7 +821,7 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                           dominantBaseline="central"
                           fontSize="9"
                           fontWeight="600"
-                          fill="#475569"
+                          fill="var(--ap-muted)"
                         >
                           {edge.label}
                         </text>
@@ -815,17 +840,17 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                 return (
                   <div key={layer} className="space-y-3.5">
                     {/* Column Header */}
-                    <div className="px-2.5 py-2 rounded-xl bg-white/90 border border-[#E2E7F0] shadow-[inset_0_1px_0_#FFFFFF]">
+                    <div className="px-2.5 py-2 rounded-xl bg-white/90 dark:bg-[#16161B]/90 border border-[#E2E7F0] dark:border-[#25252C] shadow-[inset_0_1px_0_#FFFFFF] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold tracking-[0.1em] uppercase text-[#2F65D9] tnum">
+                        <span className="text-[10px] font-bold tracking-[0.1em] uppercase text-[#2F65D9] dark:text-[#7AA4FF] tnum">
                           Stage {layerMeta.step}
                         </span>
-                        <span className="text-[10px] font-medium text-[#838C9B] tnum">
+                        <span className="text-[10px] font-medium text-[#838C9B] dark:text-zinc-400 tnum">
                           {layerNodes.length} node{layerNodes.length === 1 ? "" : "s"}
                         </span>
                       </div>
-                      <p className="text-[13px] font-bold text-[#111827] mt-0.5">{layerMeta.title}</p>
-                      <p className="text-[10.5px] text-[#64748B]">{layerMeta.subtitle}</p>
+                      <p className="text-[13px] font-bold text-[#111827] dark:text-zinc-100 mt-0.5">{layerMeta.title}</p>
+                      <p className="text-[10.5px] text-[#64748B] dark:text-zinc-400">{layerMeta.subtitle}</p>
                     </div>
 
                     {/* Layer Nodes Stack */}
@@ -846,10 +871,10 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                             onClick={() => setSelectedNodeId(node.id)}
                             onMouseEnter={() => setHoveredNodeId(node.id)}
                             onMouseLeave={() => setHoveredNodeId(null)}
-                            className={`relative w-full text-left rounded-xl border bg-white overflow-hidden transition-all duration-150 cursor-pointer shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_18px_-14px_rgba(15,23,42,0.14)] hover:-translate-y-0.5 ${
+                            className={`relative w-full text-left rounded-xl border bg-white dark:bg-[#141419] overflow-hidden transition-all duration-150 cursor-pointer shadow-[inset_0_1px_0_#FFFFFF,0_2.5px_0_#E3E8F1,0_8px_18px_-14px_rgba(15,23,42,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_2.5px_0_#050507,0_8px_18px_-14px_rgba(0,0,0,0.55)] hover:-translate-y-0.5 ${
                               isQueue ? "px-2.5 py-2.5" : "px-3 py-3"
                             } ${st.cardBorder} ${
-                              isSelected ? "ring-2 ring-[#2F65D9] ring-offset-2 ring-offset-[#F8FAFD]" : ""
+                              isSelected ? "ring-2 ring-[#2F65D9] dark:ring-[#4F86F7] ring-offset-2 ring-offset-[#F8FAFD] dark:ring-offset-[#0D0D10]" : ""
                             } ${isDimmed ? "opacity-35" : "opacity-100"}`}
                           >
                             {/* Left / Top Status Rail */}
@@ -864,7 +889,7 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                                   {node.iconPlatform && (
                                     <PlatformIcon platform={node.iconPlatform} size="xs" shape="rounded" />
                                   )}
-                                  <span className="text-[12px] font-bold text-[#111827] leading-tight">
+                                  <span className="text-[12px] font-bold text-[#111827] dark:text-zinc-100 leading-tight">
                                     {node.title}
                                   </span>
                                 </div>
@@ -878,15 +903,15 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                                 </span>
                               </div>
 
-                              <p className="text-[10.5px] text-[#64748B] truncate mt-0.5">
+                              <p className="text-[10.5px] text-[#64748B] dark:text-zinc-400 truncate mt-0.5">
                                 {node.subtitle}
                               </p>
 
-                              <div className="mt-2 pt-1.5 border-t border-[#F1F4F9] flex items-center justify-between gap-2 text-[10.5px] tnum">
-                                <span className="font-bold text-[#111827] truncate">
+                              <div className="mt-2 pt-1.5 border-t border-[#F1F4F9] dark:border-[#212127] flex items-center justify-between gap-2 text-[10.5px] tnum">
+                                <span className="font-bold text-[#111827] dark:text-zinc-100 truncate">
                                   {node.primaryMetric}
                                 </span>
-                                <span className="text-[#64748B] truncate text-right">
+                                <span className="text-[#64748B] dark:text-zinc-400 truncate text-right">
                                   {node.secondaryMetric}
                                 </span>
                               </div>
@@ -907,12 +932,12 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
       {activeNode && (
         <section
           aria-label="Selected component diagnostics"
-          className="bg-white rounded-2xl border border-[#DFE4EE] p-6 sm:p-7 shadow-[inset_0_1.5px_0_#FFFFFF,0_3px_0_#E3E8F1,0_16px_30px_-18px_rgba(15,23,42,0.12)]"
+          className="bg-white dark:bg-[#121216] rounded-2xl border border-[#DFE4EE] dark:border-[#232329] p-6 sm:p-7 shadow-[inset_0_1.5px_0_#FFFFFF,0_3px_0_#E3E8F1,0_16px_30px_-18px_rgba(15,23,42,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_0_#050507,0_16px_30px_-18px_rgba(0,0,0,0.6)]"
         >
-          <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[#EEF0F4]">
+          <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[#EEF0F4] dark:border-[#212127]">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#2F65D9]">
+                <span className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#2F65D9] dark:text-[#7AA4FF]">
                   Stage {LAYER_META[activeNode.layer].step} · {LAYER_META[activeNode.layer].title}
                 </span>
                 <span
@@ -926,14 +951,14 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                   {STATUS_STYLE[activeNode.status].label}
                 </span>
               </div>
-              <h3 className="text-[20px] font-bold text-[#111827] mt-1 flex items-center gap-2">
+              <h3 className="text-[20px] font-bold text-[#111827] dark:text-zinc-100 mt-1 flex items-center gap-2">
                 {activeNode.iconPlatform && (
                   <PlatformIcon platform={activeNode.iconPlatform} size="sm" shape="rounded" />
                 )}
                 <span>{activeNode.title}</span>
-                <span className="text-[13px] font-medium text-[#64748B]">({activeNode.subtitle})</span>
+                <span className="text-[13px] font-medium text-[#64748B] dark:text-zinc-400">({activeNode.subtitle})</span>
               </h3>
-              <p className="text-[13px] text-[#334155] mt-1.5 leading-relaxed max-w-3xl">
+              <p className="text-[13px] text-[#334155] dark:text-zinc-300 mt-1.5 leading-relaxed max-w-3xl">
                 {activeNode.statusReason}
               </p>
             </div>
@@ -942,12 +967,12 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
               {activeNode.metrics.map((m) => (
                 <div
                   key={m.label}
-                  className="rounded-xl border border-[#E2E7F0] bg-[#FAFBFD] px-3.5 py-2 min-w-[115px]"
+                  className="rounded-xl border border-[#E2E7F0] dark:border-[#24242B] bg-[#FAFBFD] dark:bg-[#16161B] px-3.5 py-2 min-w-[115px]"
                 >
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#838C9B]">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#838C9B] dark:text-zinc-400">
                     {m.label}
                   </p>
-                  <p className="text-[13px] font-bold text-[#111827] mt-0.5">{m.value}</p>
+                  <p className="text-[13px] font-bold text-[#111827] dark:text-zinc-100 mt-0.5">{m.value}</p>
                 </div>
               ))}
             </div>
@@ -956,11 +981,11 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
           <div className="pt-5 grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Related Findings */}
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#6B7280] mb-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#6B7280] dark:text-zinc-400 mb-2.5">
                 Component Findings ({matchingFindings.length})
               </p>
               {matchingFindings.length === 0 ? (
-                <div className="rounded-xl border border-[#E6EBF3] bg-[#FAFBFD] px-4 py-3 text-[12.5px] text-[#5B6472]">
+                <div className="rounded-xl border border-[#E6EBF3] dark:border-[#232329] bg-[#FAFBFD] dark:bg-[#141419] px-4 py-3 text-[12.5px] text-[#5B6472] dark:text-zinc-400">
                   No active diagnostic alerts matched for {activeNode.title}.
                 </div>
               ) : (
@@ -970,16 +995,16 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                     return (
                       <div
                         key={f.id}
-                        className="rounded-xl border border-[#E2E7F0] bg-[#FAFBFD] p-3.5 space-y-1"
+                        className="rounded-xl border border-[#E2E7F0] dark:border-[#24242B] bg-[#FAFBFD] dark:bg-[#141419] p-3.5 space-y-1"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12.5px] font-bold text-[#111827]">{f.title}</span>
+                          <span className="text-[12.5px] font-bold text-[#111827] dark:text-zinc-100">{f.title}</span>
                           <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${fStyle.pill}`}>
                             {fStyle.label}
                           </span>
                         </div>
-                        <p className="text-[12px] text-[#475569]">{f.summary}</p>
-                        <p className="text-[11px] text-[#2F65D9] font-medium pt-0.5">
+                        <p className="text-[12px] text-[#475569] dark:text-zinc-300">{f.summary}</p>
+                        <p className="text-[11px] text-[#2F65D9] dark:text-[#7AA4FF] font-medium pt-0.5">
                           Action: {f.recommendation}
                         </p>
                       </div>
@@ -991,11 +1016,11 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
 
             {/* Related Recent Logs */}
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#6B7280] mb-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#6B7280] dark:text-zinc-400 mb-2.5">
                 Related Recent Events ({matchingLogs.length})
               </p>
               {matchingLogs.length === 0 ? (
-                <div className="rounded-xl border border-[#E6EBF3] bg-[#FAFBFD] px-4 py-3 text-[12.5px] text-[#5B6472]">
+                <div className="rounded-xl border border-[#E6EBF3] dark:border-[#232329] bg-[#FAFBFD] dark:bg-[#141419] px-4 py-3 text-[12.5px] text-[#5B6472] dark:text-zinc-400">
                   No recent error/warning logs recorded for {activeNode.title}.
                 </div>
               ) : (
@@ -1003,13 +1028,13 @@ export function SystemArchitectureFlow({ report }: { report: SystemHealthReport 
                   {matchingLogs.map((log, i) => (
                     <div
                       key={`${log.ts}-${i}`}
-                      className="rounded-xl border border-[#E2E7F0] bg-[#FAFBFD] px-3.5 py-2.5 text-[11.5px]"
+                      className="rounded-xl border border-[#E2E7F0] dark:border-[#24242B] bg-[#FAFBFD] dark:bg-[#141419] px-3.5 py-2.5 text-[11.5px]"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[#64748B] tnum">
-                        <span className="font-mono font-semibold text-[#111827]">{log.code}</span>
+                      <div className="flex items-center justify-between gap-2 text-[#64748B] dark:text-zinc-400 tnum">
+                        <span className="font-mono font-semibold text-[#111827] dark:text-zinc-100">{log.code}</span>
                         <span>{log.source}</span>
                       </div>
-                      <p className="text-[#334155] mt-1 line-clamp-2">{log.message}</p>
+                      <p className="text-[#334155] dark:text-zinc-300 mt-1 line-clamp-2">{log.message}</p>
                     </div>
                   ))}
                 </div>

@@ -21,6 +21,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <meta name="color-scheme" content="light dark" suppressHydrationWarning />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var s=localStorage.getItem("aperture-color-scheme"),v=s==="light"||s==="dark"?s:"light dark",m=document.querySelector('meta[name="color-scheme"]');if(!m){m=document.createElement("meta");m.name="color-scheme";document.head.appendChild(m);}m.content=v;}catch(e){}`,
+          }}
+        />
         <link
           rel="preload"
           href="/fonts/google-sans-latin.woff2"
@@ -29,7 +35,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           crossOrigin="anonymous"
         />
       </head>
-      <body className="relative flex flex-col min-h-screen bg-[#F8F9FB] text-[#202124] overflow-x-clip">
+      <body className="relative flex flex-col min-h-screen overflow-x-clip">
         <AppCapabilitiesProvider settingsEnabled={settingsEnabled}>
           <SmoothRouteTransition>{children}</SmoothRouteTransition>
         </AppCapabilitiesProvider>

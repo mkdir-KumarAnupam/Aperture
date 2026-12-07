@@ -130,20 +130,20 @@ export const NarrativeSignals = memo(function NarrativeSignals({
 
   const moodDims: SignalDim[] = useMemo(
     () => [
-      { k: "positive", label: "Positive", c: "#34a853", pct: sentPct.positive ?? 0, hint: "Supportive, celebratory, or optimistic framing across linked posts." },
-      { k: "mixed", label: "Mixed", c: "#fbbc04", pct: sentPct.mixed ?? 0, hint: "Balanced, contested, or multi-sided reactions within the same thread." },
-      { k: "neutral", label: "Neutral", c: "#9aa0a6", pct: sentPct.neutral ?? 0, hint: "Factual reporting, announcements, or informational updates." },
-      { k: "negative", label: "Critical", c: "#ea4335", pct: sentPct.negative ?? 0, hint: "Frustration, criticism, warnings, or strong pushback." },
+      { k: "positive", label: "Positive", c: "var(--emo-green, #34a853)", pct: sentPct.positive ?? 0, hint: "Supportive, celebratory, or optimistic framing across linked posts." },
+      { k: "mixed", label: "Mixed", c: "var(--emo-yellow, #fbbc04)", pct: sentPct.mixed ?? 0, hint: "Balanced, contested, or multi-sided reactions within the same thread." },
+      { k: "neutral", label: "Neutral", c: "var(--emo-grey, #9aa0a6)", pct: sentPct.neutral ?? 0, hint: "Factual reporting, announcements, or informational updates." },
+      { k: "negative", label: "Critical", c: "var(--emo-red, #ea4335)", pct: sentPct.negative ?? 0, hint: "Frustration, criticism, warnings, or strong pushback." },
     ],
     [sentPct]
   );
 
   const stanceDims: SignalDim[] = useMemo(
     () => [
-      { k: "support", label: "Supportive", c: "#1a73e8", pct: stancePct.support ?? 0, hint: "Active endorsement or defense of the narrative's core position." },
-      { k: "discussing", label: "Debating", c: "#a142f4", pct: stancePct.discussing ?? 0, hint: "Open analysis, questions, or active commentary without taking sides." },
-      { k: "neutral", label: "Neutral", c: "#9aa0a6", pct: stancePct.neutral ?? 0, hint: "Straight news relays or passive shares." },
-      { k: "oppose", label: "Opposing", c: "#ea4335", pct: stancePct.oppose ?? 0, hint: "Direct disagreement or counter-arguments against the claim." },
+      { k: "support", label: "Supportive", c: "var(--emo-blue, #1a73e8)", pct: stancePct.support ?? 0, hint: "Active endorsement or defense of the narrative's core position." },
+      { k: "discussing", label: "Debating", c: "var(--emo-purple, #a142f4)", pct: stancePct.discussing ?? 0, hint: "Open analysis, questions, or active commentary without taking sides." },
+      { k: "neutral", label: "Neutral", c: "var(--emo-grey, #9aa0a6)", pct: stancePct.neutral ?? 0, hint: "Straight news relays or passive shares." },
+      { k: "oppose", label: "Opposing", c: "var(--emo-red, #ea4335)", pct: stancePct.oppose ?? 0, hint: "Direct disagreement or counter-arguments against the claim." },
     ],
     [stancePct]
   );
@@ -209,7 +209,7 @@ export const NarrativeSignals = memo(function NarrativeSignals({
     <div>
       {/* Header Bar matching TrendEmotions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
-        <p className="text-[0.875rem] text-[#525E70] leading-[1.55] text-pretty">
+        <p className="text-[0.875rem] text-[#525E70] dark:text-zinc-400 leading-[1.55] text-pretty">
           Sentiment and stance breakdown measured across linked posts{windowCount >= 2 ? ` over ${windowCount} windows` : ""}.
         </p>
 
@@ -217,7 +217,7 @@ export const NarrativeSignals = memo(function NarrativeSignals({
           <div
             role="tablist"
             aria-label="Signal dimension view"
-            className="inline-flex items-center bg-[#F4F6FA] border border-[#DCE2EC] rounded-lg p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]"
+            className="inline-flex items-center bg-[#F4F6FA] dark:bg-[#0D0D10] border border-[#DCE2EC] dark:border-[#232329] rounded-lg p-0.5 text-[11.5px] shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]"
           >
             <button
               id={`${uid}-mood-tab`}
@@ -227,8 +227,8 @@ export const NarrativeSignals = memo(function NarrativeSignals({
               onClick={() => setActiveTab("mood")}
               className={`relative px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all ${
                 activeTab === "mood"
-                  ? "bg-white text-[#0F172A] shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
-                  : "text-[#5B6472] hover:text-[#0F172A]"
+                  ? "bg-white dark:bg-[#16161B] text-[#0F172A] dark:text-zinc-100 shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
+                  : "text-[#5B6472] dark:text-zinc-400 hover:text-[#0F172A] dark:hover:text-zinc-100"
               }`}
             >
               Mood Mix
@@ -241,8 +241,8 @@ export const NarrativeSignals = memo(function NarrativeSignals({
               onClick={() => setActiveTab("stance")}
               className={`relative px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all ${
                 activeTab === "stance"
-                  ? "bg-white text-[#0F172A] shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
-                  : "text-[#5B6472] hover:text-[#0F172A]"
+                  ? "bg-white dark:bg-[#16161B] text-[#0F172A] dark:text-zinc-100 shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
+                  : "text-[#5B6472] dark:text-zinc-400 hover:text-[#0F172A] dark:hover:text-zinc-100"
               }`}
             >
               Public Stance
@@ -256,8 +256,8 @@ export const NarrativeSignals = memo(function NarrativeSignals({
                 onClick={() => setActiveTab("emotions")}
                 className={`relative px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all ${
                   activeTab === "emotions"
-                    ? "bg-white text-[#0F172A] shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
-                    : "text-[#5B6472] hover:text-[#0F172A]"
+                    ? "bg-white dark:bg-[#16161B] text-[#0F172A] dark:text-zinc-100 shadow-2xs after:content-[''] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[#2F65D9]"
+                    : "text-[#5B6472] dark:text-zinc-400 hover:text-[#0F172A] dark:hover:text-zinc-100"
                 }`}
               >
                 Emotions
@@ -267,11 +267,11 @@ export const NarrativeSignals = memo(function NarrativeSignals({
 
           <div
             title="Overall mood from 1 (mostly critical) to 5 (mostly positive)"
-            className="flex items-center gap-2 bg-[#F4F6FA] border border-[#DCE2EC] rounded-full px-3 py-1 shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)]"
+            className="flex items-center gap-2 bg-[#F4F6FA] dark:bg-[#141419] border border-[#DCE2EC] dark:border-[#27272E] rounded-full px-3 py-1 shrink-0 shadow-[inset_0_1px_2px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.3)]"
           >
-            <span className="text-[0.75rem] font-bold text-[#0F172A] tnum">
+            <span className="text-[0.75rem] font-bold text-[#0F172A] dark:text-zinc-100 tnum">
               {polarityScore}
-              <span className="text-[#5B6472] font-semibold text-[0.6875rem] ml-1 uppercase tracking-[0.06em]">
+              <span className="text-[#5B6472] dark:text-zinc-400 font-semibold text-[0.6875rem] ml-1 uppercase tracking-[0.06em]">
                 /5 Mood
               </span>
             </span>
@@ -279,7 +279,7 @@ export const NarrativeSignals = memo(function NarrativeSignals({
         </div>
       </div>
 
-      <p className="text-[0.75rem] text-[#64748B] mb-3.5">
+      <p className="text-[0.75rem] text-[#64748B] dark:text-zinc-400 mb-3.5">
         Hover or tap a column to inspect sample voices and share.
       </p>
 
@@ -302,8 +302,8 @@ export const NarrativeSignals = memo(function NarrativeSignals({
               aria-label={`${dim.label}: ${dim.pct} percent`}
               className={`cursor-pointer group p-3 sm:p-3.5 rounded-xl border transition-all duration-200 select-none outline-none focus-visible:ring-2 focus-visible:ring-[#2F65D9] ${
                 isSelected
-                  ? "bg-[#EDF2FC] border-[#C8D8F5] shadow-2xs ring-1 ring-[#C8D8F5] -translate-y-0.5"
-                  : "bg-[#F4F6FA]/80 hover:bg-white hover:border-[#CFD8E6] hover:shadow-2xs hover:-translate-y-0.5 border-[#E2E7F0]"
+                  ? "bg-[#EDF2FC] dark:bg-[#1B253B] border-[#C8D8F5] dark:border-[#3B5DA1] shadow-2xs ring-1 ring-[#C8D8F5] dark:ring-[#3B5DA1] -translate-y-0.5"
+                  : "bg-[#F4F6FA]/80 dark:bg-[#121216] hover:bg-white dark:hover:bg-[#18181E] hover:border-[#CFD8E6] dark:hover:border-[#32435E] hover:shadow-2xs hover:-translate-y-0.5 border-[#E2E7F0] dark:border-[#232329]"
               }`}
               onClick={(ev) => {
                 if (pinnedTip?.dim?.k === dim.k) {
@@ -342,7 +342,7 @@ export const NarrativeSignals = memo(function NarrativeSignals({
                       key={`${animKey}-${k}`}
                       className="w-full aspect-square rounded-[3px] waffle-sq"
                       style={{
-                        background: isFilled ? dim.c : "#e9ecef",
+                        background: isFilled ? dim.c : "var(--waffle-empty)",
                         animation: isFilled
                           ? `popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) ${delay}ms both`
                           : "none",
@@ -352,10 +352,10 @@ export const NarrativeSignals = memo(function NarrativeSignals({
                 })}
               </div>
 
-              <p className="text-[1.125rem] font-bold leading-tight text-[#0F172A] tnum group-hover:text-[#2F65D9] transition-colors duration-200">
+              <p className="text-[1.125rem] font-bold leading-tight text-[#0F172A] dark:text-zinc-100 tnum group-hover:text-[#2F65D9] dark:group-hover:text-[#7AA4FF] transition-colors duration-200">
                 {dim.pct}%
               </p>
-              <p className="text-[0.6875rem] font-bold text-[#5B6472] mt-0.5 uppercase tracking-[0.06em] truncate">
+              <p className="text-[0.6875rem] font-bold text-[#5B6472] dark:text-zinc-400 mt-0.5 uppercase tracking-[0.06em] truncate">
                 {dim.label}
               </p>
             </div>

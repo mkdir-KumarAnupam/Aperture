@@ -1,11 +1,11 @@
 export const C = {
-  blue: "#1a73e8",
-  green: "#34a853",
-  yellow: "#fbbc04",
-  red: "#ea4335",
-  purple: "#a142f4",
-  grey: "#9aa0a6",
-  teal: "#12b5cb",
+  blue: "var(--emo-blue, #1a73e8)",
+  green: "var(--emo-green, #34a853)",
+  yellow: "var(--emo-yellow, #fbbc04)",
+  red: "var(--emo-red, #ea4335)",
+  purple: "var(--emo-purple, #a142f4)",
+  grey: "var(--emo-grey, #9aa0a6)",
+  teal: "var(--emo-teal, #12b5cb)",
 };
 
 export const EMO = [
@@ -130,10 +130,11 @@ export function hash(s: string) {
   return h >>> 0;
 }
 
-export const lerpColor = (t: number) => {
-  const a = [232, 240, 254];
-  const b = [26, 115, 232];
-  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",")})`;
+export const lerpColor = (t: number, dark = false) => {
+  const clamped = Math.max(0, Math.min(1, t));
+  const a = dark ? [27, 27, 34] : [232, 240, 254];
+  const b = dark ? [84, 134, 242] : [26, 115, 232];
+  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * clamped)).join(",")})`;
 };
 
 export function seriesFor(t: any, range: string, region: string, seedMod: string = "") {

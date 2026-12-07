@@ -232,7 +232,7 @@ export function ReportPrinter({
       <button
         type="button"
         onClick={openModal}
-        className="flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[12.5px] font-semibold text-gray-800 hover:text-[#2F65D9] bg-[#F4F6FA] hover:bg-[#FFFFFF] px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] hover:border-[#2F65D9]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1.5px_0_#D8DFEC] active:translate-y-px cursor-pointer no-print"
+        className="flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[12.5px] font-semibold text-gray-800 dark:text-zinc-200 hover:text-[#2F65D9] dark:hover:text-[#7AA4FF] bg-[#F4F6FA] dark:bg-[#16161B] hover:bg-[#FFFFFF] dark:hover:bg-[#1E1E26] px-3 py-1.5 rounded-xl transition-all duration-200 border border-[#DCE2EC] dark:border-[#27272E] hover:border-[#2F65D9]/45 dark:hover:border-[#4F86F7]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1.5px_0_#D8DFEC] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1.5px_0_#050507] active:translate-y-px cursor-pointer no-print"
       >
         <svg
           width="14"
@@ -493,21 +493,21 @@ export function ReportPrinter({
               <button
                 type="button"
                 onClick={handleCopyBrief}
-                className="text-[11.5px] font-semibold text-zinc-700 bg-white/95 hover:bg-white border border-zinc-200/90 px-3 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
+                className="text-[11.5px] font-semibold text-zinc-700 dark:text-zinc-200 bg-white/95 dark:bg-[#16161B] hover:bg-white dark:hover:bg-[#1E1E26] border border-zinc-200/90 dark:border-[#2B2B33] px-3 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
               >
                 {copied ? "Copied Brief ✓" : "Copy Brief"}
               </button>
               <button
                 type="button"
                 onClick={handleDownloadMarkdown}
-                className="text-[11.5px] font-semibold text-zinc-800 bg-white/95 hover:bg-white border border-zinc-200/90 px-3 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
+                className="text-[11.5px] font-semibold text-zinc-800 dark:text-zinc-200 bg-white/95 dark:bg-[#16161B] hover:bg-white dark:hover:bg-[#1E1E26] border border-zinc-200/90 dark:border-[#2B2B33] px-3 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
               >
                 {downloadedType === "md" ? "Saved .md ✓" : "Download (.md)"}
               </button>
               <button
                 type="button"
                 onClick={handleDownloadJson}
-                className="text-[11.5px] font-semibold text-zinc-800 bg-white/95 hover:bg-white border border-zinc-200/90 px-3 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
+                className="text-[11.5px] font-semibold text-zinc-800 dark:text-zinc-200 bg-white/95 dark:bg-[#16161B] hover:bg-white dark:hover:bg-[#1E1E26] border border-zinc-200/90 dark:border-[#2B2B33] px-3 py-1.5 rounded-full shadow-sm cursor-pointer transition-colors"
               >
                 {downloadedType === "json" ? "Saved .json ✓" : "Export (.json)"}
               </button>

@@ -78,11 +78,11 @@ export function StickyReportBanner({
         title="Return to top of report"
         className={`${
           stuck ? "pointer-events-auto" : "pointer-events-none"
-        } group inline-flex items-center gap-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-[#DCE2EC] hover:border-[#BFD3F5] px-2.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.96),0_3px_0_#DFE6F2,0_14px_28px_-12px_rgba(15,23,42,0.20)] hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 cursor-pointer max-w-full`}
+        } group inline-flex items-center gap-1.5 rounded-2xl bg-white/95 dark:bg-[#141419]/95 backdrop-blur-md border border-[#DCE2EC] dark:border-[#282830] hover:border-[#BFD3F5] dark:hover:border-[#4969A0] px-2.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.96),0_3px_0_#DFE6F2,0_14px_28px_-12px_rgba(15,23,42,0.20)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_0_#050507,0_16px_32px_-12px_rgba(0,0,0,0.65)] hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 cursor-pointer max-w-full`}
       >
 
         {prefixLabel ? (
-          <span className="hidden sm:inline text-[11px] font-semibold text-[#5B6472] whitespace-nowrap shrink-0">
+          <span className="hidden sm:inline text-[11px] font-semibold text-[#5B6472] dark:text-zinc-400 whitespace-nowrap shrink-0">
             {prefixLabel}
           </span>
         ) : null}
@@ -99,7 +99,7 @@ export function StickyReportBanner({
           strokeLinecap="round"
           strokeLinejoin="round"
           aria-hidden="true"
-          className="text-[#5B6472] group-hover:text-[#2F65D9] group-hover:-translate-y-0.5 transition-all duration-150 shrink-0"
+          className="text-[#5B6472] dark:text-zinc-400 group-hover:text-[#2F65D9] dark:group-hover:text-[#7AA4FF] group-hover:-translate-y-0.5 transition-all duration-150 shrink-0"
         >
           <path d="m18 15-6-6-6 6" />
         </svg>

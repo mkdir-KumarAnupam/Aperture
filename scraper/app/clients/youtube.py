@@ -90,13 +90,24 @@ def _parse_compact_count(raw: object) -> int | None:
     text = str(raw).strip().replace(",", "")
     if not text:
         return None
-    m = re.match(r"^(\d+(?:\.\d+)?)\s*([KMB])?$", text, re.IGNORECASE)
+    m = re.search(
+        r"(\d+(?:\.\d+)?)\s*(billion|million|thousand|[KMB])?\b",
+        text,
+        re.IGNORECASE,
+    )
     if not m:
         digits = re.sub(r"[^\d]", "", text)
         return int(digits) if digits else None
     val = float(m.group(1))
-    suffix = (m.group(2) or "").upper()
-    mult = {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}.get(suffix, 1)
+    suffix = (m.group(2) or "").lower()
+    mult = {
+        "k": 1_000,
+        "thousand": 1_000,
+        "m": 1_000_000,
+        "million": 1_000_000,
+        "b": 1_000_000_000,
+        "billion": 1_000_000_000,
+    }.get(suffix, 1)
     return max(0, int(round(val * mult)))
 
 
@@ -168,9 +179,12 @@ def _build_youtube_event(
     reply_to_author_id: str | None,
     keyword: str,
     source_layer: str,
+    event_id_override: str | None = None,
+    extra_urls: list[str] | None = None,
+    follower_count: int | None = None,
 ) -> tuple[dict, dict | None]:
     clean_text = text.strip()
-    event_id = _youtube_comment_id(video_id, comment_id)
+    event_id = event_id_override or _youtube_comment_id(video_id, comment_id)
     author_id = _youtube_author_id(author_channel_id, author_handle or author_display)
     handle = _clean_handle(author_handle) or _clean_handle(author_display)
     detected = detect_language(clean_text)
@@ -187,7 +201,7 @@ def _build_youtube_event(
         match_type = "platform_search"
         matched_terms = [keyword]
 
-    urls = extract_urls(clean_text)
+    urls = list(dict.fromkeys([*(extract_urls(clean_text) or []), *(extra_urls or [])]))
     hashtags = extract_hashtags(clean_text)
     mentions = extract_mentions(clean_text)
 
@@ -256,12 +270,13 @@ def _build_youtube_event(
             "authorBio": None,
             "authorLocation": None,
             "createdAt": None,
-            "followerCount": None,
+            "followerCount": follower_count,
             "verified": None,
             "profileImageUrl": author_avatar,
             "observedAt": _utc_now(),
             "platformData": {
                 "channelId": author_channel_id,
+                "subscriberCount": follower_count,
             },
         }
     return event, profile
@@ -324,6 +339,7 @@ def _walk_video_renderers(data: dict, max_videos: int) -> list[dict]:
                         "channelTitle": owner.strip() or None,
                         "channelId": owner_id,
                         "viewCount": _parse_compact_count(views_txt),
+                        "publishedAt": pub_iso,
                     })
                     if len(videos) >= max_videos:
                         return
@@ -429,76 +445,208 @@ def _extract_comments_from_next_payload(payload: dict) -> tuple[list[dict], list
     return parsed, reply_tokens
 
 
+_yt_transcript_cache: dict[str, tuple[float, str]] = {}
+_YT_TRANSCRIPT_CACHE_TTL_S = 3600.0
+_TRANSCRIPT_NOISE_RE = re.compile(r"\[(?:music|applause|laughter|संगीत|तालियां|हंसी|[^\]]{1,18})\]", re.IGNORECASE)
+
+
+def _extract_watch_subscriber_count(watch_html: str) -> int | None:
+    for pattern in (
+        r'"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"\}\}',
+        r'"subscriberCountText":\{"simpleText":"([^"]+)"',
+        r'"subscriberCountText":\{[^}]*"simpleText":"([^"]+)"',
+    ):
+        m = re.search(pattern, watch_html)
+        if m:
+            cnt = _parse_compact_count(m.group(1))
+            if cnt and cnt > 0:
+                return cnt
+    return None
+
+
+def _extract_watch_description(watch_html: str) -> str:
+    for pattern in (
+        r'"attributedDescriptionBodyText":\{"content":"((?:\\.|[^"\\]){1,3000})"',
+        r'"shortDescription":"((?:\\.|[^"\\]){1,3000})"',
+    ):
+        m = re.search(pattern, watch_html)
+        if m:
+            try:
+                return json.loads(f'"{m.group(1)}"')
+            except Exception:
+                return m.group(1).replace("\\n", "\n")
+    return ""
+
+
+def _extract_watch_publish_date(watch_html: str) -> str | None:
+    for pattern in (
+        r'"publishDate":"(\d{4}-\d{2}-\d{2}(?:T[^"]+)?)"',
+        r'<meta itemprop="datePublished" content="([^"]+)"',
+    ):
+        m = re.search(pattern, watch_html)
+        if m:
+            parsed = _parse_youtube_timestamp(m.group(1))
+            if parsed:
+                return parsed
+    return None
+
+
+def _fetch_transcript_text_sync(video_id: str, max_chars: int = 1400) -> str:
+    now = time.monotonic()
+    cached = _yt_transcript_cache.get(video_id)
+    if cached and cached[0] > now:
+        return cached[1]
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi
+    except ImportError:
+        return ""
+
+    langs = ["en", "en-IN", "hi", "ta", "te", "mr", "bn", "ml"]
+    text = ""
+    try:
+        ytt = YouTubeTranscriptApi()
+        try:
+            fetched = ytt.fetch(video_id, languages=langs)
+            raw_parts = [getattr(seg, "text", "") or "" for seg in fetched]
+        except Exception:
+            tlist = ytt.list(video_id)
+            chosen = None
+            for tr in tlist:
+                chosen = tr
+                break
+            if chosen is not None:
+                fetched = chosen.fetch()
+                raw_parts = [getattr(seg, "text", "") or "" for seg in fetched]
+            else:
+                raw_parts = []
+
+        joined = " ".join(p.strip() for p in raw_parts if p and p.strip())
+        cleaned = _TRANSCRIPT_NOISE_RE.sub(" ", joined)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if len(cleaned) >= 40:
+            text = cleaned[:max_chars].strip()
+    except Exception:
+        text = ""
+
+    if len(_yt_transcript_cache) >= 200:
+        _yt_transcript_cache.clear()
+    _yt_transcript_cache[video_id] = (now + _YT_TRANSCRIPT_CACHE_TTL_S, text)
+    return text
+
+
 async def _fetch_innertube_video_comments(
     client: httpx.AsyncClient,
     video: dict,
     per_video_limit: int,
+    include_transcript: bool = True,
 ) -> tuple[list[dict], list[dict]]:
     vid = video["videoId"]
     rw = await client.get(f"https://www.youtube.com/watch?v={vid}&gl=IN&hl=en")
     if rw.status_code != 200:
         return [], []
 
-    api_key_m = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', rw.text)
-    if not api_key_m:
-        return [], []
-    api_key = api_key_m.group(1)
-    init_data = _extract_yt_initial_data(rw.text)
-    tokens = _find_comment_tokens(init_data)
-    if not tokens:
-        return [], []
+    channel_subs = _extract_watch_subscriber_count(rw.text)
+    watch_desc = _extract_watch_description(rw.text)
+    desc_urls = extract_urls(watch_desc) if watch_desc else []
+    video_pub_at = video.get("publishedAt") or _extract_watch_publish_date(rw.text) or _utc_now()
 
-    next_url = f"https://www.youtube.com/youtubei/v1/next?key={api_key}"
-    yt_context = {
-        "client": {
-            "clientName": "WEB",
-            "clientVersion": "2.20250101.00.00",
-            "gl": "IN",
-            "hl": "en",
-        }
-    }
+    transcript_task = (
+        asyncio.wait_for(asyncio.to_thread(_fetch_transcript_text_sync, vid), timeout=5.0)
+        if include_transcript
+        else None
+    )
+
+    api_key_m = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', rw.text)
+    init_data = _extract_yt_initial_data(rw.text)
+    tokens = _find_comment_tokens(init_data) if api_key_m else []
 
     collected_raw: list[dict] = []
     reply_tokens: list[str] = []
-    # Comment continuation token sits at the tail of watch-next tokens
-    for tok in reversed(tokens[-4:]):
-        try:
-            rn = await client.post(next_url, json={"context": yt_context, "continuation": tok})
-            if rn.status_code != 200:
-                continue
-            comments, r_toks = _extract_comments_from_next_payload(rn.json())
-            if comments:
-                collected_raw.extend(comments)
-                reply_tokens = r_toks
-                break
-        except Exception:
-            continue
-
-    # Fetch 1-2 reply threads to populate real replyToAuthorId edges when space remains
-    if collected_raw and reply_tokens and len(collected_raw) < per_video_limit:
-        parent_comment = collected_raw[0]
-        parent_author_id = _youtube_author_id(
-            parent_comment.get("authorChannelId"),
-            parent_comment.get("authorHandle"),
-        )
-        for rtok in reply_tokens[:1]:
+    if api_key_m and tokens:
+        api_key = api_key_m.group(1)
+        next_url = f"https://www.youtube.com/youtubei/v1/next?key={api_key}"
+        yt_context = {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": "2.20250101.00.00",
+                "gl": "IN",
+                "hl": "en",
+            }
+        }
+        for tok in reversed(tokens[-4:]):
             try:
-                rr = await client.post(next_url, json={"context": yt_context, "continuation": rtok})
-                if rr.status_code != 200:
+                rn = await client.post(next_url, json={"context": yt_context, "continuation": tok})
+                if rn.status_code != 200:
                     continue
-                rep_comments, _ = _extract_comments_from_next_payload(rr.json())
-                for rc in rep_comments[:4]:
-                    if "." in rc["commentId"]:
-                        rc["replyToCommentId"] = rc["commentId"].split(".", 1)[0]
-                    else:
-                        rc["replyToCommentId"] = parent_comment["commentId"]
-                    rc["replyToAuthorId"] = parent_author_id
-                    collected_raw.append(rc)
+                comments, r_toks = _extract_comments_from_next_payload(rn.json())
+                if comments:
+                    collected_raw.extend(comments)
+                    reply_tokens = r_toks
+                    break
             except Exception:
                 continue
 
+        if collected_raw and reply_tokens and len(collected_raw) < per_video_limit:
+            parent_comment = collected_raw[0]
+            parent_author_id = _youtube_author_id(
+                parent_comment.get("authorChannelId"),
+                parent_comment.get("authorHandle"),
+            )
+            for rtok in reply_tokens[:1]:
+                try:
+                    rr = await client.post(next_url, json={"context": yt_context, "continuation": rtok})
+                    if rr.status_code != 200:
+                        continue
+                    rep_comments, _ = _extract_comments_from_next_payload(rr.json())
+                    for rc in rep_comments[:4]:
+                        if "." in rc["commentId"]:
+                            rc["replyToCommentId"] = rc["commentId"].split(".", 1)[0]
+                        else:
+                            rc["replyToCommentId"] = parent_comment["commentId"]
+                        rc["replyToAuthorId"] = parent_author_id
+                        collected_raw.append(rc)
+                except Exception:
+                    continue
+
+    transcript_text = ""
+    if transcript_task is not None:
+        try:
+            transcript_text = await transcript_task
+        except Exception:
+            transcript_text = ""
+
     events: list[dict] = []
     profiles: list[dict] = []
+
+    if transcript_text or desc_urls:
+        body_text = transcript_text or (watch_desc[:900].strip() if watch_desc else video["title"])
+        t_ev, t_prof = _build_youtube_event(
+            video_id=vid,
+            video_title=video["title"],
+            video_views=video.get("viewCount"),
+            channel_title=video.get("channelTitle"),
+            channel_id=video.get("channelId"),
+            comment_id="transcript",
+            text=body_text,
+            author_display=video.get("channelTitle"),
+            author_handle=video.get("channelTitle"),
+            author_channel_id=video.get("channelId"),
+            author_avatar=None,
+            published_at=video_pub_at,
+            likes=None,
+            replies=len(collected_raw) or None,
+            reply_to_comment_id=None,
+            reply_to_author_id=None,
+            keyword=video["keyword"],
+            source_layer="youtube_transcript" if transcript_text else "youtube_video_description",
+            event_id_override=f"youtube:transcript:{vid}",
+            extra_urls=desc_urls,
+            follower_count=channel_subs,
+        )
+        events.append(t_ev)
+        if t_prof:
+            profiles.append(t_prof)
+
     for item in collected_raw[:per_video_limit]:
         ev, prof = _build_youtube_event(
             video_id=vid,
@@ -528,8 +676,8 @@ async def _fetch_innertube_video_comments(
 
 async def _fetch_youtube_innertube(keyword: str, limit: int) -> dict:
     clean_q = keyword.strip()
-    max_videos = min(4, max(2, (limit + 9) // 10))
-    per_video = max(8, min(20, (limit + max_videos - 1) // max_videos + 2))
+    max_videos = min(5, max(3, (limit + 7) // 8))
+    per_video = max(6, min(18, (limit + max_videos - 1) // max_videos + 1))
 
     videos: list[dict] = []
     async with httpx.AsyncClient(

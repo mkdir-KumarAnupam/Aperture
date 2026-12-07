@@ -232,6 +232,44 @@ class _TmeChannelParser(HTMLParser):
             self._msg_depth = 0
 
 
+_tg_subscriber_cache: dict[str, tuple[float, int | None]] = {}
+_TG_SUBSCRIBER_CACHE_TTL_S = 3600.0
+
+
+def _parse_tg_compact_count(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    text = str(raw).strip().replace(",", "").replace(" ", "")
+    m = re.search(r"(\d+(?:\.\d+)?)\s*([KMB])?", text, re.IGNORECASE)
+    if not m:
+        return None
+    val = float(m.group(1))
+    mult = {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}.get((m.group(2) or "").upper(), 1)
+    parsed = int(round(val * mult))
+    return parsed if parsed > 0 else None
+
+
+def _parse_tme_channel_subscribers(page_html: str) -> int | None:
+    if not page_html:
+        return None
+    m = re.search(
+        r'<span[^>]*class=["\']?counter_value["\']?[^>]*>\s*([^<]+?)\s*</span>\s*'
+        r'<span[^>]*class=["\']?counter_type["\']?[^>]*>\s*(?:subscribers|members)',
+        page_html,
+        re.IGNORECASE,
+    )
+    if m:
+        return _parse_tg_compact_count(m.group(1))
+    m_extra = re.search(
+        r'class=["\']?tgme_page_extra["\']?[^>]*>\s*([^<]*(?:subscribers|members)[^<]*)',
+        page_html,
+        re.IGNORECASE,
+    )
+    if m_extra:
+        return _parse_tg_compact_count(m_extra.group(1))
+    return None
+
+
 def _parse_tme_channel_messages(page_html: str) -> list[dict]:
     parser = _TmeChannelParser()
     parser.feed(page_html)
@@ -416,6 +454,17 @@ def _get_peer_info(msg, chats_dict):
                     chat,
                     "title",
                     None,
+                )
+                if chat is not None
+                else None
+            ),
+            "participantsCount": (
+                _optional_int(
+                    getattr(
+                        chat,
+                        "participants_count",
+                        None,
+                    )
                 )
                 if chat is not None
                 else None
@@ -1424,6 +1473,7 @@ async def _fetch_tme_web_search(
     limit: int,
     seen_event_ids: set[str],
     deadline: float,
+    out_profiles: list[dict] | None = None,
 ) -> tuple[list[dict], int]:
     """
     Public channel web search fallback via https://t.me/s/<channel>?q=<query>.
@@ -1486,9 +1536,17 @@ async def _fetch_tme_web_search(
             if resp.status_code != 200 or not resp.text:
                 return []
             pages += 1
-            return _parse_tme_channel_messages(resp.text)
+            subs = _parse_tme_channel_subscribers(resp.text)
+            if subs is not None:
+                _tg_subscriber_cache[ch.lower()] = (time.monotonic() + _TG_SUBSCRIBER_CACHE_TTL_S, subs)
+            msgs = _parse_tme_channel_messages(resp.text)
+            if subs is not None:
+                for msg in msgs:
+                    msg["channel_subscribers"] = subs
+            return msgs
 
         channel_batches = await asyncio.gather(*[_fetch_one_web_channel(ch) for ch in channels])
+        seen_profile_ids: set[str] = set()
         for parsed_msgs in channel_batches:
             for item in parsed_msgs:
                 data_post = str(item.get("data_post") or "")
@@ -1519,6 +1577,15 @@ async def _fetch_tme_web_search(
                 )
                 matched_terms = [primary_query] if relevance_label == "lexical" else [keyword]
 
+                channel_author_id = f"telegram:channel:{peer_scope.lower()}"
+                channel_subs = item.get("channel_subscribers")
+                if channel_subs is None:
+                    cached_sub = _tg_subscriber_cache.get(peer_scope.lower())
+                    if cached_sub and cached_sub[0] > time.monotonic():
+                        channel_subs = cached_sub[1]
+
+                extracted_urls = extract_urls(text)
+
                 event = make_canonical_event(
                     event_id=event_id,
                     platform="telegram",
@@ -1534,12 +1601,12 @@ async def _fetch_tme_web_search(
                     language_detection_confidence=detected.get("confidence"),
                     hashtags=extract_hashtags(text),
                     mentions=extract_mentions(text),
-                    urls=[],
+                    urls=extracted_urls,
                     attachments=[],
                     content_fingerprint=content_fingerprint,
-                    author_id=None,
-                    author_handle=None,
-                    author_name=item.get("author_name"),
+                    author_id=channel_author_id,
+                    author_handle=peer_scope,
+                    author_name=item.get("author_name") or peer_scope,
                     author_bio=None,
                     author_location=None,
                     published_at=published_at,
@@ -1561,7 +1628,8 @@ async def _fetch_tme_web_search(
                         "peerId": peer_scope,
                         "channelId": None,
                         "channelUsername": peer_scope,
-                        "channelTitle": peer_scope,
+                        "channelTitle": item.get("author_name") or peer_scope,
+                        "channelSubscribers": channel_subs,
                         "forwards": None,
                         "reactionsTotal": None,
                         "reactions": None,
@@ -1571,6 +1639,26 @@ async def _fetch_tme_web_search(
                     matched_terms=matched_terms,
                 )
                 web_events.append(event)
+                if out_profiles is not None and channel_author_id not in seen_profile_ids:
+                    seen_profile_ids.add(channel_author_id)
+                    out_profiles.append({
+                        "authorId": channel_author_id,
+                        "platform": "telegram",
+                        "authorHandle": peer_scope,
+                        "authorName": item.get("author_name") or peer_scope,
+                        "authorBio": None,
+                        "authorLocation": None,
+                        "createdAt": None,
+                        "followerCount": channel_subs,
+                        "verified": None,
+                        "profileImageUrl": None,
+                        "observedAt": _utc_now(),
+                        "platformData": {
+                            "peerKind": "channel",
+                            "channelUsername": peer_scope,
+                            "subscriberCount": channel_subs,
+                        },
+                    })
                 if len(web_events) >= limit:
                     break
 
@@ -1659,6 +1747,8 @@ async def fetch_telegram_search(
     seen_event_ids: set[str] = set()
     pages_fetched = 0
     stopped_because = "no_more_results"
+    author_profiles: list[dict] = []
+    seen_profile_ids: set[str] = set()
 
     try:
 
@@ -1666,17 +1756,20 @@ async def fetch_telegram_search(
 
     except (ValueError, ConnectionError, TimeoutError, OSError) as exc:
 
+        web_profiles: list[dict] = []
         web_events, web_pages = await _fetch_tme_web_search(
             keyword=keyword,
             limit=limit,
             seen_event_ids=seen_event_ids,
             deadline=search_deadline,
+            out_profiles=web_profiles,
         )
         pages_fetched += web_pages
         if web_events or web_pages > 0:
             return {
                 "status": "success",
                 "events": web_events,
+                "authorProfiles": web_profiles,
                 "pagination": {
                     "requestedLimit": limit,
                     "primaryResultsReturned": len(web_events),
@@ -2316,14 +2409,45 @@ async def fetch_telegram_search(
                 #
                 # Never infer an individual identity from that value.
 
-                author_id = None
-                author_handle = None
-
-                author_name = (
-                    str(post_author)
-                    if post_author
-                    else None
-                )
+                ch_uname = peer_info.get("username")
+                ch_title = peer_info.get("title")
+                ch_subs = peer_info.get("participantsCount")
+                if ch_uname or ch_title or peer_id is not None:
+                    author_id = (
+                        f"telegram:channel:{ch_uname.lower()}"
+                        if ch_uname
+                        else f"telegram:{peer_kind}:{peer_id}"
+                    )
+                    author_handle = ch_uname
+                    author_name = ch_title or (str(post_author) if post_author else ch_uname)
+                    if author_id not in seen_profile_ids:
+                        seen_profile_ids.add(author_id)
+                        author_profiles.append({
+                            "authorId": author_id,
+                            "platform": "telegram",
+                            "authorHandle": author_handle,
+                            "authorName": author_name,
+                            "authorBio": None,
+                            "authorLocation": None,
+                            "createdAt": None,
+                            "followerCount": ch_subs,
+                            "verified": None,
+                            "profileImageUrl": None,
+                            "observedAt": _utc_now(),
+                            "platformData": {
+                                "peerKind": peer_kind,
+                                "channelUsername": ch_uname,
+                                "subscriberCount": ch_subs,
+                            },
+                        })
+                else:
+                    author_id = None
+                    author_handle = None
+                    author_name = (
+                        str(post_author)
+                        if post_author
+                        else None
+                    )
 
                 # ------------------------------------------------------------
                 # Content fingerprint
@@ -2626,14 +2750,21 @@ async def fetch_telegram_search(
 
         # Supplement with public t.me/s/ web search if Telethon returned fewer than limit
         if len(events) < limit and time.monotonic() < search_deadline:
+            web_profiles: list[dict] = []
             web_events, web_pages = await _fetch_tme_web_search(
                 keyword=keyword,
                 limit=limit - len(events),
                 seen_event_ids=seen_event_ids,
                 deadline=search_deadline,
+                out_profiles=web_profiles,
             )
             pages_fetched += web_pages
             events.extend(web_events)
+            for wp in web_profiles:
+                pid = wp.get("authorId")
+                if pid and pid not in seen_profile_ids:
+                    seen_profile_ids.add(pid)
+                    author_profiles.append(wp)
             if len(events) >= limit:
                 stopped_because = "limit_reached"
 
@@ -2655,6 +2786,8 @@ async def fetch_telegram_search(
             "status": status,
 
             "events": events,
+
+            "authorProfiles": author_profiles,
 
             "pagination": {
 
@@ -2741,18 +2874,26 @@ async def fetch_telegram_search(
             _tg_client = None
             _tg_connect_cooldown_until = time.monotonic() + 30.0
 
+        web_profiles: list[dict] = []
         web_events, web_pages = await _fetch_tme_web_search(
             keyword=keyword,
             limit=limit - len(events),
             seen_event_ids=seen_event_ids,
             deadline=search_deadline,
+            out_profiles=web_profiles,
         )
         pages_fetched += web_pages
         events.extend(web_events)
+        for wp in web_profiles:
+            pid = wp.get("authorId")
+            if pid and pid not in seen_profile_ids:
+                seen_profile_ids.add(pid)
+                author_profiles.append(wp)
         if events:
             return {
                 "status": "success",
                 "events": events,
+                "authorProfiles": author_profiles,
                 "pagination": {
                     "requestedLimit": limit,
                     "primaryResultsReturned": len(events),

@@ -122,10 +122,10 @@ export function getAuthenticityTone(label: AuthenticityLabel) {
   if (label === "Coordinated Push") {
     return {
       slantedVariant: "coordinated" as const,
-      dotClass: "bg-[#DC2626]",
-      textClass: "text-[#B91C1C]",
-      badgeClass: "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]",
-      barColor: "#DC2626",
+      dotClass: "bg-[#B84A4A] dark:bg-rose-400",
+      textClass: "text-[#9A2E2E] dark:text-rose-300",
+      badgeClass: "bg-[#FDF6F6] dark:bg-rose-950/55 text-[#9A2E2E] dark:text-rose-300 border-[#E6CCCC] dark:border-rose-500/40",
+      barColor: "#B84A4A",
       displayLabel: "Coordinated Push",
       shortLabel: "Coordinated",
     };
@@ -133,20 +133,20 @@ export function getAuthenticityTone(label: AuthenticityLabel) {
   if (label === "Mixed") {
     return {
       slantedVariant: "mixed" as const,
-      dotClass: "bg-[#D97706]",
-      textClass: "text-[#B45309]",
-      badgeClass: "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]",
-      barColor: "#D97706",
+      dotClass: "bg-[#B57B2B] dark:bg-amber-400",
+      textClass: "text-[#8A5616] dark:text-amber-300",
+      badgeClass: "bg-[#FFFCF5] dark:bg-amber-950/55 text-[#8A5616] dark:text-amber-300 border-[#E6D5B6] dark:border-amber-500/40",
+      barColor: "#B57B2B",
       displayLabel: "Mixed Signals",
       shortLabel: "Mixed Push",
     };
   }
   return {
     slantedVariant: "organic" as const,
-    dotClass: "bg-[#16A34A]",
-    textClass: "text-[#15803D]",
-    badgeClass: "bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]",
-    barColor: "#16A34A",
+    dotClass: "bg-[#317A57] dark:bg-emerald-400",
+    textClass: "text-[#1E5B3F] dark:text-emerald-300",
+    badgeClass: "bg-[#F5FAF7] dark:bg-emerald-950/55 text-[#1E5B3F] dark:text-emerald-300 border-[#CEE0D5] dark:border-emerald-500/40",
+    barColor: "#317A57",
     displayLabel: "Organic",
     shortLabel: "Organic",
   };

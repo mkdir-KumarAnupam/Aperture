@@ -1,5 +1,6 @@
 import { getDbPool } from "./db";
 import { REGION_OF, STATES } from "./core-data";
+import { getSwrJson, setSwrJson } from "./redis-cache";
 import {
   type CoordinationIntelligence,
   type CoordinationSummary,
@@ -353,15 +354,143 @@ export interface ListClustersOptions {
   offset?: number;
 }
 
-export async function listNarrativeClusters(opts: ListClustersOptions = {}): Promise<{
+export type ListClustersResult = {
   summary: NarrativeExplorerSummary;
   clusters: NarrativeClusterSummary[];
   totalMatched: number;
-}> {
+};
+
+const NARRATIVES_SOFT_TTL_MS = 45_000;
+const NARRATIVES_REDIS_TTL_SEC = 300;
+const NARRATIVES_REDIS_PREFIX = "aperture:cache:narratives:list:";
+
+interface NarrativesCacheEntry {
+  fetchedAt: number;
+  expiresAt: number;
+  data: ListClustersResult;
+}
+
+const globalForNarratives = globalThis as unknown as {
+  __apertureNarrativesCache?: {
+    entries: Map<string, NarrativesCacheEntry>;
+    inFlight: Map<string, Promise<ListClustersResult>>;
+    refreshing: Set<string>;
+  };
+};
+
+function getNarrativesCache() {
+  if (!globalForNarratives.__apertureNarrativesCache) {
+    globalForNarratives.__apertureNarrativesCache = {
+      entries: new Map(),
+      inFlight: new Map(),
+      refreshing: new Set(),
+    };
+  }
+  return globalForNarratives.__apertureNarrativesCache;
+}
+
+function buildDefaultBrowseCacheKey(opts: ListClustersOptions): string | null {
+  if (String(opts.q || "").trim()) return null;
+  if (opts.status && opts.status !== "all") return null;
+  if (opts.sentiment) return null;
+  if (opts.stance) return null;
+  if (Number(opts.minTrends || 0) > 0) return null;
+  if (opts.range && opts.range !== "all") return null;
+  if (opts.authenticity && opts.authenticity !== "all") return null;
+  const sort = opts.sort || "cross-trend";
+  const limit = Math.min(100, Math.max(1, Number(opts.limit || 36)));
+  const offset = Math.max(0, Number(opts.offset || 0));
+  return `${sort}:${limit}:${offset}`;
+}
+
+export async function listNarrativeClusters(opts: ListClustersOptions = {}): Promise<ListClustersResult> {
   const pool = getDbPool();
   if (!pool) {
     throw new Error("PostgreSQL DATABASE_URL is not configured");
   }
+
+  const cacheKey = buildDefaultBrowseCacheKey(opts);
+  if (!cacheKey) {
+    return listNarrativeClustersFromDb(pool, opts);
+  }
+
+  const cache = getNarrativesCache();
+  const now = Date.now();
+  const existing = cache.entries.get(cacheKey);
+  if (existing) {
+    if (existing.expiresAt <= now && !cache.refreshing.has(cacheKey)) {
+      cache.refreshing.add(cacheKey);
+      void listNarrativeClustersFromDb(pool, opts)
+        .then((fresh) => {
+          const ts = Date.now();
+          cache.entries.set(cacheKey, {
+            fetchedAt: ts,
+            expiresAt: ts + NARRATIVES_SOFT_TTL_MS,
+            data: fresh,
+          });
+          void setSwrJson(`${NARRATIVES_REDIS_PREFIX}${cacheKey}`, fresh, NARRATIVES_REDIS_TTL_SEC, ts);
+        })
+        .catch(() => {})
+        .finally(() => {
+          cache.refreshing.delete(cacheKey);
+        });
+    }
+    return existing.data;
+  }
+
+  const pending = cache.inFlight.get(cacheKey);
+  if (pending) return pending;
+
+  const work = (async () => {
+    const redisHit = await getSwrJson<ListClustersResult>(`${NARRATIVES_REDIS_PREFIX}${cacheKey}`);
+    if (redisHit && redisHit.data && Array.isArray(redisHit.data.clusters)) {
+      const hitNow = Date.now();
+      cache.entries.set(cacheKey, {
+        fetchedAt: redisHit.fetchedAt,
+        expiresAt: Math.max(hitNow + 15_000, redisHit.fetchedAt + NARRATIVES_SOFT_TTL_MS),
+        data: redisHit.data,
+      });
+      if (hitNow - redisHit.fetchedAt >= NARRATIVES_SOFT_TTL_MS && !cache.refreshing.has(cacheKey)) {
+        cache.refreshing.add(cacheKey);
+        void listNarrativeClustersFromDb(pool, opts)
+          .then((fresh) => {
+            const ts = Date.now();
+            cache.entries.set(cacheKey, {
+              fetchedAt: ts,
+              expiresAt: ts + NARRATIVES_SOFT_TTL_MS,
+              data: fresh,
+            });
+            void setSwrJson(`${NARRATIVES_REDIS_PREFIX}${cacheKey}`, fresh, NARRATIVES_REDIS_TTL_SEC, ts);
+          })
+          .catch(() => {})
+          .finally(() => {
+            cache.refreshing.delete(cacheKey);
+          });
+      }
+      return redisHit.data;
+    }
+
+    const fresh = await listNarrativeClustersFromDb(pool, opts);
+    const ts = Date.now();
+    cache.entries.set(cacheKey, {
+      fetchedAt: ts,
+      expiresAt: ts + NARRATIVES_SOFT_TTL_MS,
+      data: fresh,
+    });
+    void setSwrJson(`${NARRATIVES_REDIS_PREFIX}${cacheKey}`, fresh, NARRATIVES_REDIS_TTL_SEC, ts);
+    return fresh;
+  })().finally(() => {
+    cache.inFlight.delete(cacheKey);
+  });
+
+  cache.inFlight.set(cacheKey, work);
+  return work;
+}
+
+async function listNarrativeClustersFromDb(
+  pool: NonNullable<ReturnType<typeof getDbPool>>,
+  opts: ListClustersOptions = {}
+): Promise<ListClustersResult> {
 
   const q = String(opts.q || "").trim();
   const statusFilter =
